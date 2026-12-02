@@ -65,7 +65,7 @@ import {promotionSalesInterval,includePromotionForSales,scopePromotionSales} fro
 import {REAL_SECTIONS,DOCUMENT_SCREENS} from "./moduleRoutes.js";
 import {navigationBreadcrumbs} from "./navigationBreadcrumbs.js";
 import SectionNavigation from "./SectionNavigation.jsx";
-import {NAVIGATION_GROUPS,groupForPage,availableGroups,availableTabs,canonicalTab,defaultGroupPage,navigationUrl,settingsPageFromSearch,settingsViewForPage,PROFIT_VIEWS,WORK_VIEWS} from "./navigationSections.js";
+import {NAVIGATION_GROUPS,groupForPage,availableGroups,availableTabs,canonicalTab,defaultGroupPage,startupDestination,navigationUrl,settingsPageFromSearch,settingsViewForPage,PROFIT_VIEWS,WORK_VIEWS} from "./navigationSections.js";
 import {MultiSelectFilter} from "./MultiSelectFilter.jsx";
 import {ReportPageHeader,ReportFilterBar,QUICK_PERIODS} from "./ReportControls.jsx";
 import {resolveSalesPeriod} from "./salesPeriods.js";
@@ -143,7 +143,26 @@ function migratePharmacyId(value){
 function migrateSalesOrTargets(obj={}){
   return Object.fromEntries(Object.entries(obj||{}).map(([key,value])=>[migratePharmacyId(key),value]));
 }
-function readState(slug=localStorage.getItem("fm_active_tenant")||"ampedia",email=""){
+function readActiveTenant(){
+  try{return localStorage.getItem("fm_active_tenant")||""}catch{return ""}
+}
+async function startupRequest(url,options={},timeout=20000){
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),timeout);
+  try{
+    const response=await fetch(url,{credentials:"same-origin",cache:"no-store",...options,signal:controller.signal});
+    if(!response.ok){
+      const message=response.status===401?"Sin sesión":response.status===403?
+       "No tienes acceso al cliente seleccionado":"No se pudo conectar con Farmetrica (HTTP "+response.status+").";
+      throw Object.assign(Error(message),{status:response.status});
+    }
+    return await response.json();
+  }catch(e){
+    if(controller.signal.aborted)throw Error("El servidor está tardando demasiado en responder. Vuelve a intentarlo.");
+    throw e;
+  }finally{clearTimeout(timer);}
+}
+function readState(slug=readActiveTenant()||"ampedia",email=""){
   try {
     const saved=JSON.parse(localStorage.getItem(tenantStorageKey(slug,email)));
     if(saved && Array.isArray(saved.promos) && Array.isArray(saved.pharmacies) && Array.isArray(saved.users)) {
@@ -386,11 +405,10 @@ function App(){
     }
   }
   async function loadContext(slug){
-    const response=await fetch("/api/tenant/context"+(slug?"?cliente="+encodeURIComponent(slug):""),{
-      credentials:"same-origin",cache:"no-store"});
-    if(!response.ok)throw Error("No tienes acceso al cliente seleccionado");
-    const ctx=await response.json();
-    localStorage.setItem("fm_active_tenant",ctx.client.slug);
+    const ctx=await startupRequest("/api/tenant/context"+(slug?"?cliente="+encodeURIComponent(slug):""));
+    if(!ctx?.client?.slug||!ctx.sections)throw Error("El servidor no devolvió un espacio válido.");
+    try{localStorage.setItem("fm_active_tenant",ctx.client.slug);}
+    catch{throw Error("Permite el almacenamiento del navegador para seleccionar tu espacio de trabajo.");}
     setTenantContext(ctx);
     return ctx;
   }
@@ -414,13 +432,18 @@ function App(){
   },[tenantContext?.client?.slug,sessionUser?.email]);
   useEffect(()=>{
     let live=true;
-    const selected=localStorage.getItem("fm_active_tenant")||"";
+    const selected=readActiveTenant();
     // La comprobación de cookie y el contexto de farmacia son independientes.
     // Lanzarlas a la vez elimina un viaje de red serial en cada arranque.
     // Ninguna vista privada se muestra hasta validar AMBAS respuestas.
-    const userRequest=fetch("/api/auth/me",{credentials:"same-origin",cache:"no-store"})
-      .then(r=>r.ok?r.json():Promise.reject(Error("Sin sesión")));
-    const contextRequest=loadContext(selected).catch(()=>loadContext(""));
+    const userRequest=startupRequest("/api/auth/me").then(body=>{
+      if(!body?.user)throw Object.assign(Error("Sin sesión"),{status:401});
+      return body;
+    });
+    const contextRequest=loadContext(selected).catch(e=>{
+      if(selected&&e.status===403)return loadContext("");
+      throw e;
+    });
     Promise.all([userRequest,contextRequest])
       .then(async ([body,ctx])=>{
         if(!body.user){window.location.replace("/login");return;}
@@ -430,13 +453,13 @@ function App(){
         if(live){setSessionUser(body.user);
           setData({...readState(ctx.client.slug,body.user.email),promos:[]});}
         const loaded=await tenantState(ctx,body.user.email);
-        if(live&&localStorage.getItem("fm_active_tenant")===ctx.client.slug){
+        if(live&&readActiveTenant()===ctx.client.slug){
           setData(current=>({...current,promos:loaded.promos,
            objectiveSeedVersion:loaded.objectiveSeedVersion}));
           setObjectiveCatalogLoaded(true);
         }
       })
-      .catch(e=>{if(live){setAuthError(e.message);if(e.message==="Sin sesión")window.location.replace("/login");}});
+      .catch(e=>{if(live){setAuthError(e.message||"No se pudo iniciar la sesión");if(e.status===401)window.location.replace("/login");}});
     return()=>{live=false};
   },[]);
   async function retryPromotions(){
@@ -468,8 +491,13 @@ function App(){
     }catch(e){setAuthError(e.message)}
   }
   async function signOut(){
-    try{await fetch("/api/auth/logout",{method:"POST",credentials:"same-origin"});}
-    finally{window.location.replace("/login");}
+    try{
+      await startupRequest("/api/auth/logout",{method:"POST"},8000);
+      window.location.replace("/login");
+    }catch(e){
+      if(e.status===401)window.location.replace("/login");
+      else setAuthError("No se pudo cerrar sesión. Vuelve a intentarlo.");
+    }
   }
   const [pharmacyApiError,setPharmacyApiError]=useState("");
   const [savingPharmacy,setSavingPharmacy]=useState(false);
@@ -1394,7 +1422,7 @@ function App(){
    return canOpenSection(id);
  };
  const modules=availableGroups(canAccessPage),currentGroup=groupForPage(page);
- const firstPage=modules[0]?.visibleTabs[0]?.[0]||"dashboard";
+ const firstPage=modules[0]?.visibleTabs[0]?.[0]||null;
  const breadcrumbs=navigationBreadcrumbs(page,NAV,canAccessPage,
   {editingObjectives:Boolean(objectiveCampaign||objectiveLocation?.id)});
  const allowed=canAccessPage(page);
@@ -1403,11 +1431,18 @@ function App(){
  // profile can enter the module but not its default screen.
  useEffect(()=>{
    if(tenantContext && sessionUser && !allowed){
-    const target=settingsViewForPage(page)&&canAccessPage("ajustes")?"ajustes":currentGroup?.id===page?defaultGroupPage(currentGroup,canAccessPage):null;
-    nav(target||firstPage);
+    const target=startupDestination(page,currentGroup,firstPage,canAccessPage);
+    if(target&&target!==page)nav(target);
    }
- },[tenantContext,sessionUser,page,allowed]);
- if(!tenantContext||!sessionUser||!allowed)return <StartupScreen error={authError}/>;
+ },[tenantContext,sessionUser,page,allowed,firstPage]);
+ const noSections=Boolean(tenantContext&&sessionUser&&!allowed&&!firstPage);
+ if(!tenantContext||!sessionUser||!allowed)return <StartupScreen error={authError}
+  pendingPermissions={noSections} onSignOut={signOut}
+  clients={noSections?tenantContext.clients?.filter(c=>c.slug!==tenantContext.client.slug):[]}
+  onSelectClient={slug=>{
+    try{localStorage.setItem("fm_active_tenant",slug);window.location.reload();}
+    catch{setAuthError("Permite el almacenamiento del navegador para cambiar de cliente.");}
+  }}/>;
  const appearance=normalizeClientAppearance(tenantContext.client.appearance);
  const customAppearance=isCustomAppearance(appearance);
  const officialAbadiaLogo="https://farmaciaabadia.com/cdn/shop/files/Logo_400x120px-03_235x@2x.jpg?v=1694444207";
@@ -1419,7 +1454,7 @@ function App(){
   <aside id="farmetrica-sidebar" aria-label="Navegación principal" className={"sidebar "+(mobileMenu?"sidebar-open":"")}>
    <div className="fm-sidebar-top">
     <button className={"brand"+(appearance.logoUrl?" fm-brand-image-only":"")} title="Ir al inicio" aria-label={(appearance.brandName||"Farmetrica")+" — inicio"}
-     onClick={()=>nav(firstPage)}>
+     onClick={()=>{if(firstPage)nav(firstPage)}}>
      <span className={"brand-mark"+(useAbadiaCompactIcon?" fm-brand-has-compact":"")} aria-hidden="true"><img className="fm-emblem" key={appearance.logoUrl} src={appearance.logoUrl||"/brand-logo.webp?v=4"} alt="" referrerPolicy="no-referrer" onError={e=>{if(appearance.logoUrl){e.currentTarget.style.display="none";e.currentTarget.parentElement.dataset.logoFailed="1";}else if(e.currentTarget.dataset.fallback!=="1"){e.currentTarget.dataset.fallback="1";e.currentTarget.src="/brand-logo.webp?v=4";}}}/>{useAbadiaCompactIcon&&<img className="fm-compact-emblem" src={officialAbadiaIcon} alt="" referrerPolicy="no-referrer" onError={e=>{e.currentTarget.style.display="none";}}/>}{appearance.logoUrl&&<span className="fm-logo-error-text">{appearance.brandName||tenantContext.client.name}</span>}</span>{!appearance.logoUrl&&<span>{appearance.brandName||"Farmetrica"}</span>}
     </button>
    </div>

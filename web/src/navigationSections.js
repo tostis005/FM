@@ -24,6 +24,13 @@ export const groupForPage=page=>NAVIGATION_GROUPS.find(g=>g.tabs.some(([id])=>id
 export const availableTabs=(group,canAccess)=>group.tabs.filter(([id])=>canAccess(id));
 export const availableGroups=canAccess=>NAVIGATION_GROUPS.map(group=>({...group,visibleTabs:availableTabs(group,canAccess)})).filter(g=>g.visibleTabs.length);
 export const defaultGroupPage=(group,canAccess)=>group?availableTabs(group,canAccess)[0]?.[0]||null:null;
+// Nunca elegir una ruta no autorizada como fallback al iniciar sesión.
+export function startupDestination(page,group,firstPage,canAccess){
+ if(canAccess(page))return page;
+ if(settingsViewForPage(page)&&canAccess("ajustes"))return "ajustes";
+ const sibling=group?.id===page?defaultGroupPage(group,canAccess):null;
+ return sibling||(firstPage&&canAccess(firstPage)?firstPage:null);
+}
 export function settingsViewForPage(page){const view=page.startsWith("ajustes-")?page.slice(8):null;return SETTINGS_VIEWS.includes(view)?view:null;}
 export function settingsPageFromSearch(search){const section=readSettingsSection(search);return section?"ajustes-"+section:"ajustes";}
 export function navigationUrl(page){

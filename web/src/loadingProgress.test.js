@@ -23,3 +23,29 @@ test("porcentaje conjunto no presupone avance de compras sin conocer su tamaño"
  assert.equal(userLoadingText(combinedPercent([sale,{...buy,progress:null}])),"Cargando datos…");
  assert.equal(combinedPercent([{...sale,completed:true},{...buy,completed:true}]),99);
 });
+
+import {availableGroups,groupForPage,startupDestination} from "./navigationSections.js";
+import {readFileSync} from "node:fs";
+test("una sesión sin secciones no intenta abrir Inicio indefinidamente",()=>{
+ const access=()=>false;
+ assert.equal(availableGroups(access).length,0);
+ assert.equal(startupDestination("dashboard",groupForPage("dashboard"),null,access),null);
+ assert.equal(startupDestination("dashboard",null,"dashboard",access),null);
+});
+test("el arranque conserva enlaces permitidos y elige una sección realmente autorizada",()=>{
+ const access=id=>["ventas-laboratorios","proveedores"].includes(id);
+ const first=availableGroups(access)[0].visibleTabs[0][0];
+ assert.equal(startupDestination("dashboard",groupForPage("dashboard"),first,access),"ventas-laboratorios");
+ assert.equal(startupDestination("proveedores",groupForPage("proveedores"),first,access),"proveedores");
+ assert.equal(startupDestination("ventas",groupForPage("ventas"),first,access),"ventas-laboratorios");
+});
+test("el arranque muestra un estado de permisos distinto de la carga y limita peticiones",()=>{
+ const app=readFileSync(new URL("./main.jsx",import.meta.url),"utf8");
+ const screen=readFileSync(new URL("./LoadingState.jsx",import.meta.url),"utf8");
+ assert.match(app,/pendingPermissions=\{noSections\}/);
+ assert.match(app,/if\(target&&target!==page\)nav\(target\)/);
+ assert.match(app,/setTimeout\(\(\)=>controller.abort\(\),timeout\)/);
+ assert.match(app,/if\(selected&&e.status===403\)return loadContext\(""\)/);
+ assert.match(screen,/Acceso pendiente de permisos/);
+ assert.match(screen,/Cerrar sesión/);
+});

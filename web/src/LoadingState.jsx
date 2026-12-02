@@ -3,20 +3,28 @@ import "./loadingState.css";
 
 // Una única pantalla de arranque a pantalla completa: sin tarjetas o paneles superpuestos.
 // Su marcado replica el HTML inicial para evitar saltos al hidratar la aplicación.
-export function StartupScreen({error=""}){
- const failed=Boolean(error);
+export function StartupScreen({error="",pendingPermissions=false,onSignOut,clients=[],onSelectClient}){
+ const failed=Boolean(error),finished=failed||pendingPermissions;
  return <main className="fm-startup-screen"
-  aria-label={failed?"Error al iniciar Farmetrica":"Iniciando Farmetrica"}>
-  <div className="fm-startup-body" role={failed?"alert":"status"} aria-live={failed?"assertive":"polite"}>
+  aria-label={pendingPermissions?"Acceso pendiente de permisos":failed?"Error al iniciar Farmetrica":"Iniciando Farmetrica"}>
+  <div className="fm-startup-body" role={finished?"alert":"status"} aria-live={finished?"assertive":"polite"}>
    <span className="fm-startup-mark"><img src="/brand-logo.webp?v=4" alt=""/></span>
    <span className="fm-startup-name">FARMETRICA</span>
-   <h1 className="fm-startup-title">{failed?"No hemos podido iniciar tu sesión":"Preparando tu espacio"}</h1>
+   <h1 className="fm-startup-title">{pendingPermissions?"Acceso pendiente de permisos":failed?"No hemos podido iniciar tu sesión":"Preparando tu espacio"}</h1>
    <p className="fm-startup-description">
-    {failed?"Comprueba la conexión y vuelve a intentarlo. "+error:
-     "Estamos verificando tu sesión y preparando tu información."}</p>
-   {failed?<button className="fm-startup-retry" type="button"
-    onClick={()=>window.location.reload()}>Reintentar</button>:
+    {pendingPermissions?"Tu sesión está iniciada, pero todavía no tienes ninguna sección disponible en este cliente. Contacta con tu administrador para que revise tu perfil y tus permisos.":
+     failed?error:"Estamos verificando tu sesión y preparando tu información."}</p>
+   {pendingPermissions&&failed&&<p className="fm-startup-description">{error}</p>}
+   {finished?<button className="fm-startup-retry" type="button"
+    onClick={()=>window.location.reload()}>{pendingPermissions?"Comprobar permisos":"Reintentar"}</button>:
     <span className="fm-startup-spinner" aria-hidden="true"/>}
+   {pendingPermissions&&clients.length>0&&<select className="fm-startup-retry" aria-label="Cambiar de cliente" value=""
+    onChange={e=>onSelectClient?.(e.target.value)}>
+    <option value="" disabled>Cambiar de cliente</option>
+    {clients.map(c=><option key={c.slug} value={c.slug}>{c.name}</option>)}
+   </select>}
+   {finished&&onSignOut&&<button className="fm-startup-retry" style={{marginTop:10}} type="button"
+    onClick={onSignOut}>Cerrar sesión</button>}
   </div>
   <span className="fm-startup-footnote">Inteligencia para tu farmacia</span>
  </main>;

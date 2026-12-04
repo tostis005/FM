@@ -6,7 +6,7 @@ const user={email:"source-ci@example.invalid",name:"Fuentes CI",role:"superadmin
 const currentMonth=new Date().toISOString().slice(0,7);
 const context={user,client:{slug:"ampedia",name:"Ampedia",schema:"ampedia"},
  clients:[{slug:"ampedia",name:"Ampedia"}],role:"superadministrador",pharmacies:[],
- modules:{dashboard:true}};
+ modules:{dashboard:true},sections:{dashboard:true}};
 let uploads=0;
 const errors=[];
 page.on("pageerror",e=>errors.push(e.message));

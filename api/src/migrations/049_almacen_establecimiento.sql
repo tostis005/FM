@@ -1,7 +1,7 @@
 -- Almacén de Ampedia: origen Farmatic independiente, sin incluirlo como farmacia comercial.
 -- El sincronizador identifica todas sus filas por farmacia_codigo='ALMACEN'.
 -- Evitar solicitar ACCESS EXCLUSIVE cada vez que se publica una versión.
-DO $
+DO $$
 BEGIN
  IF NOT EXISTS (
   SELECT 1 FROM pg_attribute
@@ -11,7 +11,7 @@ BEGIN
   ALTER TABLE farmetrica.farmacias
    ADD COLUMN tipo_establecimiento text NOT NULL DEFAULT 'farmacia';
  END IF;
-END $;
+END $$;
 
 DO $$
 BEGIN
@@ -39,10 +39,10 @@ ON CONFLICT (cliente_slug,codigo_origen) DO NOTHING;
 
 -- La relación se resuelve sin suponer el ID: coincide de forma exacta con la
 -- clave que emite el sincronizador (ALMACEN) en el mismo cliente.
-DO $
+DO $$
 BEGIN
  IF to_regclass('farmetrica.farmacias_cliente_tipo_idx') IS NULL THEN
   CREATE INDEX farmacias_cliente_tipo_idx
    ON farmetrica.farmacias(cliente_slug,tipo_establecimiento,id);
  END IF;
-END $;
+END $$;

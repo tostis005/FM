@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import JSZip from "jszip";
 import {readFullLabSales,validateLabPromotion,LAB_EXPORT_MAX_LINES,preparePromotionLabExport} from "./laboratoryExport.js";
-import {buildLabSalesExcel,buildLabSalesZip} from "./exportaciones.js";
+import {buildLabSalesExcel,buildLabSalesZip,labUnitAmounts} from "./exportaciones.js";
 
 const promotion=(id,name)=>({id,name,start:"2026-10-01",end:"2026-10-31",cns:["001474"]});
 const ticket=(i)=>({
@@ -77,11 +77,11 @@ test("las devoluciones se exportan con cantidades e importes positivos",async()=
  const zip=await JSZip.loadAsync(await blob.arrayBuffer());
  const sheet=await zip.file("xl/worksheets/sheet1.xml").async("string");
  const styles=await zip.file("xl/styles.xml").async("string");
- assert.match(sheet,/<c r="G3"><v>2<\/v><\/c>/);
- assert.match(sheet,/<c r="H3"><v>20<\/v><\/c>/);
- assert.match(sheet,/<c r="I3"><v>4<\/v><\/c>/);
- assert.match(sheet,/<c r="J3"><v>16<\/v><\/c>/);
- assert.match(sheet,/<c r="K3" s="4"><v>0\.2<\/v><\/c>/);
+ for(const row of [3,4]){
+  for(const [col,value] of [["G",1],["H",10],["I",2],["J",8]])
+   assert.ok(sheet.includes('<c r="'+col+row+'"><v>'+value+'</v></c>'));
+  assert.ok(sheet.includes('<c r="K'+row+'" s="4"><v>0.2</v></c>'));
+ }
  assert.match(styles,/numFmtId="166" formatCode="0\.00%"/);
  assert.doesNotMatch(sheet,/NOMBRE FARMACIA|VENDEDOR|IdVenta/);
 });
@@ -178,7 +178,9 @@ test("el Excel real conserva ventas sueltas y el simulado solo incluye lotes com
    assert.match(sheet,/T-INCOMPLETO/);
    assert.match(sheet,/<c r="A3" t="inlineStr" s="11">.*?T-OK/);
    assert.match(sheet,/<c r="A4" t="inlineStr" s="11">.*?T-OK/);
-   assert.match(sheet,/<c r="A5" t="inlineStr">.*?T-INCOMPLETO/);
+   assert.match(sheet,/<c r="A5" t="inlineStr" s="11">.*?T-OK/);
+   assert.match(sheet,/<c r="A6" t="inlineStr">.*?T-INCOMPLETO/);
+   assert.match(sheet,/<c r="A7" t="inlineStr">.*?T-INCOMPLETO/);
   }else assert.doesNotMatch(sheet,/T-INCOMPLETO/);
   assert.doesNotMatch(sheet,/T-OTRA-FARMACIA/);
  }
@@ -199,7 +201,9 @@ test("en 3x2, cuatro unidades del mismo ticket se dividen entre lote y venta nor
  const zip=await JSZip.loadAsync(await blob.arrayBuffer());
  const xml=await zip.file("xl/worksheets/sheet1.xml").async("string");
  assert.match(xml,/<c r="A3" t="inlineStr" s="11">.*?T111/);
- assert.match(xml,/<c r="A4" t="inlineStr">.*?T111/);
+ assert.match(xml,/<c r="A4" t="inlineStr" s="11">.*?T111/);
+ assert.match(xml,/<c r="A5" t="inlineStr" s="11">.*?T111/);
+ assert.match(xml,/<c r="A6" t="inlineStr">.*?T111/);
 });
 test("exportar almacén usa su alias y no cambia el filtro de farmacias comerciales",async()=>{
  const promo={...promotion("ALM","Almacén 3x2"),type:"tres_por_dos"};
@@ -232,9 +236,9 @@ test("almacén: descripción, PVP, bruto, descuento, neto y porcentaje en ambas 
  const xml=await zip.file("xl/worksheets/sheet1.xml").async("string"),products=await zip.file("xl/worksheets/sheet2.xml").async("string");
  assert.match(xml,/<c r="D3"[^>]*>.*?001474/);
  assert.match(xml,/<c r="E3"[^>]*>.*?Crema facial almacén/);
- assert.match(xml,/<c r="H3"><v>20<\/v><\/c>/);
- assert.match(xml,/<c r="I3"><v>5<\/v><\/c>/);
- assert.match(xml,/<c r="J3"><v>15<\/v><\/c>/);
+ assert.match(xml,/<c r="H3"><v>10<\/v><\/c>/);
+ assert.match(xml,/<c r="I3"><v>2\.5<\/v><\/c>/);
+ assert.match(xml,/<c r="J3"><v>7\.5<\/v><\/c>/);
  assert.match(xml,/<c r="K3" s="4"><v>0\.25<\/v><\/c>/);
  assert.match(xml,/Ampedia Mercantil/);
  assert.match(products,/Crema facial almacén/);
@@ -252,4 +256,43 @@ test("simulado: mismo CN usa PVP y descripción de almacén en ambos establecimi
  const real=await preparePromotionLabExport(promo,loader,{pharmacyIds:["1"],warehouseIds:["6"],mode:"real"});
  assert.deepEqual(real.map(r=>[r.pvp,r.description,r.net]),[[10,"Crema facial",8],[5,"WAO",4]]);
  await assert.rejects(preparePromotionLabExport(promo,async()=>({total:2,rows:records}),{pharmacyIds:["1"],warehouseIds:["6"],mode:"simulated"}),/ficha de almacén/);
+});
+
+test("desglose por unidad en Excel real y simulado conserva ticket, establecimiento, PVP y totales",async()=>{
+ const promo=promotion("UNITS","Desglose");
+ const original={...ticket(55),pharmacyId:"6",quantity:3,gross:30,lineDiscount:10,net:20,inPromotion:true};
+ for(const mode of ["real","simulated"]){
+  const {blob}=await buildLabSalesExcel(promo,[original],{mode,includeSeller:true,establishmentNames:{"6":"Ampedia Mercantil"}});
+  const zip=await JSZip.loadAsync(await blob.arrayBuffer());
+  const xml=await zip.file("xl/worksheets/sheet1.xml").async("string");
+  const productXml=await zip.file("xl/worksheets/sheet2.xml").async("string");
+  const sum=col=>[3,4,5].reduce((total,i)=>{
+   const match=xml.match(new RegExp('<c r="'+col+i+'"(?: [^>]*)?><v>([^<]+)</v>'));
+   assert.ok(match,col+i);return total+Math.round(Number(match[1])*100);
+  },0);
+  assert.equal(sum("H"),300);assert.equal(sum("I"),3000);
+  assert.equal(sum("J"),1000);assert.equal(sum("K"),2000);
+  for(const i of [3,4,5]){
+   assert.ok(xml.includes('<c r="H'+i+'"><v>1</v></c>'));
+   assert.ok(xml.includes('<c r="G'+i+'"><v>10</v></c>'));
+   assert.ok(xml.includes('<c r="B'+i+'" t="inlineStr"'+(mode==="real"?' s="11"':'')+'>'));
+  }
+  assert.equal((xml.match(/>T55</g)||[]).length,3);
+  assert.equal((xml.match(/>Ampedia Mercantil</g)||[]).length,3);
+  assert.equal((productXml.match(/>001474</g)||[]).length,1);
+ }
+ assert.equal(original.quantity,3);
+});
+test("desglose conserva céntimos y campos desconocidos sin inventar cantidades",()=>{
+ const base={pvp:10,quantity:3,gross:30,lineDiscount:1,net:29,discountRate:1/30};
+ const units=[...labUnitAmounts(base)];
+ assert.equal(units.length,3);
+ assert.equal(units.reduce((s,r)=>s+Math.round(r.lineDiscount*100),0),100);
+ assert.equal(units.reduce((s,r)=>s+Math.round(r.net*100),0),2900);
+ assert.ok(units.every(r=>Math.round(r.gross*100)===Math.round(r.lineDiscount*100)+Math.round(r.net*100)));
+ const unknown=[...labUnitAmounts({...base,lineDiscount:null,net:null})];
+ assert.ok(unknown.every(r=>r.lineDiscount===null&&r.net===null&&r.discountRate===null));
+ for(const quantity of [null,0,1,1.5])assert.deepEqual([...labUnitAmounts({...base,quantity})],[{...base,quantity}]);
+ const precise=[...labUnitAmounts({...base,gross:1.00001,lineDiscount:0.00001,net:1})];
+ assert.equal(precise.reduce((s,r)=>s+Math.round(r.gross*1e6),0),1000010);
 });

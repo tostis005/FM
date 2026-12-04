@@ -233,6 +233,29 @@ function madridParts(isoDate){
   const time=(Number(p.hour)*3600+Number(p.minute)*60+Number(p.second))/86400;
   return {serial,time};
 }
+// Desglose exclusivamente de presentación: no alterar el cálculo de lotes,
+// los tickets ni los importes del ERP. Repartir los céntimos sobrantes sin
+// duplicar totales y conservar la precisión original (hasta seis decimales).
+const labUnitCount=quantity=>Number.isSafeInteger(quantity)&&quantity>1?quantity:1;
+export function* labUnitAmounts(amounts){
+  const count=labUnitCount(amounts.quantity);
+  if(count===1){yield amounts;return;}
+  const values=[amounts.gross,amounts.lineDiscount,amounts.net];
+  const scale=values.some(v=>v!==null&&Math.abs(v*100-Math.round(v*100))>1e-7)?1000000:100;
+  const scaled=v=>v===null?null:Math.round(v*scale);
+  const [gross,discount,net]=values.map(scaled);
+  const share=(total,index)=>total===null?null:
+    Math.round(total*(index+1)/count)-Math.round(total*index/count);
+  for(let i=0;i<count;i++){
+    const d=share(discount,i),n=share(net,i);
+    // Cuando el bruto original se obtiene de neto + descuento, reconstruir
+    // cada bruto con sus componentes para que la identidad siga cumpliéndose.
+    const g=n!==null&&d!==null?n+d:share(gross,i);
+    yield {...amounts,quantity:1,gross:g===null?null:g/scale,
+      lineDiscount:d===null?null:d/scale,net:n===null?null:n/scale,
+      discountRate:g!==null&&g>0&&d!==null?d/g:null};
+  }
+}
 export async function buildLabSalesExcel(promo,lines,{includeSeller=false,mode="real",establishmentNames={}}={}){
   ensureValidCNs(promo);
   const ordered=[...lines].sort((a,b)=>new Date(a.at)-new Date(b.at));
@@ -246,19 +269,24 @@ export async function buildLabSalesExcel(promo,lines,{includeSeller=false,mode="
   const rows=[
     [promo.name],
     includeSeller?["VENDEDOR",...LAB_HEADERS,"Establecimiento"]:[...LAB_HEADERS,"Establecimiento"],
-    ...ordered.map(line=>{
-      const {serial,time}=madridParts(line.at);
-      const amounts=ticketLineAmounts(line,{absolute:true});
-      return [
+  ];
+  const rowCount=ordered.reduce((total,line)=>total+labUnitCount(ticketLineAmounts(line,{absolute:true}).quantity),0);
+  if(rowCount>1048574)throw Error("El desglose por unidades supera el límite de filas de Excel. Reduce el periodo de exportación.");
+  const highlightedRows=[];
+  for(const line of ordered){
+    const {serial,time}=madridParts(line.at);
+    for(const amounts of labUnitAmounts(ticketLineAmounts(line,{absolute:true}))){
+      if(mode==="real"&&line.inPromotion===true)highlightedRows.push(rows.length);
+      rows.push([
         ...(includeSeller?[String(line.sellerName||line.sellerId||"")]:[]),
         line.ticket||"",serial,time,
         sourceCN(line),line.articleName||line.description||"",
         amounts.pvp,amounts.quantity,amounts.gross,
         amounts.lineDiscount,amounts.net,amounts.discountRate,
         establishmentNames[String(line.pharmacyId)]||line.pharmacyName||String(line.pharmacyId||""),
-      ];
-    }),
-  ];
+      ]);
+    }
+  }
   const productMap=new Map();
   for(const line of ordered){
     const cn=sourceCN(line);if(!cn)continue;
@@ -270,8 +298,6 @@ export async function buildLabSalesExcel(promo,lines,{includeSeller=false,mode="
   const products=[["Código","Descripción","P.v.p."],...productMap.values()];
   // Exportar importes numéricos: el porcentaje utiliza el formato Excel 0,00 %.
   // Las devoluciones muestran cantidades e importes absolutos sin tocar el origen.
-  const highlightedRows=ordered.flatMap((line,index)=>
-    mode==="real"&&line.inPromotion===true?[index+2]:[]);
   const blob=await workbook([
     {name:"Export",rows,widths:[...(includeSeller?[26]:[]),23,17,15,14,65,14,13,19,20,19,20,32],
       dateCols:[includeSeller?2:1],timeCols:[includeSeller?3:2],

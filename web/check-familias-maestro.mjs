@@ -7,7 +7,7 @@ const user={email:"familias-ci@example.invalid",name:"Pruebas familias",role:"su
 const pharmacies=[{id:"1",name:"Farmacia Abadía",sourceCode:"ABA"},
  {id:"2",name:"Farmacia Europa",sourceCode:"EUR"}];
 const context={user,role:"superadministrador",client:{slug:"ampedia",name:"Ampedia",schema:"ampedia"},
- clients:[{slug:"ampedia",name:"Ampedia"}],pharmacies,modules:{stock:true}};
+ clients:[{slug:"ampedia",name:"Ampedia"}],pharmacies,modules:{stock:true},sections:{stock:true,"familias-maestro":true}};
 const calls=[],errors=[];
 page.on("pageerror",err=>errors.push(err.message));
 const references=[

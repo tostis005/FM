@@ -58,7 +58,7 @@ export default function DetalleVentas({promotions=[],pharmacies=[],warehouses=[]
     return()=>clearTimeout(timeout);
   },[JSON.stringify(columnDraft)]);
   const {scopeIds,warehouseNames,warehouses:scopedWarehouses,includeWarehouses}=promotionExtractionScope(
-    pharmacyScopeIds??pharmacies.map(p=>p.id),simulator?warehouses:[]);
+    pharmacyScopeIds??pharmacies.map(p=>p.id),warehouses);
   const singlePharmacy=singlePharmacyContext&&!includeWarehouses;
   const establishments=[...pharmacies,...scopedWarehouses];
   const warehouseKey=JSON.stringify(warehouseNames);
@@ -84,7 +84,8 @@ export default function DetalleVentas({promotions=[],pharmacies=[],warehouses=[]
     if(!promotions.length)setPromoId("");
   },[promotions.map(p=>p.id).join("|")]);
   const visibleColumns=TICKET_COLUMNS.filter(([key])=>
-   (!simulator||key!=="at")&&(!singlePharmacy||key!=="pharmacy"));
+   (!simulator||key!=="at")&&(!singlePharmacy||key!=="pharmacy"))
+   .map(col=>includeWarehouses&&col[0]==="pharmacy"?[col[0],"Establecimiento",...col.slice(2)]:col);
   const filters=promo?{
     cns:promo.cns||[],start:simulator?promo.start:applied.start||promo.start,
     end:simulator?promo.end:applied.end||promo.end||civilToday(),

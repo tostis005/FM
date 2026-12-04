@@ -17,7 +17,7 @@ export function validateLabPromotion(promo){
     throw new Error("Revisa las fechas de la campaña "+promo.name+" antes de exportarla.");
 }
 export async function readFullLabSales(promo,loadTicketLines,onProgress=()=>{},{
- pharmacyIds=null,includeWarehouses=false
+ pharmacyIds=null,includeWarehouses=false,warehouseCatalog=false
 }={}){
   const selected=pharmacyIds===null?null:[...new Set(pharmacyIds.map(String))];
   if(selected!==null&&(!selected.length||selected.some(id=>!/^[1-9]\d{0,5}$/.test(id))))
@@ -26,7 +26,8 @@ export async function readFullLabSales(promo,loadTicketLines,onProgress=()=>{},{
   const rows=[];
   const filters={cns:promo.cns,start:promo.start,end:promo.end,
     ...(selected===null?{}:{columnFilters:{pharmacy:selected}}),
-    orderBy:"at",orderDir:"asc",...(includeWarehouses?{includeWarehouses:true}:{})};
+    orderBy:"at",orderDir:"asc",...(includeWarehouses?{includeWarehouses:true}:{}),
+    ...(warehouseCatalog?{warehouseCatalog:true}:{})};
   let expected=null;
   for(let offset=0;offset<LAB_EXPORT_MAX_LINES;offset+=LAB_EXPORT_PAGE_SIZE){
     const response=await loadTicketLines({...filters,offset,limit:LAB_EXPORT_PAGE_SIZE});
@@ -94,8 +95,26 @@ export async function preparePromotionLabExport(promo,loadTicketLines,{
  if(!["real","simulated"].includes(mode))throw new Error("Modo de exportación no válido");
  const selectedIds=[...new Set([...(pharmacyIds||[]),...warehouseIds].map(String))];
  const original=await readFullLabSales(promo,loadTicketLines,onProgress,{
-  pharmacyIds:selectedIds,includeWarehouses:warehouseIds.length>0
+  pharmacyIds:selectedIds,includeWarehouses:warehouseIds.length>0,
+  warehouseCatalog:mode==="simulated"&&warehouseIds.length>0
  });
  return mode==="real"?classifyRealPromotionLines(promo,original):
-  eligiblePromotionLines(promo,original,{simulate:true});
+  eligiblePromotionLines(promo,warehouseIds.length?normalizeWarehouseCatalog(promo,original):original,{simulate:true});
 }
+
+ // El PVP de ficha debe ser la base de todos los importes teóricos, no
+ // únicamente la celda de PVP. El informe real nunca pasa por esta función.
+ export function normalizeWarehouseCatalog(promo,lines){
+  const allowed=new Set(promo.cns.map(String));
+  return lines.map(line=>{
+   const quantity=Number(line.quantity);
+   if(!Number.isFinite(quantity)||quantity<=0)return line;
+   const ref=line.warehouseCatalog;
+   if(!ref||!allowed.has(ref.cn)||!String(ref.name||"").trim()||
+      ref.pvp==null||!Number.isFinite(Number(ref.pvp))||Number(ref.pvp)<0)
+    throw Error("No hay PVP y descripción únicos en la ficha de almacén para el CN "+(line.nationalCode||line.cn)+" (ticket "+line.ticket+"). Revisa el catálogo Farmatic.");
+   const pvp=Number(ref.pvp),gross=pvp*quantity;
+   return {...line,nationalCode:ref.cn,articleName:ref.name,description:ref.name,
+    pvp,gross,lineDiscount:0,net:gross};
+  });
+ }

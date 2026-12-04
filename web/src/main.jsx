@@ -1697,7 +1697,7 @@ function App(){
       label="campañas" onPageChange={setReportPage}
       onPageSizeChange={n=>{setReportPageSize(n);setReportPage(0)}}/>
   </section>
-  <DetalleVentas promotions={reportFilteredCampaigns} pharmacies={pharmacies} pharmacyScopeIds={effectivePharmacyIds} connected={promotionStoreStatus==="connected"} />
+  <DetalleVentas promotions={reportFilteredCampaigns} pharmacies={pharmacies} warehouses={promotionWarehouses(tenantContext?.role,tenantContext?.warehouses||[])} pharmacyScopeIds={effectivePharmacyIds} connected={promotionStoreStatus==="connected"} />
   <section className="card campaign-cn-panel">
    <div className="section-heading"><div><h2>CNs incluidos</h2></div><span className="count-label">{reportCNs.length} CNs</span></div>
    <div className="list-options"><label>Buscar CN <input type="search" placeholder="CN o descripción…" value={cnSearch} onChange={e=>{setCnSearch(e.target.value);setCnPage(0)}}/></label>

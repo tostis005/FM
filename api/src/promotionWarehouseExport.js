@@ -57,3 +57,54 @@ export async function completeWarehouseTicketNames(pool,context,rows,{warehouseI
   const name=names.get(r.nationalCode);return name?{...r,articleName:name,description:name}:r;
  });
 }
+
+ // Referencia exclusiva del maestro Farmatic de los almacenes autorizados.
+ // No modificar tickets reales ni escoger un PVP de otra farmacia.
+ export async function attachWarehouseCatalog(pool,context,rows,{warehouseIds=[],cns=[],articleKeys=[]}={}){
+  if(!rows.length)return rows;
+  const {client,allowedPharmacyIds=[]}=context;
+  if(!/^[a-z][a-z0-9_]{1,62}$/.test(client?.schema||"")||!/^[a-z][a-z0-9_]{1,62}$/.test(client?.slug||""))
+   throw Error("Contexto de artículos no autorizado");
+  const allowed=new Set(allowedPharmacyIds.map(Number));
+  const warehouses=new Set(warehouseIds.map(Number).filter(id=>allowed.has(id)));
+  const requested=new Set(cns.map(cn6).filter(Boolean)), links=new Map();
+  for(const a of articleKeys){
+   if(!requested.has(a.cn))continue;
+   const set=links.get(a.key)||new Set();set.add(a.cn);links.set(a.key,set);
+  }
+  const resolve=row=>{
+   if(!allowed.has(Number(row.pharmacyId)))return null;
+   const explicit=String(row.nationalCode??"").trim();
+   const cn=/^\d{6,7}$/.test(explicit)?explicit.slice(0,6):null;
+   if(cn&&requested.has(cn))return cn;
+   const origin=label(row.sourceArticleId||row.cn);
+   const local=links.get(String(row.pharmacyId)+"|"+origin);
+   if(local?.size)return local.size===1?[...local][0]:null;
+   return requested.has(origin)?origin:null;
+  };
+  const resolved=rows.map(resolve);
+  const needed=new Set(resolved.filter(Boolean));
+  const pairs=articleKeys.flatMap(({cn,key})=>{
+   const split=key.indexOf("|"),id=Number(key.slice(0,split));
+   return needed.has(cn)&&warehouses.has(id)?[{cn,warehouse_id:id,source_id:key.slice(split+1)}]:[];
+  });
+  const catalog=new Map(), conflicts=new Set();
+  if(pairs.length){
+   const {rows:items}=await pool.query(`
+    SELECT k.cn, nullif(btrim(a.nombre),'') AS name,a.pvp::float8 AS pvp
+    FROM jsonb_to_recordset($3::jsonb) AS k(cn text,warehouse_id int,source_id text)
+    JOIN farmetrica.farmacias f ON f.id=k.warehouse_id AND f.cliente_slug=$1
+      AND f.id=ANY($2::int[]) AND f.tipo_establecimiento='almacen'
+    JOIN "${client.schema}".articulos a ON ${pharmacySourceCodeMatchSQL("f","a.farmacia_codigo")}
+      AND btrim(a.origen_id::text)=k.source_id
+   `,[client.slug,[...warehouses],JSON.stringify(pairs)]);
+   for(const item of items){
+    const name=label(item.name), pvp=item.pvp;
+    if(!name||pvp==null||!Number.isFinite(Number(pvp))||Number(pvp)<0)continue;
+    const value={cn:item.cn,name,pvp:Number(pvp)},old=catalog.get(item.cn);
+    if(old&&(old.name!==value.name||old.pvp!==value.pvp))conflicts.add(item.cn);
+    else catalog.set(item.cn,value);
+   }
+  }
+  return rows.map((row,i)=>({...row,warehouseCatalog:conflicts.has(resolved[i])?null:catalog.get(resolved[i])||null}));
+ }

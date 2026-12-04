@@ -46,7 +46,7 @@ import {setupGenericOfferHistory} from "./genericOfferHistory.js";
 import {setupGenericOfferSales} from "./genericOfferSales.js";
 import {setupGenericosVentasFast} from "./genericosVentasFast.js";
 import {pharmacyDataCodeSQL,pharmacySourceCodeMatchSQL} from "./pharmacyCodes.js";
-import {warehouseTicketDiscountSQL,completeWarehouseTicketNames} from "./promotionWarehouseExport.js";
+import {warehouseTicketDiscountSQL,completeWarehouseTicketNames,attachWarehouseCatalog} from "./promotionWarehouseExport.js";
 import { setupTenantPromotions } from "./promocionesTenant.js";
 import {setupPromotionObjectives} from "./promocionesObjetivos.js";
 import {calculatePromotionTracking} from "./promotionTrackingSales.js";
@@ -428,7 +428,7 @@ const ticketColumns = Object.freeze({
 app.post("/api/ventas/detalle", ...requireTenantModule("promociones"), async (req, res, next) => {
   const { start, end, cns, farmaciaId, ticket, cn, offset = 0, limit = 25,
     columnFilters = {}, orderBy = "at", orderDir = "desc",
-    includeWarehouses = false } = req.body || {};
+    includeWarehouses = false, warehouseCatalog = false } = req.body || {};
   if (!validDates(start, end) || !validCodes(cns) || !cns.length ||
       cns.length > 1000 || typeof offset !== "number" || !Number.isInteger(offset) ||
       offset < 0 || offset > 50000 || !Number.isInteger(limit) || limit < 1 || limit > 500 ||
@@ -447,7 +447,8 @@ app.post("/api/ventas/detalle", ...requireTenantModule("promociones"), async (re
         return typeof value!=="string"||value.length>80;
       }) ||
       !Object.hasOwn(ticketColumns,orderBy) || !["asc","desc"].includes(orderDir) ||
-      typeof includeWarehouses!=="boolean") {
+      typeof includeWarehouses!=="boolean" || typeof warehouseCatalog!=="boolean" ||
+      (warehouseCatalog&&!includeWarehouses)) {
     return res.status(400).json({ error: "Filtros de ventas inválidos" });
   }
   if(includeWarehouses&&!["gestor","administrador","superadministrador"].includes(req.context.role))
@@ -521,8 +522,11 @@ app.post("/api/ventas/detalle", ...requireTenantModule("promociones"), async (re
     const withSeller=await nameCommercialRows(pool,exportScope,rows);
     const enriched=await nameTicketArticleRows(pool,exportScope,withSeller);
     const named=includeWarehouses?await completeWarehouseTicketNames(pool,exportScope,enriched,{warehouseIds,cns,articleKeys}):enriched;
+    const output=warehouseCatalog?await attachWarehouseCatalog(pool,exportScope,named,{
+      warehouseIds:(req.context.warehouses||[]).filter(w=>w.active!==false).map(w=>Number(w.id)),cns,articleKeys
+    }):named;
     res.json({
-      rows:named,total:countRows[0]?.total||0,offset,limit,
+      rows:output,total:countRows[0]?.total||0,offset,limit,
       origin:req.context.client.schema+".fm_ventas_analitica",
       sellerNamesAvailable:named.some(row=>row.sellerName&&row.sellerName!==row.sellerId),
     });

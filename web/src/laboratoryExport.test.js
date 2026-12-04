@@ -240,3 +240,16 @@ test("almacén: descripción, PVP, bruto, descuento, neto y porcentaje en ambas 
  assert.match(products,/Crema facial almacén/);
  assert.match(products,/<c r="C2"><v>10<\/v><\/c>/);
 });
+
+test("simulado: mismo CN usa PVP y descripción de almacén en ambos establecimientos, sin alterar el real",async()=>{
+ const promo={...promotion("CAT","20%"),type:"descuento_porcentaje",discountPercent:20};
+ const reference={cn:"001474",name:"Ficha almacén",pvp:12};
+ const records=[{...ticket(1),pharmacyId:"1"},
+  {...ticket(2),pharmacyId:"6",pvp:5,gross:5,lineDiscount:1,net:4,description:"WAO"}];
+ const loader=async filters=>({total:2,rows:records.map(row=>filters.warehouseCatalog?{...row,warehouseCatalog:reference}:row)});
+ const simulated=await preparePromotionLabExport(promo,loader,{pharmacyIds:["1"],warehouseIds:["6"],mode:"simulated"});
+ assert.deepEqual(simulated.map(r=>[r.pvp,r.description,r.gross,r.lineDiscount,r.net]),[[12,"Ficha almacén",12,2.4,9.6],[12,"Ficha almacén",12,2.4,9.6]]);
+ const real=await preparePromotionLabExport(promo,loader,{pharmacyIds:["1"],warehouseIds:["6"],mode:"real"});
+ assert.deepEqual(real.map(r=>[r.pvp,r.description,r.net]),[[10,"Crema facial",8],[5,"WAO",4]]);
+ await assert.rejects(preparePromotionLabExport(promo,async()=>({total:2,rows:records}),{pharmacyIds:["1"],warehouseIds:["6"],mode:"simulated"}),/ficha de almacén/);
+});

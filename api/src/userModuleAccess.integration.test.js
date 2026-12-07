@@ -12,7 +12,7 @@ test("PostgreSQL: intersección de módulos por cliente/usuario y restricciones 
  const app={
   get:(name,...handlers)=>routes.set("GET "+name,handlers),
   put:(name,...handlers)=>routes.set("PUT "+name,handlers),
-  post(){},patch(){},delete(){}
+  post(){},patch(){},delete:(name,...handlers)=>routes.set("DELETE "+name,handlers)
  };
  const {requireTenant}=setupTenant(app,pool,{
   requireUser:(req,res,next)=>next(),
@@ -21,11 +21,11 @@ test("PostgreSQL: intersección de módulos por cliente/usuario y restricciones 
  app.get("/api/analytics/pedidos/qa",...requireTenant(),(_req,res)=>res.json({ok:true}));
  const slug="modqa"+randomBytes(5).toString("hex");
  const email="modules-"+slug+"@example.invalid";
- async function call(method,path,{body={},modules=["ventas"],role="administrador",profilePermissions=null}={}){
-  const auth={email,role:"usuario",tenants:[{
+ async function call(method,path,{body={},modules=["ventas"],role="administrador",profilePermissions=null,actor=email}={}){
+  const auth={email:actor,role:"usuario",tenants:[{
    slug,active:true,role,module_grants:modules,profile_permissions:profilePermissions,pharmacies:[]
   }]};
-  const req={user:auth,path,method,body,query:{},
+  const req={user:auth,path,method,body,params:{email},query:{},
    get:key=>key==="x-farmetrica-cliente"?slug:""};
   const res={statusCode:200,status(v){this.statusCode=v;return this},json(data){this.data=data;return this}};
   for(const h of routes.get(method+" "+path)||[]){
@@ -74,6 +74,16 @@ test("PostgreSQL: intersección de módulos por cliente/usuario y restricciones 
   assert.equal(response.data.modules.ventas,false);
   rows=(await pool.query("SELECT perfil_id FROM farmetrica.usuario_clientes WHERE email=$1 AND cliente_slug=$2",[email,slug])).rows;
   assert.equal(Number(rows[0].perfil_id),profileId);
+  const remove="/api/tenant/usuarios/:email";
+  const actor="manager@example.invalid";
+  assert.equal((await call("DELETE",remove)).statusCode,404,"cannot remove own membership");
+  assert.equal((await call("DELETE",remove,{actor,role:"gestor"})).statusCode,404);
+  assert.equal((await call("PUT","/api/tenant/usuarios",{body:{...body,mode:"create"}})).statusCode,409);
+  assert.equal((await call("DELETE",remove,{actor})).data.deleted,true);
+  assert.deepEqual((await call("GET","/api/tenant/usuarios")).data,[]);
+  assert.equal((await pool.query("SELECT activo FROM farmetrica.usuario_clientes WHERE email=$1",[email])).rows[0].activo,false);
+  assert.equal((await call("PUT","/api/tenant/usuarios",{body:{...body,mode:"edit"}})).statusCode,404);
+  assert.equal((await call("PUT","/api/tenant/usuarios",{body:{...body,mode:"create"}})).statusCode,200);
  }finally{
   await pool.query("DELETE FROM farmetrica.clientes WHERE slug=$1",[slug]).catch(()=>{});
   await pool.query("DELETE FROM farmetrica.perfiles WHERE clave=$1",["perfil-"+slug]).catch(()=>{});

@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from "react";
-import {CheckCircle2,Copy,Users} from "lucide-react";
+import {ArrowLeft,CheckCircle2,Copy,Plus} from "lucide-react";
 import SortableDataTable from "./SortableDataTable.jsx";
 import {LoadingPanel,LoadingStatus} from "./LoadingState.jsx";
 import "./moduleDemo.css";
@@ -15,7 +15,7 @@ async function api(path,options={}){
 export default function EquipoPerfiles({client,pharmacies=[],managerRole="administrador"}){
  const [users,setUsers]=useState([]),[profiles,setProfiles]=useState([]),
   [form,setForm]=useState(newUser),[editing,setEditing]=useState(""),
-  [copySource,setCopySource]=useState(""),[loading,setLoading]=useState(true),
+  [view,setView]=useState("list"),[copySource,setCopySource]=useState(""),[loading,setLoading]=useState(true),
   [busy,setBusy]=useState(false),[sending,setSending]=useState(""),
   [feedback,setFeedback]=useState("");
  const headers={"X-Farmetrica-Cliente":client};
@@ -36,13 +36,20 @@ export default function EquipoPerfiles({client,pharmacies=[],managerRole="admini
  },[client]);
  function reset(){
   setForm({...newUser(),profileId:String(initialProfile?.profileId||"")});
-  setEditing("");setCopySource("");
+  setEditing("");setCopySource("");setView("list");
+ }
+ function createUser(source){
+  reset();setFeedback("");setView("create");
+  if(source){
+   setCopySource(source.email);
+   setForm({...newUser(),profileId:String(source.profileId),pharmacies:(source.pharmacies||[]).map(String)});
+  }
  }
  function editUser(user){
   setForm({email:user.email,name:user.name||"",profileId:String(user.profileId||""),
    pharmacies:(user.pharmacies||[]).map(String),active:Boolean(user.active),
    authType:user.authType==="interno"?"local":user.authType});
-  setEditing(user.email);setCopySource("");setFeedback("");
+  setView("edit");setEditing(user.email);setCopySource("");setFeedback("");
  }
  function copyFrom(email){
   setCopySource(email);
@@ -54,7 +61,7 @@ export default function EquipoPerfiles({client,pharmacies=[],managerRole="admini
   event.preventDefault();setBusy(true);setFeedback("");
   try{
    const saved=await api("/api/tenant/usuarios",{method:"PUT",headers,
-    body:JSON.stringify({...form,profileId:Number(form.profileId||initialProfile?.profileId)})});
+    body:JSON.stringify({...form,mode:view,profileId:Number(form.profileId||initialProfile?.profileId)})});
    await refresh();reset();
    setFeedback(saved.invitationRequired?
     saved.invitationSent?
@@ -62,6 +69,15 @@ export default function EquipoPerfiles({client,pharmacies=[],managerRole="admini
      saved.invitationMessage||"Usuario guardado. Reenvía la invitación desde el listado.":
     "Usuario guardado con su perfil y farmacias.");
   }catch(e){setFeedback(e.message)}finally{setBusy(false);}
+ }
+ async function removeUser(user){
+  if(!window.confirm(`¿Eliminar a ${user.email} de este cliente? Perderá el acceso a sus farmacias.`))return;
+  setBusy(true);setFeedback("");
+  try{
+   await api("/api/tenant/usuarios/"+encodeURIComponent(user.email),{method:"DELETE",headers});
+   setUsers(previous=>previous.filter(item=>item.email!==user.email));
+   setFeedback("Usuario eliminado de este cliente.");
+  }catch(e){setFeedback(e.message)}finally{setBusy(false)}
  }
  async function resend(email){
   setSending(email);setFeedback("");
@@ -74,13 +90,13 @@ export default function EquipoPerfiles({client,pharmacies=[],managerRole="admini
  const selected=profiles.find(p=>String(p.profileId)===String(form.profileId));
  const allPharmaciesRole=["gestor","administrador"].includes(selected?.baseRole);
  return <div className="fm-management">
-  <div className="page-header"><h1>Usuarios</h1></div>
-  <p className="fm-profile-intro">Cada usuario recibe un perfil global de permisos.
-   Gestores y administradores tienen acceso a todas las farmacias del cliente; el personal de farmacia mantiene su ámbito asignado.
-   Los módulos y operaciones se configuran desde <strong>Perfiles</strong>.</p>
+  {view!=="list"&&<button type="button" className="btn btn-secondary" disabled={busy}
+   onClick={()=>{reset();setFeedback("")}}><ArrowLeft size={16}/> Volver a usuarios</button>}
+  <div className="page-header"><h1>{view==="list"?"Usuarios":editing?"Editar usuario":"Nuevo usuario"}</h1>
+   {view==="list"&&<button className="btn btn-primary" disabled={loading||busy||!selectable.length}
+    onClick={()=>createUser()}><Plus size={16}/> Crear nuevo usuario</button>}</div>
   {feedback&&<div className="fm-manage-feedback" role="status">{feedback}</div>}
-  <section className="card fm-manage-client">
-   <div className="section-heading"><h2>{editing?"Modificar usuario":"Nuevo usuario"}</h2><Users size={20}/></div>
+  {view!=="list"?<section className="card fm-manage-client">
    <form className="fm-manage-form" onSubmit={save}>
     <label>Correo electrónico
      <input type="email" required maxLength={254} autoComplete="off"
@@ -144,12 +160,11 @@ export default function EquipoPerfiles({client,pharmacies=[],managerRole="admini
     <div className="fm-manage-wide" style={{display:"flex",gap:10,flexWrap:"wrap"}}>
      <button className="btn btn-primary" type="submit" disabled={busy||loading||!profiles.length}>
       <CheckCircle2 size={16}/>{busy?"Guardando…":editing?"Guardar cambios":"Crear usuario"}</button>
-     {editing&&<button type="button" className="btn btn-secondary" disabled={busy}
-      onClick={reset}>Cancelar edición</button>}
+     <button type="button" className="btn btn-secondary" disabled={busy}
+      onClick={()=>{reset();setFeedback("")}}>Cancelar</button>
     </div>
    </form>
-  </section>
-  <section className="card fm-manage-client">
+  </section>:<section className="card fm-manage-client">
    <div className="section-heading"><h2>Usuarios asignados</h2>
     <span>{loading?<LoadingStatus compact label="Cargando equipo…"/>:users.length+" personas"}</span></div>
    {loading?<LoadingPanel kind="table" label="Consultando usuarios y perfiles…"/>:
@@ -165,16 +180,17 @@ export default function EquipoPerfiles({client,pharmacies=[],managerRole="admini
       <div key={u.email+"actions"} style={{display:"flex",gap:7,flexWrap:"wrap"}}>
        <button className="btn btn-secondary btn-sm" type="button" disabled={busy}
         onClick={()=>editUser(u)}>Editar</button>
-       <button className="btn btn-secondary btn-sm" type="button" disabled={busy}
-        onClick={()=>{setEditing("");setForm({...newUser(),profileId:String(u.profileId||""),
-         pharmacies:(u.pharmacies||[]).map(String)});}}>
-        <Copy size={14}/> Usar perfil</button>
+       {selectable.some(p=>String(p.profileId)===String(u.profileId))&&
+        <button className="btn btn-secondary btn-sm" type="button" disabled={busy}
+         onClick={()=>createUser(u)}><Copy size={14}/> Usar perfil</button>}
+       {u.canDelete&&<button className="btn btn-secondary btn-sm" type="button" disabled={busy||Boolean(sending)}
+        onClick={()=>removeUser(u)}>Eliminar</button>}
        {u.authType!=="google"&&u.active&&<button className="btn btn-secondary btn-sm"
         type="button" disabled={Boolean(sending)} onClick={()=>resend(u.email)}>
         {sending===u.email?"Enviando…":"Reenviar invitación"}</button>}
       </div>
      ])}/>}
    {!loading&&!users.length&&<p>No hay usuarios asignados.</p>}
-  </section>
+  </section>}
  </div>;
 }

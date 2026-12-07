@@ -1766,7 +1766,7 @@ function App(){
       onSaveObjectives={saveObjectivesFromPlanner} onBack={returnFromPlanner}/>
     )}
 
-    {page==="usuarios"&&<EquipoCliente client={tenantContext.client.slug} pharmacies={tenantContext.pharmacies} managerRole={tenantContext.role}/>}
+    {page==="usuarios"&&<EquipoCliente key={tenantContext.client.slug} client={tenantContext.client.slug} pharmacies={tenantContext.pharmacies} managerRole={tenantContext.role}/>}
     {page==="perfiles"&&["gestor","administrador","superadministrador"].includes(role)&&
       <PerfilesGlobales client={tenantContext.client.slug} role={role}
        onSaved={()=>loadContext(tenantContext.client.slug)}/>}

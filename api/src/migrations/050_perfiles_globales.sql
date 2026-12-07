@@ -83,7 +83,8 @@ BEGIN
  -- cada combinación exacta se convierte en un perfil global reutilizable.
  FOR existing IN
   SELECT email,cliente_slug,rol,modulos,secciones
-  FROM farmetrica.usuario_clientes WHERE perfil_id IS NULL
+  FROM farmetrica.usuario_clientes uc WHERE perfil_id IS NULL
+    AND (to_jsonb(uc)->>'eliminado') IS DISTINCT FROM 'true'
   ORDER BY cliente_slug,email
  LOOP
   picked_id:=NULL;

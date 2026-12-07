@@ -863,26 +863,48 @@ export function setupTenant(app,pool,{requireUser,requireSuperadmin,
         sections,grantableSections:sections.filter(s=>req.context.sections[s.id]===true).map(s=>s.id)});
     }catch(e){next(e);}
   });
+  // Shared by the list and the mutation, including the manager's full pharmacy scope.
+  const deletableMembershipSQL=`uc.email<>$4 AND NOT EXISTS
+    (SELECT 1 FROM farmetrica.superadministradores sa WHERE sa.email=uc.email)
+    AND (NOT $3::boolean OR (uc.rol IN ('farmacia','colaborador')
+      AND uc.farmacias && $2::int[] AND uc.farmacias <@ $2::int[]
+      AND NOT EXISTS (SELECT 1 FROM farmetrica.perfiles p
+        WHERE p.id=uc.perfil_id AND p.permisos->'auditoria' ? 'ver')))`;
+  const deletionScope=req=>[req.context.client.slug,req.context.allowedPharmacyIds,
+    req.context.role==="gestor",asEmail(req.user.email)];
   app.get("/api/tenant/usuarios",...requireTenantManager(),async(req,res,next)=>{
     try{
-      const scoped=req.context.role==="gestor";
+
       const {rows}=await pool.query(
         `SELECT uc.email,coalesce(a.nombre,'') AS name,uc.rol AS role,
           uc.perfil_id AS "profileId",p.nombre AS "profileName",
           uc.farmacias::text[] AS pharmacies,uc.activo AS active,
           uc.metodo_acceso AS "authType",
-          (cr.email IS NOT NULL) AS "hasPassword"
+          (cr.email IS NOT NULL) AS "hasPassword",(${deletableMembershipSQL}) AS "canDelete"
          FROM farmetrica.usuario_clientes uc
          LEFT JOIN public.acceso_cuentas a ON a.email=uc.email
          LEFT JOIN farmetrica.perfiles p ON p.id=uc.perfil_id
          LEFT JOIN farmetrica.credenciales_locales cr ON cr.email=uc.email AND cr.activo=true
-         WHERE uc.cliente_slug=$1
+         WHERE uc.cliente_slug=$1 AND NOT uc.eliminado
           AND (NOT $3::boolean OR (uc.rol IN ('farmacia','colaborador')
             AND uc.farmacias && $2::int[]))
          ORDER BY uc.email`,
-        [req.context.client.slug,req.context.allowedPharmacyIds,scoped]);
+        deletionScope(req));
       res.json(rows);
     }catch(e){next(e);}
+  });
+  app.delete("/api/tenant/usuarios/:email",...requireTenantManager(),async(req,res,next)=>{
+    const email=asEmail(req.params.email);
+    if(!EMAIL.test(email)||email.length>254)return res.status(400).json({error:"Correo no válido"});
+    try{
+      const {rowCount}=await pool.query(`UPDATE farmetrica.usuario_clientes uc
+        SET eliminado=true,activo=false,google_invitado=false,rol='colaborador',
+            farmacias='{}',perfil_id=NULL,modulos=NULL,secciones=NULL
+        WHERE uc.cliente_slug=$1 AND uc.email=$5 AND NOT uc.eliminado AND ${deletableMembershipSQL}`,
+        [...deletionScope(req),email]);
+      if(!rowCount)return res.status(404).json({error:"Usuario no encontrado o fuera de tu ámbito"});
+      res.json({deleted:true});
+    }catch(e){next(e)}
   });
   // Los módulos y pantallas se heredan del perfil global. El usuario solo
   // conserva su método de entrada, estado y farmacias autorizadas.
@@ -942,7 +964,7 @@ export function setupTenant(app,pool,{requireUser,requireSuperadmin,
       }
       if(authType==="local"){
         const {rows:others}=await pool.query(
-          "SELECT 1 FROM farmetrica.usuario_clientes WHERE email=$1 AND cliente_slug<>$2 AND metodo_acceso='local' LIMIT 1",
+          "SELECT 1 FROM farmetrica.usuario_clientes WHERE email=$1 AND cliente_slug<>$2 AND NOT eliminado AND metodo_acceso='local' LIMIT 1",
           [email,req.context.client.slug]);
         if(others.length)return res.status(409).json({
           error:"Esta dirección ya utiliza contraseña en otro cliente. Pide acceso mediante Google o utiliza otra dirección."});
@@ -952,8 +974,13 @@ export function setupTenant(app,pool,{requireUser,requireSuperadmin,
       try{
         await db.query("BEGIN");
         const {rows:previous}=await db.query(
-          "SELECT metodo_acceso,activo FROM farmetrica.usuario_clientes WHERE email=$1 AND cliente_slug=$2 FOR UPDATE",
+          "SELECT metodo_acceso,activo,eliminado FROM farmetrica.usuario_clientes WHERE email=$1 AND cliente_slug=$2 FOR UPDATE",
           [email,req.context.client.slug]);
+        const mode=req.body?.mode;
+        if(mode==="edit"&&(!previous.length||previous[0].eliminado)){
+          await db.query("ROLLBACK");committed=true;
+          return res.status(404).json({error:"Este usuario ya no está asignado al cliente"});
+        }
         if(authType==="local"){
           const {rows:credential}=await db.query(
             "SELECT activo FROM farmetrica.credenciales_locales WHERE email=$1 FOR UPDATE",[email]);
@@ -968,15 +995,20 @@ export function setupTenant(app,pool,{requireUser,requireSuperadmin,
         await db.query(
           "INSERT INTO public.acceso_cuentas(email,nombre,rol,farmacias,activo) VALUES ($1,$2,$3,'{}',TRUE) ON CONFLICT(email) DO UPDATE SET nombre=EXCLUDED.nombre",
           [email,name,role]);
-        await db.query(`
-          INSERT INTO farmetrica.usuario_clientes
+        const membership=await db.query(`
+          INSERT INTO farmetrica.usuario_clientes AS uc
            (email,cliente_slug,rol,farmacias,activo,metodo_acceso,google_invitado,perfil_id,modulos,secciones)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULL,NULL)
           ON CONFLICT(email,cliente_slug) DO UPDATE SET
            rol=EXCLUDED.rol,farmacias=EXCLUDED.farmacias,activo=EXCLUDED.activo,
            metodo_acceso=EXCLUDED.metodo_acceso,google_invitado=EXCLUDED.google_invitado,
-           perfil_id=EXCLUDED.perfil_id,modulos=NULL,secciones=NULL`,
-          [email,req.context.client.slug,role,ids,active,authType,authType==="google",profileId]);
+           perfil_id=EXCLUDED.perfil_id,modulos=NULL,secciones=NULL,eliminado=false
+           WHERE $9::text IS DISTINCT FROM 'create' OR uc.eliminado`,
+          [email,req.context.client.slug,role,ids,active,authType,authType==="google",profileId,mode||null]);
+        if(!membership.rowCount){
+          await db.query("ROLLBACK");committed=true;
+          return res.status(409).json({error:"Este correo ya está asignado. Abre el usuario desde el listado para editarlo."});
+        }
         if(authType==="local"&&invite){
           const unknownPassword=randomBytes(32).toString("hex");
           const hash=await hashInternalPassword(unknownPassword);

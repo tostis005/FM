@@ -6,7 +6,7 @@ const user={email:"user-modules-ci@example.invalid",name:"Administración CI",ro
 const pharmacies=[{id:"1",name:"Abadía",sourceCode:"ABA"}, {id:"2",name:"Europa",sourceCode:"EUR"}];
 const context={user,client:{slug:"ampedia",name:"Ampedia",schema:"ampedia"},
  clients:[{slug:"ampedia",name:"Ampedia"}],role:"superadministrador",pharmacies,
- modules:{dashboard:true,ventas:true,compras:true,proveedores:true,promociones:false}};
+ sections:{usuarios:true},modules:{dashboard:true,ventas:true,compras:true,proveedores:true,promociones:false}};
 const profiles=[
  {profileId:1,key:"administrador",name:"Administrador",baseRole:"administrador",modules:null,sections:null,
   permissions:{ventas:["ver","editar"],compras:["ver","editar"]},system:true,userCount:0},
@@ -21,7 +21,7 @@ let stored=[
  {email:"plantilla@example.invalid",name:"Plantilla",role:"colaborador",profileId:3,profileName:"Colaborador",
   pharmacies:["2"],active:true,authType:"google"}
 ];
-const writes=[],errors=[];
+const writes=[],errors=[],removed=[];
 page.on("pageerror",e=>errors.push(e.message));
 await page.route("**/api/**",async route=>{
  const req=route.request(),path=new URL(req.url()).pathname;
@@ -37,16 +37,22 @@ await page.route("**/api/**",async route=>{
    const record={...next,role:profile.baseRole,profileName:profile.name};
    stored=[...stored.filter(item=>item.email!==next.email),record];
    body=record;
-  }else body=stored;
+  }else body=stored.map(u=>({...u,canDelete:true}));
+ }
+ if(req.method()==="DELETE"&&path.startsWith("/api/tenant/usuarios/")){
+  const email=decodeURIComponent(path.split("/").at(-1));removed.push(email);
+  stored=stored.filter(u=>u.email!==email);body={deleted:true};
  }
  await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(body)});
 });
 try{
  await page.goto("http://127.0.0.1:4175/usuarios",{waitUntil:"domcontentloaded"});
- await page.locator("h1").getByText("Usuarios",{exact:true}).waitFor({timeout:15000});
+ await page.getByRole("heading",{name:"Usuarios",level:1,exact:true}).waitFor({timeout:15000});
  await page.getByRole("button",{name:"Editar"}).first().waitFor({timeout:15000});
+ assert.equal(await page.locator(".fm-manage-form").count(),0);
  assert.equal(await page.getByText("Secciones y subsecciones autorizadas").count(),0);
  await page.locator("tbody tr").filter({hasText:"empleado@example.invalid"}).getByRole("button",{name:"Editar"}).click();
+ assert.equal(await page.locator("tbody tr").count(),0);
  assert.equal(await page.locator(".fm-manage-form select").filter({has:page.locator('option[value="3"]')}).inputValue(),"2");
  assert.equal(await page.getByRole("checkbox",{name:"Abadía"}).isChecked(),true);
  assert.equal(await page.getByRole("checkbox",{name:"Europa"}).isChecked(),false);
@@ -72,6 +78,9 @@ try{
  assert.equal(writes.at(-1).email,"empleado@example.invalid");
  assert.equal(writes.at(-1).name,"Empleado");
  // Alta nueva: sólo perfil/farmacias, nunca módulos y subsecciones individuales.
+ await page.getByRole("button",{name:"Crear nuevo usuario"}).click();
+ await page.getByRole("button",{name:"Cancelar",exact:true}).click();
+ await page.getByRole("button",{name:"Crear nuevo usuario"}).click();
  await page.locator("input[type=email]").fill("nuevo@example.invalid");
  await page.locator('input[placeholder="Nombre y apellidos"]').fill("Nuevo");
  await page.locator(".fm-manage-form select").filter({has:page.locator('option[value="plantilla@example.invalid"]')})
@@ -83,6 +92,15 @@ try{
  assert.deepEqual(created.pharmacies,["2"]);
  assert.equal("modules" in created,false);
  assert.equal("sections" in created,false);
+ const row=page.locator("tbody tr").filter({hasText:"nuevo@example.invalid"});
+ page.once("dialog",dialog=>dialog.dismiss());
+ await row.getByRole("button",{name:"Eliminar"}).click();
+ assert.equal(removed.length,0);
+ page.once("dialog",dialog=>dialog.accept());
+ await row.getByRole("button",{name:"Eliminar"}).click();
+ await page.getByText("Usuario eliminado de este cliente.").waitFor();
+ assert.deepEqual(removed,["nuevo@example.invalid"]);
+ assert.equal(await row.count(),0);
  assert.equal(errors.length,0,errors.join("\n"));
  console.log("OK perfiles globales: asignación, farmacias, copia y alta sin permisos individuales");
 }finally{await browser.close()}

@@ -385,6 +385,7 @@ jobs:
           # El fixture de PostgreSQL debe incluir el almacén y las migraciones actuales.
           psql_test --single-transaction < api/src/migrations/049_almacen_establecimiento.sql
           psql_test --single-transaction < api/src/migrations/074_nombre_informe_laboratorios.sql
+          psql_test --single-transaction < api/src/migrations/075_usuarios_eliminados.sql
           psql_test --single-transaction < api/src/migrations/065_demo_monofarmacia_y_vistas.sql
           psql_test --single-transaction < api/src/migrations/065_demo_monofarmacia_y_vistas.sql
           psql_test --single-transaction < api/src/migrations/068_almacenes_configurables_demo.sql

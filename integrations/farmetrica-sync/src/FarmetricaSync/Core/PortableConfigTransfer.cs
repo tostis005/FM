@@ -27,7 +27,7 @@ public static class PortableConfigTransfer
     {
         CheckPassword(password);
         var backup = Clone(source);
-        UnusedAmpSource.Remove(backup);
+        Prepare(backup);
         backup.AdminHash = null;
         backup.AdminSalt = null;
         backup.MonitorInstanceId = Guid.Empty;
@@ -91,7 +91,7 @@ public static class PortableConfigTransfer
             catch (JsonException) { throw new ArgumentException("La copia tiene datos inválidos."); }
             if (payload is null || payload.Version != 1 || payload.Config is null)
                 throw new ArgumentException("Versión o contenido de copia no compatible.");
-            Validate(payload.Config);
+            Prepare(payload.Config);
             TransformSecrets(payload.Config, protect);
             return payload.Config;
         }
@@ -107,7 +107,7 @@ public static class PortableConfigTransfer
     /// </summary>
     public static void RestoreInto(AppConfig current, AppConfig incoming)
     {
-        Validate(incoming);
+        Prepare(incoming);
         current.Destination = incoming.Destination;
         current.Mail = incoming.Mail;
         current.Pharmacies = incoming.Pharmacies;
@@ -153,25 +153,41 @@ public static class PortableConfigTransfer
             throw new ArgumentException("La contraseña de traslado debe tener entre 12 y 256 caracteres.");
     }
 
-    private static void Validate(AppConfig c)
+    private static void Prepare(AppConfig c)
     {
         if (c.Pharmacies is null || c.Entities is null || c.Jobs is null || c.States is null ||
             c.Destination is null || c.Mail is null ||
             c.Pharmacies.Count > 500 || c.Entities.Count > 150 ||
             c.Jobs.Count > 20_000 || c.States.Count > 20_000)
             throw new ArgumentException("La copia contiene una configuración incompatible.");
+        // A deleted job can finish in the background and recreate its state.
+        // Such checkpoints cannot be reused: only discard states with no job.
+        // Preserve all valid jobs, identifiers and checkpoints exactly.
         if (c.Pharmacies.Any(p => p is null || p.Id == Guid.Empty ||
-                string.IsNullOrWhiteSpace(p.Code) || p.Code.Length > 16) ||
-            c.Pharmacies.GroupBy(p => p.Id).Any(g => g.Count() > 1) ||
-            c.Pharmacies.GroupBy(p => p.Code.Trim(), StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1) ||
-            c.Entities.Any(e => e is null || e.Id == Guid.Empty || string.IsNullOrWhiteSpace(e.Name)) ||
-            c.Entities.GroupBy(e => e.Id).Any(g => g.Count() > 1) ||
-            c.Jobs.Any(j => j is null || j.Id == Guid.Empty ||
-                !c.Pharmacies.Any(p => p.Id == j.PharmacyId) ||
-                !c.Entities.Any(e => e.Id == j.EntityId)) ||
-            c.Jobs.GroupBy(j => j.Id).Any(g => g.Count() > 1) ||
-            c.States.Any(s => s is null || !c.Jobs.Any(j => j.Id == s.JobId)) ||
-            c.States.GroupBy(s => s.JobId).Any(g => g.Count() > 1))
-            throw new ArgumentException("La copia contiene orígenes, entidades o consultas con referencias inválidas.");
+                string.IsNullOrWhiteSpace(p.Code) || p.Code.Length > 40))
+            throw new ArgumentException("La copia contiene un origen sin identificador o con código inválido (máximo 40 caracteres).");
+        if (c.Pharmacies.GroupBy(p => p.Id).Any(g => g.Count() > 1) ||
+            c.Pharmacies.GroupBy(p => p.Code.Trim(), StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1))
+            throw new ArgumentException("La copia contiene orígenes duplicados (identificador o código).");
+        if (c.Entities.Any(e => e is null || e.Id == Guid.Empty || string.IsNullOrWhiteSpace(e.Name)) ||
+            c.Entities.GroupBy(e => e.Id).Any(g => g.Count() > 1))
+            throw new ArgumentException("La copia contiene entidades sin identificador/nombre o con identificadores duplicados.");
+        if (c.Jobs.Any(j => j is null || j.Id == Guid.Empty) ||
+            c.Jobs.GroupBy(j => j.Id).Any(g => g.Count() > 1))
+            throw new ArgumentException("La copia contiene consultas sin identificador o con identificadores duplicados.");
+        if (c.States.Any(s => s is null))
+            throw new ArgumentException("La copia contiene estados de sincronización inválidos.");
+
+        UnusedAmpSource.Remove(c);
+        var originIds = c.Pharmacies.Select(p => p.Id).ToHashSet();
+        var entityIds = c.Entities.Select(e => e.Id).ToHashSet();
+        if (c.Jobs.Any(j => !originIds.Contains(j.PharmacyId)))
+            throw new ArgumentException("La copia contiene consultas que apuntan a un origen inexistente.");
+        if (c.Jobs.Any(j => !entityIds.Contains(j.EntityId)))
+            throw new ArgumentException("La copia contiene consultas que apuntan a una entidad inexistente.");
+        var jobIds = c.Jobs.Select(j => j.Id).ToHashSet();
+        c.States.RemoveAll(s => !jobIds.Contains(s.JobId));
+        if (c.States.GroupBy(s => s.JobId).Any(g => g.Count() > 1))
+            throw new ArgumentException("La copia contiene varios estados para una misma consulta activa; no se puede elegir un cursor con seguridad.");
     }
 }

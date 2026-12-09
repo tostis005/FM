@@ -246,7 +246,7 @@ try
     portable.Mail.Host="smtp.internal";
     portable.Mail.PasswordProtected="machine1:mail_password_only_for_test";
     var mainSource=new Pharmacy {
-        Id=Guid.NewGuid(),Code="ABA",Name="Abadía",ConnectionMode="direct",
+        Id=Guid.NewGuid(),Code="FARMACIA_ABADIA_ORIGEN_LARGO",Name="Abadía",ConnectionMode="direct",
         Database="Farmatic",Server="SQL-AVADIA",AuthMode="sql",Username="lectura",
         PasswordProtected="machine1:sql_password_only_for_test"
     };
@@ -265,6 +265,8 @@ try
     portable.States.Add(new SyncState {JobId=portableJob.Id,WatermarkUtc=start,
         LastFullSuccessUtc=start,LastStatus="ok",LastAttemptUtc=start});
     portable.States.Add(new SyncState {JobId=oldAmpJob.Id,WatermarkUtc=start});
+    // Una consulta eliminada puede dejar un estado huérfano al terminar en segundo plano.
+    portable.States.Add(new SyncState {JobId=Guid.NewGuid(),WatermarkUtc=start});
     portable.Runs.Add(new SyncRun {JobId=portableJob.Id,PharmacyCode="ABA",Status="ok"});
     const string transferPassword="very-long-test-transfer-passphrase";
     string oldMachineUnprotect(string secret) =>
@@ -277,7 +279,7 @@ try
     if(Encoding.UTF8.GetString(encrypted).Contains("db_password_only_for_test",StringComparison.Ordinal) ||
        Encoding.UTF8.GetString(encrypted).Contains("SQL-AVADIA",StringComparison.Ordinal))
         throw new Exception("El archivo portable no puede contener datos o secretos legibles.");
-    if(portable.Pharmacies.Count!=2 || portable.Jobs.Count!=2 ||
+    if(portable.Pharmacies.Count!=2 || portable.Jobs.Count!=2 || portable.States.Count!=3 ||
        portable.Destination.PasswordProtected!="machine1:db_password_only_for_test")
         throw new Exception("Exportar debe ser solo lectura para la configuración actual.");
     AppConfig restored=PortableConfigTransfer.Import(encrypted,transferPassword,
@@ -288,11 +290,14 @@ try
        restored.Mail.PasswordProtected!="machine2:mail_password_only_for_test" ||
        restored.Pharmacies.Single().PasswordProtected!="machine2:sql_password_only_for_test" ||
        restored.Pharmacies.Any(p=>p.Code=="AMP") ||
+       restored.Pharmacies.Single().Code!=mainSource.Code ||
        restored.Jobs.Count!=1 || restored.States.Count!=1 ||
        restored.Jobs.Single().EveryMinutes!=720 ||
        restored.States.Single().WatermarkUtc!=start ||
        restored.Runs.Count!=0 || restored.AdminHash!=null || restored.MonitorInstanceId!=Guid.Empty)
         throw new Exception("La copia completa debe trasladar configuración, claves y cursores sin AMP.");
+    // Restaurar también limpia estados huérfanos de copias anteriores sin tocar los cursores válidos.
+    restored.States.Add(new SyncState {JobId=Guid.NewGuid(),WatermarkUtc=start});
     var destinationConfig=new AppConfig {AdminSalt="nuevo-salt",AdminHash="nuevo-hash"};
     PortableConfigTransfer.RestoreInto(destinationConfig,restored);
     if(destinationConfig.AdminSalt!="nuevo-salt" || destinationConfig.AdminHash!="nuevo-hash" ||
@@ -314,6 +319,13 @@ try
         PortableConfigTransfer.Import(tampered,transferPassword,p=>"machine2:"+p);
         throw new Exception("Se aceptó una copia manipulada.");
     } catch (ArgumentException e) when (e.Message.Contains("dañado",StringComparison.Ordinal)) {}
+    // Una consulta real con una referencia rota no se debe perder silenciosamente.
+    portable.Jobs.Add(new SyncJob {PharmacyId=Guid.NewGuid(),EntityId=itemEntity.Id});
+    try {
+        PortableConfigTransfer.Export(portable,transferPassword,oldMachineUnprotect);
+        throw new Exception("Se exportó una consulta con origen inexistente.");
+    } catch (ArgumentException e) when (e.Message.Contains("origen inexistente",StringComparison.Ordinal)) {}
+    Console.WriteLine("OK: códigos largos, limpieza de estados huérfanos, referencias válidas y traslado cifrado.");
     Console.WriteLine("OK: AMP retirado, traslado cifrado autenticado, secretos re-protegidos y cursores conservados.");
     Console.WriteLine("OK: almacén directo, fuentes reales, sinónimos, SQL y configuración idempotente.");
     Console.WriteLine("OK: caída VPN sin reintentos, horario diario, zona farmacia, DST y estado persistido.");

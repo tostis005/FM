@@ -610,6 +610,34 @@ jobs:
           path: web/responsive-artifacts/
           if-no-files-found: ignore
 
+  validar_historico_promociones:
+    # Independiente de las comprobaciones de otras pantallas: un error ajeno
+    # a promociones no impide validar la recuperación de su histórico.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Instalar dependencias y navegador
+        working-directory: web
+        run: |
+          npm install --no-audit --no-fund
+          npm install --no-save --no-audit --no-fund playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - name: Verificar recuperación de ventas y stock en navegador
+        working-directory: web
+        run: |
+          set -euo pipefail
+          node generate-seo.mjs
+          npm run dev -- --port 4175 --strictPort > /tmp/farmetrica-promo-vite.log 2>&1 &
+          for i in $(seq 1 40); do
+            if curl --silent --fail http://127.0.0.1:4175/promociones >/dev/null; then break; fi
+            sleep 1
+          done
+          node ../.github/tests/promotion-history-recovery.mjs
+
   validar_ahorro_postgresql:
     runs-on: ubuntu-latest
     timeout-minutes: 8

@@ -60,7 +60,7 @@ try{
  report.catalog=await batches(cns,chunk=>request("/api/ventas/objetivos/buscar",
   {search:"",cns:chunk},context));
  report.history={};
- for(const size of [10,100,500,800,1000]){
+ for(const size of process.env.FM_PROMOTION_EXPLAIN==="1"?[10,100]:[10,100,500,800,1000]){
   report.history[size]=await batches(cns.slice(0,size),async chunk=>{
    const body={cns:chunk,pharmacyIds:ids,periods};
    const sales=await request("/api/ventas/objetivos/historico",{...body,section:"sales"},context);
@@ -70,7 +70,7 @@ try{
   });
   console.log("PROMOTION_HISTORY_BENCH",size,JSON.stringify(report.history[size]));
  }
- console.log("PROMOTION_800_READONLY_OK",JSON.stringify(report));
+ console.log(process.env.FM_PROMOTION_EXPLAIN==="1"?"PROMOTION_EXPLAIN_ONLY":"PROMOTION_800_READONLY_OK",JSON.stringify(report));
 }catch(error){
  console.error("PROMOTION_800_READONLY_FAIL",JSON.stringify({
   ...report,code:error.code||error.name||"ERROR",

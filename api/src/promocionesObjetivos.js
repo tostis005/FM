@@ -107,6 +107,22 @@ async function timedHistoryQuery(pool,stage,text,values){
   db=await pool.connect();
   await db.query("BEGIN READ ONLY");
   await db.query("SET LOCAL statement_timeout = '"+ms+"ms'");
+  if(process.env.FM_PROMOTION_EXPLAIN==="1"&&stage==="sales"){
+   const describe=(node,depth=0)=>{
+    console.log("PROMO_PLAN",depth,node["Node Type"],node["Relation Name"]||"",node["Index Name"]||"",
+     node["Plan Rows"],node["Total Cost"],node["Filter"]?"filter":"",node["Index Cond"]?"index-condition":"");
+    for(const child of node.Plans||[])describe(child,depth+1);
+   };
+   console.log("PROMO_PLAN_COUNTS",values.map(v=>Array.isArray(v)?v.length:"scalar"));
+   const plan=await db.query({text:"EXPLAIN (FORMAT JSON) "+text,values,query_timeout:10000});
+   describe(plan.rows[0]["QUERY PLAN"][0].Plan);
+   await db.query("SET LOCAL enable_seqscan=off");
+   console.log("PROMO_PLAN_NO_SEQSCAN");
+   const forced=await db.query({text:"EXPLAIN (FORMAT JSON) "+text,values,query_timeout:10000});
+   describe(forced.rows[0]["QUERY PLAN"][0].Plan);
+   await db.query("COMMIT");
+   return {rows:[]};
+  }
   const result=await db.query({text,values,query_timeout:ms+5000});
   await db.query("COMMIT");
   if(Date.now()-started>3000)console.info("PROMOTION_HISTORY_SLOW",stage,Date.now()-started,"ms");

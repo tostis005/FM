@@ -1,7 +1,6 @@
 // Prueba real de solo lectura de 10 a 1.000 CN contra PostgreSQL del VPS.
 import pg from "pg";
 import {setupPromotionObjectives} from "./promocionesObjetivos.js";
-import {resolvePromotionArticleKeys} from "./promocionesArticulos.js";
 import {pharmacyDataCodeSQL} from "./pharmacyCodes.js";
 
 if(process.env.FM_PROMOTION_BENCH_800!=="1")throw Error("Activación explícita requerida");
@@ -69,21 +68,8 @@ try{
    const stock=await request("/api/ventas/objetivos/historico",{...body,section:"stock"},context);
    if(stock.stockUnavailable||!stock.stock)throw Error("Stock no consultado");
   });
+  console.log("PROMOTION_HISTORY_BENCH",size,JSON.stringify(report.history[size]));
  }
- const started=Date.now();
- const keys=await resolvePromotionArticleKeys(pool,context,cns);
- const articleIds=[...new Set([...cns,...keys.map(x=>x.key.split("|").slice(1).join("|")).filter(Boolean)])];
- const {rows:count}=await pool.query({text:
-  "SELECT count(*)::int AS total FROM \""+schema+"\".fm_ventas_analitica v "+
-  "JOIN farmetrica.farmacias f ON f.cliente_slug=$1 "+
-  "AND upper(btrim(v.farmacia_codigo::text))="+pharmacyDataCodeSQL("f")+
-  " WHERE f.id=ANY($2::int[]) AND v.fecha >= $3::date AND "+
-  "v.fecha < ($4::date+interval '1 day') AND btrim(v.articulo_id::text)=ANY($5::text[]) "+
-  "AND (btrim(v.articulo_id::text)=ANY($6::text[]) OR "+
-  "f.id::text||'|'||btrim(v.articulo_id::text)=ANY($7::text[]))",
-  values:[slug,ids,periods[0].from,periods[0].to,articleIds,cns,keys.map(x=>x.key)],
-  query_timeout:30000});
- report.ticketCount={wallMs:Date.now()-started,hasMatches:Number(count[0]?.total||0)>0};
  console.log("PROMOTION_800_READONLY_OK",JSON.stringify(report));
 }catch(error){
  console.error("PROMOTION_800_READONLY_FAIL",JSON.stringify({

@@ -1,0 +1,51 @@
+name: Diagnosticar histórico de promociones en modo lectura
+# Sólo la rama de diagnóstico; no despliega ni escribe datos del ERP.
+on:
+  push:
+    branches: [bench/promociones-historico]
+    paths: ["api/src/promocionesObjetivos.js", "api/src/checkPromotion800Performance.mjs", ".github/workflows/bench-promotion-history.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: farmetrica-bench-history-readonly
+  cancel-in-progress: false
+
+jobs:
+  comparar:
+    if: github.ref == 'refs/heads/bench/promociones-historico'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      VPS_HOST: ${{ vars.VPS_HOST || secrets.VPS_HOST }}
+      VPS_USER: ${{ vars.VPS_USER || secrets.VPS_USER }}
+      VPS_KEY: ${{ secrets.VPS_SSH_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preparar conexión
+        run: |
+          set -euo pipefail
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ && "$VPS_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]]
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_KEY" | tr -d '\r' > ~/.ssh/id_fm
+          chmod 600 ~/.ssh/id_fm
+          ssh-keyscan -T 10 -H "$VPS_HOST" > ~/.ssh/known_hosts 2>/dev/null
+          test -s ~/.ssh/known_hosts
+      - name: Probar consulta candidata sin modificar API ni PostgreSQL
+        run: |
+          set -euo pipefail
+          # Ejecutar el código de esta revisión desde stdin del contenedor; el
+          # Pool del benchmark y las transacciones son exclusivamente read-only.
+          python3 - <<'PY' > /tmp/fm-promotion-history-probe.mjs
+          from pathlib import Path
+          route = Path("api/src/promocionesObjetivos.js").read_text().replace('from "./', 'from "./src/')
+          bench = Path("api/src/checkPromotion800Performance.mjs").read_text()
+          bench = bench.replace('import {setupPromotionObjectives} from "./promocionesObjetivos.js";', '')
+          bench = bench.replace('import {pharmacyDataCodeSQL} from "./pharmacyCodes.js";', '')
+          print(route + "\n" + bench.replace('from "./', 'from "./src/'))
+          PY
+          ssh -i ~/.ssh/id_fm -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" \
+            'cd /opt/farmawao && timeout 360 docker compose -f compose.yaml -f compose.farmacias.yml exec -T api env FM_PROMOTION_BENCH_800=1 node --input-type=module' \
+            < /tmp/fm-promotion-history-probe.mjs

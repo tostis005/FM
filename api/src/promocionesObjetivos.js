@@ -199,7 +199,8 @@ export function setupPromotionObjectives(app,pool,{requireTenantModule}){
    const {rows:links}=await lookupLinks(cns);
    const mapped=links.filter(r=>r.source_id);
    const excluded=excludeCns.length?(await lookupLinks(excludeCns)).rows.filter(r=>r.source_id):[];
-   const exclusionOffset=6+periods.length*2;
+   const candidateParam=6+periods.length*2;
+   const exclusionOffset=candidateParam+1;
    const excludedKeys=excludeCns.length?`
       EXCEPT (
        SELECT f.id, cn FROM allowed f CROSS JOIN unnest($${exclusionOffset}::text[]) AS skipped(cn)
@@ -213,11 +214,16 @@ export function setupPromotionObjectives(app,pool,{requireTenantModule}){
    // ejecutaba un GROUP BY completo por cada período (hasta seis recorridos
    // para los mismos 1.000 CN). FILTER devuelve un par de agregados por período.
    const windows=periods.map((_,i)=>
-    "(v.fecha >= $"+(6+i*2)+"::date AND v.fecha < ($"+(7+i*2)+"::date + interval '1 day'))");
+    "(h.fecha >= $"+(6+i*2)+"::date AND h.fecha < ($"+(7+i*2)+"::date + interval '1 day'))");
    const columns=windows.flatMap((window,i)=>[
     "coalesce(sum(v.unidades) FILTER (WHERE "+window+"),0)::float8 AS units_"+i,
     "coalesce(sum(v.importe) FILTER (WHERE "+window+"),0)::float8 AS amount_"+i
    ]);
+   // La vista de ventas une primero cabeceras y líneas. Un plan genérico
+   // sobre muchos meses puede elegir una lectura masiva por fechas incluso
+   // para diez CN. Reducir PRIMERO las líneas con el índice del artículo y
+   // consultar cada cabecera por su clave primaria. Mantener exactamente
+   // los filtros y el signo de las devoluciones de fm_ventas_analitica.
    const query=`WITH allowed AS MATERIALIZED (
       SELECT f.id, ${pharmacyDataCodeSQL("f")} AS pharmacy_code
       FROM farmetrica.farmacias f
@@ -230,16 +236,30 @@ export function setupPromotionObjectives(app,pool,{requireTenantModule}){
       FROM unnest($4::int[],$5::text[]) AS m(pharmacy_id,article_id)
       JOIN allowed f ON f.id=m.pharmacy_id
       ${excludedKeys}
+     ), matched_lines AS MATERIALIZED (
+      SELECT f.id AS pharmacy_id,l.farmacia_codigo,l.sistema_origen,l.documento_id,
+       CASE WHEN l.devuelta IS TRUE THEN -abs(l.cantidad) ELSE l.cantidad END AS unidades,
+       CASE WHEN l.devuelta IS TRUE THEN -abs(l.importe_neto) ELSE l.importe_neto END AS importe
+      FROM "${schema}".fm_ventas_lineas l
+      JOIN allowed f ON upper(btrim(l.farmacia_codigo::text))=f.pharmacy_code
+      JOIN article_keys k ON k.pharmacy_id=f.id AND btrim(l.articulo_origen_id::text)=k.article_id
+      WHERE btrim(l.articulo_origen_id::text)=ANY($${candidateParam}::text[])
+        AND NOT l.eliminada_logicamente AND coalesce(l.anulada,false)=false
      )
-     SELECT f.id::text AS pharmacy_id, ${columns.join(", ")}
-     FROM article_keys k JOIN allowed f ON f.id=k.pharmacy_id
-     JOIN "${schema}".fm_ventas_analitica v
-       ON upper(btrim(v.farmacia_codigo::text))=f.pharmacy_code
-       AND btrim(v.articulo_id::text)=k.article_id
-     WHERE (${windows.join(" OR ")})
-     GROUP BY f.id`;
+     SELECT v.pharmacy_id::text AS pharmacy_id, ${columns.join(", ")}
+     FROM matched_lines v
+     JOIN LATERAL (
+      SELECT h.fecha FROM "${schema}".fm_ventas_cabeceras h
+      WHERE h.farmacia_codigo=v.farmacia_codigo AND h.sistema_origen=v.sistema_origen
+        AND h.documento_id=v.documento_id
+        AND h.lineas_completas AND NOT h.eliminado_logicamente
+        AND lower(btrim(h.estado)) NOT IN ('anulado','anulada','cancelado','cancelada','void')
+        AND (${windows.join(" OR ")})
+      OFFSET 0
+     ) h ON true
+     GROUP BY v.pharmacy_id`;
    const values=[slug,ids,cns,mapped.map(r=>Number(r.pharmacy_id)),mapped.map(r=>r.source_id),
-    ...periods.flatMap(p=>[p.from,p.to]),
+    ...periods.flatMap(p=>[p.from,p.to]),[...new Set([...cns,...mapped.map(r=>r.source_id)])],
     ...(excludeCns.length?[excludeCns,excluded.map(r=>Number(r.pharmacy_id)),excluded.map(r=>r.source_id)]:[])];
    const {rows:sold}=await timedHistoryQuery(pool,"sales",query,values);
    for(let i=0;i<periods.length;i++){

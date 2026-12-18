@@ -68,10 +68,14 @@ test("histórico por farmacia devuelve unidades e importe neto",async()=>{
  assert.deepEqual(api.queries[1].params,["ampedia",[1],["123456"]]);
  assert.deepEqual(api.queries[2].params,
    ["ampedia",[1],["123456"],[1],["ERP-123"],
-    "2026-10-01","2026-10-31"]);
+    "2026-10-01","2026-10-31",["123456","ERP-123"]]);
  assert.match(api.queries[2].sql,/sum\(v.importe\) FILTER \(WHERE/);
- assert.match(api.queries[2].sql,/btrim\(v.articulo_id::text\)=k.article_id/);
+ assert.match(api.queries[2].sql,/btrim\(l.articulo_origen_id::text\)=k.article_id/);
  assert.match(api.queries[2].sql,/UNION\s+SELECT f.id, m.article_id/);
+ assert.match(api.queries[2].sql,/matched_lines AS MATERIALIZED/);
+ assert.match(api.queries[2].sql,/btrim\(l.articulo_origen_id::text\)=ANY\(\$8::text\[\]\)/);
+ assert.match(api.queries[2].sql,/JOIN LATERAL/);
+ assert.match(api.queries[2].sql,/OFFSET 0/);
  assert.equal(api.queries[2].timeout,50000);
  assert.ok(api.transactions.includes("SET LOCAL statement_timeout = '45000ms'"));
  assert.deepEqual(response.stock,{"1":12});
@@ -232,9 +236,9 @@ test("cuatro períodos de 500 CN ejecutan una sola agregación de ventas",async(
  assert.equal(response.periods.year["1"],4);
  const sales=api.queries.filter(q=>q.sql.includes("sum(v.unidades) FILTER (WHERE"));
  assert.equal(sales.length,1,"no consultar la tabla de ventas cuatro veces");
- assert.equal(sales[0].params.length,5+four.length*2);
+ assert.equal(sales[0].params.length,6+four.length*2);
  assert.ok(sales[0].params[4].includes("ERP-123"));
- assert.match(sales[0].sql,/OR \(v.fecha >= \$12::date/);
+ assert.match(sales[0].sql,/OR \(h.fecha >= \$12::date/);
  const links=api.queries.find(q=>q.sql.includes("SELECT DISTINCT f.id::text AS pharmacy_id"));
  assert.match(links.sql,/left\(btrim\(a.codigo_nacional::text\),6\)=ANY/);
 });

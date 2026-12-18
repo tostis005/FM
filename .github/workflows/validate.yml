@@ -5,7 +5,7 @@ on:
     branches: [main]
   push:
     branches: [main]
-    paths: ["api/**", "web/**", ".github/workflows/validate.yml"]
+    paths: ["api/**", "web/**", ".github/workflows/validate.yml", ".github/tests/**"]
   workflow_dispatch:
 
 permissions:

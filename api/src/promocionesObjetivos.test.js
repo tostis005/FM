@@ -70,8 +70,9 @@ test("histórico por farmacia devuelve unidades e importe neto",async()=>{
    ["ampedia",[1],["123456"],[1],["ERP-123"],
     "2026-10-01","2026-10-31",["123456","ERP-123"]]);
  assert.match(api.queries[2].sql,/sum\(v.importe\) FILTER \(WHERE/);
- assert.match(api.queries[2].sql,/btrim\(l.articulo_origen_id::text\)=k.article_id/);
+ assert.match(api.queries[2].sql,/l.article_id=k.article_id/);
  assert.match(api.queries[2].sql,/UNION\s+SELECT f.id, m.article_id/);
+ assert.match(api.queries[2].sql,/candidate_lines AS MATERIALIZED/);
  assert.match(api.queries[2].sql,/matched_lines AS MATERIALIZED/);
  assert.match(api.queries[2].sql,/btrim\(l.articulo_origen_id::text\)=ANY\(\$8::text\[\]\)/);
  assert.match(api.queries[2].sql,/JOIN LATERAL/);

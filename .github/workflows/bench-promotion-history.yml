@@ -47,5 +47,5 @@ jobs:
           print(route + "\n" + bench.replace('from "./', 'from "./src/'))
           PY
           ssh -i ~/.ssh/id_fm -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" \
-            'cd /opt/farmawao && timeout 360 docker compose -f compose.yaml -f compose.farmacias.yml exec -T api env FM_PROMOTION_BENCH_800=1 FM_PROMOTION_EXPLAIN=1 node --input-type=module' \
+            'cd /opt/farmawao && timeout 360 docker compose -f compose.yaml -f compose.farmacias.yml exec -T api env FM_PROMOTION_BENCH_800=1 node --input-type=module' \
             < /tmp/fm-promotion-history-probe.mjs

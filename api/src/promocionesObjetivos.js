@@ -107,22 +107,6 @@ async function timedHistoryQuery(pool,stage,text,values){
   db=await pool.connect();
   await db.query("BEGIN READ ONLY");
   await db.query("SET LOCAL statement_timeout = '"+ms+"ms'");
-  if(process.env.FM_PROMOTION_EXPLAIN==="1"&&stage==="sales"){
-   const describe=(node,depth=0)=>{
-    console.log("PROMO_PLAN",depth,node["Node Type"],node["Relation Name"]||"",node["Index Name"]||"",
-     node["Plan Rows"],node["Total Cost"],node["Filter"]?"filter":"",node["Index Cond"]?"index-condition":"");
-    for(const child of node.Plans||[])describe(child,depth+1);
-   };
-   console.log("PROMO_PLAN_COUNTS",values.map(v=>Array.isArray(v)?v.length:"scalar"));
-   const plan=await db.query({text:"EXPLAIN (FORMAT JSON) "+text,values,query_timeout:10000});
-   describe(plan.rows[0]["QUERY PLAN"][0].Plan);
-   await db.query("SET LOCAL enable_seqscan=off");
-   console.log("PROMO_PLAN_NO_SEQSCAN");
-   const forced=await db.query({text:"EXPLAIN (FORMAT JSON) "+text,values,query_timeout:10000});
-   describe(forced.rows[0]["QUERY PLAN"][0].Plan);
-   await db.query("COMMIT");
-   return {rows:[]};
-  }
   const result=await db.query({text,values,query_timeout:ms+5000});
   await db.query("COMMIT");
   if(Date.now()-started>3000)console.info("PROMOTION_HISTORY_SLOW",stage,Date.now()-started,"ms");
@@ -238,6 +222,7 @@ export function setupPromotionObjectives(app,pool,{requireTenantModule}){
    // La vista de ventas une primero cabeceras y líneas. Un plan genérico
    // sobre muchos meses puede elegir una lectura masiva por fechas incluso
    // para diez CN. Reducir PRIMERO las líneas con el índice del artículo y
+   // materializados una sola vez antes de cruzar farmacias y claves;
    // consultar cada cabecera por su clave primaria. Mantener exactamente
    // los filtros y el signo de las devoluciones de fm_ventas_analitica.
    const query=`WITH allowed AS MATERIALIZED (
@@ -252,15 +237,20 @@ export function setupPromotionObjectives(app,pool,{requireTenantModule}){
       FROM unnest($4::int[],$5::text[]) AS m(pharmacy_id,article_id)
       JOIN allowed f ON f.id=m.pharmacy_id
       ${excludedKeys}
-     ), matched_lines AS MATERIALIZED (
-      SELECT f.id AS pharmacy_id,l.farmacia_codigo,l.sistema_origen,l.documento_id,
+     ), candidate_lines AS MATERIALIZED (
+      SELECT l.farmacia_codigo,l.sistema_origen,l.documento_id,
+       upper(btrim(l.farmacia_codigo::text)) AS pharmacy_code,
+       btrim(l.articulo_origen_id::text) AS article_id,
        CASE WHEN l.devuelta IS TRUE THEN -abs(l.cantidad) ELSE l.cantidad END AS unidades,
        CASE WHEN l.devuelta IS TRUE THEN -abs(l.importe_neto) ELSE l.importe_neto END AS importe
       FROM "${schema}".fm_ventas_lineas l
-      JOIN allowed f ON upper(btrim(l.farmacia_codigo::text))=f.pharmacy_code
-      JOIN article_keys k ON k.pharmacy_id=f.id AND btrim(l.articulo_origen_id::text)=k.article_id
       WHERE btrim(l.articulo_origen_id::text)=ANY($${candidateParam}::text[])
         AND NOT l.eliminada_logicamente AND coalesce(l.anulada,false)=false
+     ), matched_lines AS MATERIALIZED (
+      SELECT f.id AS pharmacy_id,l.farmacia_codigo,l.sistema_origen,l.documento_id,l.unidades,l.importe
+      FROM candidate_lines l
+      JOIN allowed f ON l.pharmacy_code=f.pharmacy_code
+      JOIN article_keys k ON k.pharmacy_id=f.id AND l.article_id=k.article_id
      )
      SELECT v.pharmacy_id::text AS pharmacy_id, ${columns.join(", ")}
      FROM matched_lines v

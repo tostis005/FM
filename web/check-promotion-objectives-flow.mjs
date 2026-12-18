@@ -36,7 +36,9 @@ await page.route("**/api/**",async route=>{
  }
  else if(path==="/api/ventas/objetivos/historico"){
   const body=route.request().postDataJSON();
-  response={periods:Object.fromEntries(body.periods.map(p=>[p.id,{"1":14}])),stock:{"1":8},stockMissingPharmacyIds:["1"]};
+  response=body.section==="stock"?{stock:{"1":8},stockUnavailable:false,stockMissingPharmacyIds:["1"]}:
+   {periods:Object.fromEntries(body.periods.map(p=>[p.id,{"1":14}])),
+    amounts:Object.fromEntries(body.periods.map(p=>[p.id,{"1":100}]))};
  }else if(path==="/api/ventas/detalle")response={lines:[],total:0,items:[],rows:[]};
  else if(path.startsWith("/api/tenant/promociones/")&&method==="PUT"){
   const body=route.request().postDataJSON(),next=body.promotion;

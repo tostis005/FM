@@ -359,6 +359,9 @@ jobs:
           psql_test < api/src/migrations/045_promociones_busqueda_indices.psql
           psql_test < api/src/migrations/045_promociones_busqueda_indices.psql
           psql_test < api/src/migrations/046_verificar_indices_promociones.sql
+          psql_test < api/src/migrations/076_promociones_historico_idx.psql
+          psql_test < api/src/migrations/076_promociones_historico_idx.psql
+          test "$(psql_test -At -c "SELECT count(*) FROM pg_index i JOIN pg_class idx ON idx.oid=i.indexrelid WHERE i.indrelid='ampedia.fm_ventas_lineas'::regclass AND idx.relname='fm_promocion_ventas_articulo_trim_idx' AND i.indisvalid AND i.indisready")" = 1
           psql_test < ops/indices-preparador-masivo.sql
           psql_test < ops/indices-preparador-masivo.sql
           test "$(psql_test -At -c "SELECT count(*) FROM pg_class i JOIN pg_namespace n ON n.oid=i.relnamespace JOIN pg_index x ON x.indexrelid=i.oid WHERE n.nspname='ampedia' AND i.relname='fm_lab_recepciones_proveedor_fecha_idx' AND x.indisvalid AND x.indisready")" = 1
@@ -522,6 +525,7 @@ jobs:
           TEST_DB_URL=postgres://testfm:testfm@127.0.0.1:5432/farmawao node --test api/src/genericOfferSales.integration.test.js
           TEST_DB_URL=postgres://testfm:testfm@127.0.0.1:5432/farmawao node --test api/src/laboratoryCnRecovery.integration.test.js
           TEST_DB_URL=postgres://testfm:testfm@127.0.0.1:5432/farmawao node --test api/src/promotionCatalogSearch.integration.test.js
+          TEST_DB_URL=postgres://testfm:testfm@127.0.0.1:5432/farmawao node --test api/src/promotionHistory.integration.test.js
           TEST_DB_URL=postgres://testfm:testfm@127.0.0.1:5432/farmawao node --test api/src/supplierCatalog.integration.test.js
           TEST_DB_URL=postgres://testfm:testfm@127.0.0.1:5432/farmawao node --test api/src/customSupplierIdentity.integration.test.js
            TEST_DB_URL=postgres://testfm:testfm@127.0.0.1:5432/farmawao node --test api/src/laboratoryMerge.integration.test.js

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {PROMOTION_CN_BATCH_SIZE,requestPromotionBatches,loadPromotionHistoryInBatches}
+import {PROMOTION_CN_BATCH_SIZE,requestPromotionBatches,loadPromotionHistoryInBatches,loadResilientPromotionHistory}
  from "./promotionHistoryBatches.js";
 
 test("500 CN se consultan en cinco lotes de 100 con máximo dos simultáneos",async()=>{
@@ -107,4 +107,112 @@ test("700 CN con stock nulo en una farmacia no borran las otras sumas",async()=>
  assert.deepEqual(result.stock,{"1":14,"2":0,"3":42});
  assert.deepEqual(result.stockPartialPharmacyIds,["2"]);
  assert.equal(result.stockUnavailable,false);
+});
+
+const cnList=n=>Array.from({length:n},(_,i)=>String(i).padStart(6,"0"));
+const sectionData=(batch,section)=>section==="sales"?
+ {periods:{previous:{"1":batch.length}},amounts:{previous:{"1":batch.length*2}}}:
+ {stock:{"1":batch.length},stockUnavailable:false};
+const transient=status=>Object.assign(Error("Temporal"),{status});
+const options={pharmacyIds:["1"],periodIds:["previous"],pause:async()=>{}};
+for(const count of [10,100,500,800,1000]){
+ test(`histórico resistente: ${count} CN, dos secciones y máximo dos solicitudes`,async()=>{
+  let active=0,max=0;
+  const result=await loadResilientPromotionHistory(cnList(count),async(batch,section)=>{
+   assert.ok(batch.length<=100);active++;max=Math.max(max,active);
+   await Promise.resolve();active--;
+   return sectionData(batch,section);
+  },options);
+  assert.equal(result.periods.previous["1"],count);
+  assert.equal(result.amounts.previous["1"],count*2);
+  assert.equal(result.stock["1"],count);
+  assert.equal(result.salesStatus.complete,true);
+  assert.equal(result.stockStatus.complete,true);
+  assert.equal(result.done,true);
+  assert.ok(max<=2);
+ });
+}
+test("timeout de un lote de ventas se recupera dividiendo sin volver a consultar stock",async()=>{
+ const calls=[],snapshots=[];
+ const result=await loadResilientPromotionHistory(cnList(100),async(batch,section)=>{
+  calls.push([section,batch.length]);
+  if(section==="sales"&&batch.length>25)throw transient(504);
+  return sectionData(batch,section);
+ },{...options,onProgress:s=>snapshots.push(s)});
+ assert.deepEqual(calls.filter(x=>x[0]==="stock"),[["stock",100]]);
+ assert.equal(calls.filter(x=>x[0]==="sales").length,7);
+ assert.equal(result.periods.previous["1"],100);
+ assert.equal(result.stock["1"],100);
+ assert.ok(snapshots.some(s=>s.stockStatus.complete&&!s.salesStatus.complete));
+});
+test("error temporal de conexión se reintenta una sola vez",async()=>{
+ let attempts=0;
+ const result=await loadResilientPromotionHistory(cnList(20),async(batch,section)=>{
+  if(section==="sales"&&attempts++===0)throw transient(503);
+  return sectionData(batch,section);
+ },options);
+ assert.equal(attempts,2);assert.equal(result.salesStatus.complete,true);
+});
+test("conserva ventas y stock parcial, reintenta solamente bloques pendientes sin duplicar",async()=>{
+ const codes=cnList(200);
+ const first=await loadResilientPromotionHistory(codes,async(batch,section)=>{
+  if(section==="stock"&&batch.includes("000100"))throw transient(503);
+  return sectionData(batch,section);
+ },options);
+ assert.equal(first.salesStatus.complete,true);
+ assert.equal(first.periods.previous["1"],200);
+ assert.equal(first.stockStatus.failed,100);
+ assert.equal(first.stock["1"],100);
+ assert.equal(first.stockUnavailable,true);
+ assert.deepEqual(first.stockPartialPharmacyIds,["1"]);
+ const calls=[];
+ const final=await loadResilientPromotionHistory(codes,async(batch,section)=>{
+  calls.push([batch.length,section]);return sectionData(batch,section);
+ },{...options,resume:first.resume});
+ assert.deepEqual(calls,[[100,"stock"]]);
+ assert.equal(final.salesStatus.complete,true);
+ assert.equal(final.stockStatus.complete,true);
+ assert.equal(final.periods.previous["1"],200);
+ assert.equal(final.stock["1"],200);
+ assert.equal(final.stockUnavailable,false);
+});
+test("no convierte respuesta inválida en cero ventas ni reintenta error de permisos",async()=>{
+ let calls=0;
+ const first=await loadResilientPromotionHistory(cnList(10),async(batch,section)=>{
+  if(section==="sales"){calls++;throw transient(403);}
+  return sectionData(batch,section);
+ },options);
+ assert.equal(calls,1);assert.equal(first.salesStatus.complete,false);
+ assert.equal(first.salesStatus.failed,10);assert.deepEqual(first.periods,{});
+ assert.equal(first.stockStatus.complete,true);
+ const malformed=await loadResilientPromotionHistory(cnList(10),async(batch,section)=>
+  section==="sales"?{periods:{},amounts:{}}:sectionData(batch,section),options);
+ assert.equal(malformed.salesStatus.failed,10);assert.deepEqual(malformed.periods,{});
+});
+test("cancelar selección no inicia lotes adicionales ni publica cifras obsoletas",async()=>{
+ const controller=new AbortController();
+ let calls=0,progress=0;
+ await assert.rejects(loadResilientPromotionHistory(cnList(1000),async(batch,section)=>{
+  calls++;controller.abort();return sectionData(batch,section);
+ },{...options,signal:controller.signal,onProgress:()=>progress++}),{name:"AbortError"});
+ assert.equal(calls,1);
+ assert.equal(progress,1);
+});
+
+test("la división y el reintento respetan CN anteriores para no repetir claves Farmatic",async()=>{
+ const codes=cnList(4),seen=[];
+ const first=await loadResilientPromotionHistory(codes,async(batch,section,exclude)=>{
+  if(section==="sales"&&batch.length>2)throw transient(504);
+  if(section==="sales"){
+   seen.push(exclude);
+   if(exclude.length)throw transient(503);
+  }
+  return sectionData(batch,section);
+ },{...options,minBatchSize:2});
+ assert.deepEqual(seen,[[],codes.slice(0,2),codes.slice(0,2)]);
+ const result=await loadResilientPromotionHistory(codes,async(batch,section,exclude)=>{
+  assert.deepEqual(exclude,codes.slice(0,2));return sectionData(batch,section);
+ },{...options,resume:first.resume,minBatchSize:2});
+ assert.equal(result.periods.previous["1"],4);
+ assert.equal(result.salesStatus.complete,true);
 });

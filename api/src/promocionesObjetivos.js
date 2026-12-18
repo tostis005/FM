@@ -16,7 +16,7 @@ const validPeriod=p=>{
 };
 
 const metaCache=new WeakMap();
-async function catalogColumns(pool,schema){
+async function catalogColumns(pool,schema,queryTimeout=1800){
  let cache=metaCache.get(pool);
  if(!cache){cache=new Map();metaCache.set(pool,cache);}
  const current=cache.get(schema);
@@ -25,7 +25,7 @@ async function catalogColumns(pool,schema){
  const pending=pool.query({
   text:"SELECT table_name,column_name FROM information_schema.columns "+
    "WHERE table_schema=$1 AND table_name IN ('articulos','proveedores')",
-  values:[schema],query_timeout:1800
+  values:[schema],query_timeout:queryTimeout
  }).then(result=>{
   const value=result.rows||[];
   cache.set(schema,{value,expires:Date.now()+600000});
@@ -96,6 +96,42 @@ async function findPromotionArticles(pool,{schema,slug,ids,search,cns,page=0}){
  return {products,partial,hasMore,pageSize};
 }
 
+// Límites exclusivos del histórico. El servidor cancela primero la consulta
+// PostgreSQL; así un timeout del driver no deja trabajo pesado ejecutándose.
+const HISTORY_TIMEOUTS={links:15000,sales:45000,stock:35000};
+async function timedHistoryQuery(pool,stage,text,values){
+ const ms=HISTORY_TIMEOUTS[stage];
+ const started=Date.now();
+ let db,discard;
+ try{
+  db=await pool.connect();
+  await db.query("BEGIN READ ONLY");
+  await db.query("SET LOCAL statement_timeout = '"+ms+"ms'");
+  const result=await db.query({text,values,query_timeout:ms+5000});
+  await db.query("COMMIT");
+  if(Date.now()-started>3000)console.info("PROMOTION_HISTORY_SLOW",stage,Date.now()-started,"ms");
+  return result;
+ }catch(error){
+  if(db){
+   if(/query read timeout|connection terminated/i.test(String(error?.message||"")))discard=error;
+   try{await db.query("ROLLBACK");}
+   catch(rollbackError){discard=rollbackError;}
+  }
+  console.warn("PROMOTION_HISTORY_QUERY",stage,error.code||error.name,Date.now()-started,"ms");
+  throw error;
+ }finally{if(db)db.release(discard);}
+}
+function historyFailure(error,res,next){
+ const code=String(error?.code||"");
+ const message=String(error?.message||"");
+ if(code==="57014"||/statement timeout|query read timeout/i.test(message))
+  return res.status(504).json({error:"La consulta ha tardado demasiado.",code:"PROMOTION_QUERY_TIMEOUT"});
+ if(/^(08|53|57P0)/.test(code)||["55P03","40001","40P01","ECONNRESET","ETIMEDOUT","ECONNREFUSED"].includes(code)||
+    /timeout|connection terminated|connection closed/i.test(message))
+  return res.status(503).json({error:"La base de datos está ocupada temporalmente.",code:"PROMOTION_TEMPORARY"});
+ return next(error);
+}
+
 export function setupPromotionObjectives(app,pool,{requireTenantModule}){
  const protectedRoute=requireTenantModule("promociones");
  app.post("/api/ventas/objetivos/buscar",...protectedRoute,async(req,res,next)=>{
@@ -122,8 +158,15 @@ export function setupPromotionObjectives(app,pool,{requireTenantModule}){
    const schema=req.context.client.schema,slug=req.context.client.slug;
    if(!SCHEMA.test(schema)||!SCHEMA.test(slug))return res.status(400).json({error:"Cliente inválido"});
    const cns=cleanCNs(req.body?.cns),periods=req.body?.periods,requested=req.body?.pharmacyIds;
+   const section=req.body?.section??"all";
+   const excludeRaw=req.body?.excludeCns,excludeCns=cleanCNs(excludeRaw);
+   if(excludeRaw!==undefined&&(!Array.isArray(excludeRaw)||excludeCns.length!==new Set(excludeRaw).size||
+     cns.length+excludeCns.length>1000||excludeCns.some(cn=>cns.includes(cn))))
+    return res.status(400).json({error:"CNs de reconstrucción inválidos"});
+   if(!["all","sales","stock"].includes(section))
+    return res.status(400).json({error:"Bloque de histórico inválido"});
    if(!cns.length||cns.length>1000||!Array.isArray(periods)||periods.length<1||
-     periods.length>6||periods.some(p=>!validPeriod(p))||
+     periods.length>6||periods.some(p=>!validPeriod(p))||new Set(periods.map(p=>p.id)).size!==periods.length||
      !Array.isArray(req.body?.cns)||cns.length!==new Set(req.body.cns).size)
     return res.status(400).json({error:"CNs o períodos inválidos"});
    const allowed=new Set(req.context.allowedPharmacyIds.map(Number));
@@ -131,10 +174,12 @@ export function setupPromotionObjectives(app,pool,{requireTenantModule}){
      [...allowed];
    if(ids.some(id=>!Number.isSafeInteger(id)||!allowed.has(id)))
      return res.status(403).json({error:"Farmacia fuera de tu ámbito"});
-   if(!ids.length)return res.json({periods:Object.fromEntries(periods.map(p=>[p.id,{}])),amounts:Object.fromEntries(periods.map(p=>[p.id,{}]))});
+   const emptyPeriods=()=>Object.fromEntries(periods.map(p=>[p.id,{}]));
+   if(!ids.length)return res.json({periods:emptyPeriods(),amounts:emptyPeriods(),
+    stock:{},stockUnavailable:false,stockMissingPharmacyIds:[]});
    // Los tickets usan a veces el ID Farmatic y no el CN. Resolver el maestro
    // una sola vez y comparar siempre por farmacia para evitar cruces de IDs.
-   const metadata=await catalogColumns(pool,schema);
+   const metadata=await catalogColumns(pool,schema,5000);
    const have=(column)=>metadata.some(c=>c.table_name==="articulos"&&c.column_name===column);
    // Usar las expresiones de los índices del catálogo (migración 045):
    // en lotes de muchos CN, un OR con btrim sin índice forzaba barridos.
@@ -142,15 +187,28 @@ export function setupPromotionObjectives(app,pool,{requireTenantModule}){
     " OR left(btrim(a.cn_normalizado::text),6)=ANY($3::text[])":"";
    const matchProducts="(a.origen_id::text=ANY($3::text[]) "+
     "OR left(btrim(a.codigo_nacional::text),6)=ANY($3::text[])"+normalizedMatch+")";
-   const {rows:links}=await pool.query(`
+   let totals={},amounts={};
+   if(section!=="stock"){
+   const lookupLinks=codes=>timedHistoryQuery(pool,"links",`
     SELECT DISTINCT f.id::text AS pharmacy_id,btrim(a.origen_id::text) AS source_id
     FROM "${schema}".articulos a
     JOIN farmetrica.farmacias f ON f.cliente_slug=$1
       AND upper(btrim(a.farmacia_codigo))=${pharmacyDataCodeSQL("f")}
     WHERE f.id=ANY($2::int[]) AND ${matchProducts}`,
-    [slug,ids,cns]);
-   const mappedKeys=links.filter(r=>r.source_id).map(r=>r.pharmacy_id+"|"+r.source_id);
-   const articleIds=[...new Set([...cns,...links.map(r=>r.source_id).filter(Boolean)])];
+    [slug,ids,codes]);
+   const {rows:links}=await lookupLinks(cns);
+   const mapped=links.filter(r=>r.source_id);
+   const excluded=excludeCns.length?(await lookupLinks(excludeCns)).rows.filter(r=>r.source_id):[];
+   const exclusionOffset=6+periods.length*2;
+   const excludedKeys=excludeCns.length?`
+      EXCEPT (
+       SELECT f.id, cn FROM allowed f CROSS JOIN unnest($${exclusionOffset}::text[]) AS skipped(cn)
+       UNION
+       SELECT f.id, m.article_id FROM unnest($${exclusionOffset+1}::int[],$${exclusionOffset+2}::text[]) AS m(pharmacy_id,article_id)
+        JOIN allowed f ON f.id=m.pharmacy_id
+      )`:"";
+   // Los pares farmacia/artículo son una relación, no cadenas concatenadas.
+   // UNION evita contar dos veces una venta cuando CN e ID interno coinciden.
    // Calcular todos los períodos en un único acceso a ventas. Antes se
    // ejecutaba un GROUP BY completo por cada período (hasta seis recorridos
    // para los mismos 1.000 CN). FILTER devuelve un par de agregados por período.
@@ -160,25 +218,37 @@ export function setupPromotionObjectives(app,pool,{requireTenantModule}){
     "coalesce(sum(v.unidades) FILTER (WHERE "+window+"),0)::float8 AS units_"+i,
     "coalesce(sum(v.importe) FILTER (WHERE "+window+"),0)::float8 AS amount_"+i
    ]);
-   const query=`SELECT f.id::text AS pharmacy_id, ${columns.join(", ")}
-     FROM "${schema}".fm_ventas_analitica v JOIN farmetrica.farmacias f
-      ON f.cliente_slug=$1
-      AND upper(btrim(v.farmacia_codigo::text))=${pharmacyDataCodeSQL("f")}
-     WHERE f.id=ANY($2::int[])
-       AND (${windows.join(" OR ")})
-       AND btrim(v.articulo_id::text)=ANY($4::text[])
-       AND (btrim(v.articulo_id::text)=ANY($3::text[])
-          OR f.id::text||'|'||btrim(v.articulo_id::text)=ANY($5::text[]))
+   const query=`WITH allowed AS MATERIALIZED (
+      SELECT f.id, ${pharmacyDataCodeSQL("f")} AS pharmacy_code
+      FROM farmetrica.farmacias f
+      WHERE f.cliente_slug=$1 AND f.id=ANY($2::int[])
+     ), article_keys AS MATERIALIZED (
+      SELECT f.id AS pharmacy_id, cn AS article_id
+      FROM allowed f CROSS JOIN unnest($3::text[]) AS requested(cn)
+      UNION
+      SELECT f.id, m.article_id
+      FROM unnest($4::int[],$5::text[]) AS m(pharmacy_id,article_id)
+      JOIN allowed f ON f.id=m.pharmacy_id
+      ${excludedKeys}
+     )
+     SELECT f.id::text AS pharmacy_id, ${columns.join(", ")}
+     FROM article_keys k JOIN allowed f ON f.id=k.pharmacy_id
+     JOIN "${schema}".fm_ventas_analitica v
+       ON upper(btrim(v.farmacia_codigo::text))=f.pharmacy_code
+       AND btrim(v.articulo_id::text)=k.article_id
+     WHERE (${windows.join(" OR ")})
      GROUP BY f.id`;
-   const values=[slug,ids,cns,articleIds,mappedKeys,
-    ...periods.flatMap(p=>[p.from,p.to])];
-   const {rows:sold}=await pool.query({text:query,values,query_timeout:28000});
-   const totals={},amounts={};
+   const values=[slug,ids,cns,mapped.map(r=>Number(r.pharmacy_id)),mapped.map(r=>r.source_id),
+    ...periods.flatMap(p=>[p.from,p.to]),
+    ...(excludeCns.length?[excludeCns,excluded.map(r=>Number(r.pharmacy_id)),excluded.map(r=>r.source_id)]:[])];
+   const {rows:sold}=await timedHistoryQuery(pool,"sales",query,values);
    for(let i=0;i<periods.length;i++){
     const p=periods[i];
     totals[p.id]=Object.fromEntries(sold.map(r=>[r.pharmacy_id,Number(r["units_"+i])]));
     amounts[p.id]=Object.fromEntries(sold.map(r=>[r.pharmacy_id,Number(r["amount_"+i])]));
    }
+   }
+   if(section==="sales")return res.json({periods:totals,amounts});
    // Stock de la ficha Farmatic más reciente por ID de artículo y farmacia.
    // No contar varias sincronizaciones o referencias seleccionadas dos veces.
    let stock={},stockUpdatedAt=null,stockUnavailable=false,stockMissingPharmacyIds=[];
@@ -187,8 +257,14 @@ export function setupPromotionObjectives(app,pool,{requireTenantModule}){
      "a.sincronizado_en DESC NULLS LAST":"a.origen_id";
     const stamp=have("sincronizado_en")?
      "a.sincronizado_en AS updated_at":"NULL::timestamp AS updated_at";
+    const stockExclusion=excludeCns.length?` AND NOT EXISTS (
+     SELECT 1 FROM "${schema}".articulos earlier
+     WHERE upper(btrim(earlier.farmacia_codigo))=${pharmacyDataCodeSQL("f")}
+       AND earlier.origen_id IS NOT DISTINCT FROM a.origen_id
+       AND ${matchProducts.replaceAll("a.","earlier.").replaceAll("$3","$4")}
+    )`:"";
     try{
-     const {rows}=await pool.query({text:`
+     const {rows}=await timedHistoryQuery(pool,"stock",`
       WITH latest AS (
        SELECT DISTINCT ON (f.id,a.origen_id)
         f.id::text AS pharmacy_id,a.stock_actual::float8 AS stock,
@@ -196,7 +272,7 @@ export function setupPromotionObjectives(app,pool,{requireTenantModule}){
        FROM "${schema}".articulos a
        JOIN farmetrica.farmacias f ON f.cliente_slug=$1
         AND upper(btrim(a.farmacia_codigo))=${pharmacyDataCodeSQL("f")}
-       WHERE f.id=ANY($2::int[]) AND ${matchProducts}
+       WHERE f.id=ANY($2::int[]) AND ${matchProducts}${stockExclusion}
        ORDER BY f.id,a.origen_id,${order}
       )
       SELECT pharmacy_id,sum(stock)::float8 AS units,
@@ -204,7 +280,7 @@ export function setupPromotionObjectives(app,pool,{requireTenantModule}){
        count(*)::int AS matched_items,
        max(updated_at) AS updated_at
       FROM latest GROUP BY pharmacy_id`,
-      values:[slug,ids,cns],query_timeout:16000});
+      [slug,ids,cns,...(excludeCns.length?[excludeCns]:[])]);
      // El stock de una selección es la suma de las unidades que Farmatic
      // registra para sus artículos. Un NULL aislado no anula la suma de
      // cientos de referencias y no debe transformar el objetivo en cero.
@@ -219,11 +295,11 @@ export function setupPromotionObjectives(app,pool,{requireTenantModule}){
       .map(value=>new Date(value).getTime()).filter(Number.isFinite);
      if(dates.length)stockUpdatedAt=new Date(Math.min(...dates)).toISOString();
     }catch(error){
-     console.warn("PROMOTION_STOCK_LOOKUP",error.code||error.name);
+     if(section==="stock")throw error;
      stockUnavailable=true;
     }
    }else stockUnavailable=true;
    res.json({periods:totals,amounts,stock,stockUpdatedAt,stockUnavailable,stockMissingPharmacyIds});
-  }catch(e){next(e);}
+  }catch(e){return historyFailure(e,res,next);}
  });
 }

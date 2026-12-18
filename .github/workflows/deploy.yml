@@ -160,7 +160,7 @@ jobs:
         working-directory: web
         run: |
           npm install --no-audit --no-fund
-          node --test src/cns.test.js src/importarPromociones.test.js src/objetivosImportacion.test.js src/listLogic.test.js src/pickingListChannelView.test.js src/laboratoryExport.test.js src/promotionImportFlow.test.js src/promotionObjectiveFlow.test.js src/promotionMonthlyObjectives.test.js src/promotionObjectiveRoute.test.js src/promotionTrackingPace.test.js src/navigationBreadcrumbs.test.js src/promotionSalesVisibility.test.js
+          node --test src/cns.test.js src/promotionHistoryBatches.test.js src/importarPromociones.test.js src/objetivosImportacion.test.js src/listLogic.test.js src/pickingListChannelView.test.js src/laboratoryExport.test.js src/promotionImportFlow.test.js src/promotionObjectiveFlow.test.js src/promotionMonthlyObjectives.test.js src/promotionObjectiveRoute.test.js src/promotionTrackingPace.test.js src/navigationBreadcrumbs.test.js src/promotionSalesVisibility.test.js
           node --test src/businessAnalytics.test.js
           node --test src/promotionMetrics.test.js src/promotionTicketRules.test.js src/promotionMonthFilter.test.js src/simuladorLogic.test.js src/simuladorProductSelection.test.js
           node --test src/salesPeriods.test.js src/salesTicketWindows.test.js
@@ -309,6 +309,9 @@ jobs:
           ssh -i ~/.ssh/id_fm -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" \
             'cd /opt/farmawao && docker compose exec -T db psql -X -At -v ON_ERROR_STOP=1 -U farmawao -d farmawao' \
             < api/src/migrations/046_verificar_indices_promociones.sql
+          ssh -i ~/.ssh/id_fm -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" \
+            'cd /opt/farmawao && docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U farmawao -d farmawao' \
+            < api/src/migrations/076_promociones_historico_idx.psql
 
       - name: Importar correspondencias vigentes de proveedores del Excel
         run: |

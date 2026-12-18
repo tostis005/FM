@@ -2,10 +2,10 @@ import {numberFormatES} from "./localeES.js";
 import React,{useEffect,useMemo,useRef,useState} from "react";
 import {Check,Plus,Search,Trash2} from "lucide-react";
 import DetalleVentas from "./DetalleVentas.jsx";
-import {LoadingFrame,LoadingStatus} from "./LoadingState.jsx";
+import {LoadingStatus} from "./LoadingState.jsx";
 import {parsePromotionCNs,selectablePromotionProducts,mergePromotionSelection,promotionProductName,promotionProductLabel,UNKNOWN_PRODUCT_NAME} from "./simuladorProductSelection.js";
 import {simulatorPeriods,validSimulatorPeriod,simulatorTarget,simulatorStockTarget,first} from "./simuladorLogic.js";
-import {requestPromotionBatches,loadPromotionHistoryInBatches} from "./promotionHistoryBatches.js";
+import {requestPromotionBatches,loadResilientPromotionHistory} from "./promotionHistoryBatches.js";
 import {objectiveDraftSelection} from "./promotionObjectiveFlow.js";
 import {promotionObjectiveMonths,objectiveMonthDates,objectiveHistoryAnchor,historicPeriodAvailable,objectiveMonthSaveState} from "./promotionMonthlyObjectives.js";
 import {hasSinglePharmacy} from "./pharmacyPresentation.js";
@@ -26,8 +26,25 @@ async function post(clientSlug,path,body,signal){
   headers:{"Content-Type":"application/json","X-Farmetrica-Cliente":clientSlug},
   body:JSON.stringify(body)});
  const data=await response.json().catch(()=>({}));
- if(!response.ok)throw Error(data.error||"No se pudo completar la consulta");
+ if(!response.ok)throw Object.assign(Error(data.error||"No se pudo completar la consulta"),
+  {status:response.status,code:data.code});
  return data;
+}
+async function postHistory(clientSlug,body,signal){
+ const controller=new AbortController();
+ const cancel=()=>controller.abort(signal.reason);
+ if(signal.aborted)cancel();else signal.addEventListener("abort",cancel,{once:true});
+ let timedOut=false;
+ const timer=setTimeout(()=>{timedOut=true;controller.abort();},115000);
+ try{
+  return await post(clientSlug,"/api/ventas/objetivos/historico",body,controller.signal);
+ }catch(error){
+  if(timedOut&&!signal.aborted)
+   throw Object.assign(Error("La consulta ha tardado demasiado."),{status:504,code:"PROMOTION_QUERY_TIMEOUT"});
+  throw error;
+ }finally{
+  clearTimeout(timer);signal.removeEventListener("abort",cancel);
+ }
 }
 export default function ObjetivosPromociones({clientSlug,pharmacies=[],warehouses=[],canManage=false,onCreatePromotion,editingPromotion=null,objectiveMonth="",onObjectiveMonthChange,onSaveObjectives,onBack}){
  const singlePharmacy=useSinglePharmacy()||hasSinglePharmacy(pharmacies);
@@ -57,12 +74,9 @@ export default function ObjetivosPromociones({clientSlug,pharmacies=[],warehouse
  const [bulkBusy,setBulkBusy]=useState(false);
  const [bulkError,setBulkError]=useState("");
  const [searchError,setSearchError]=useState("");
- const [historyBusy,setHistoryBusy]=useState(false);
- const [historyError,setHistoryError]=useState("");
- const [historical,setHistorical]=useState({});
- const [stock,setStock]=useState({});
- const [stockPartialIds,setStockPartialIds]=useState([]);
- const [stockUnavailable,setStockUnavailable]=useState(false);
+ const [historyState,setHistoryState]=useState(null);
+ const [historyNonce,setHistoryNonce]=useState(0);
+ const historyResume=useRef(null);
  const [baseline,setBaseline]=useState(()=>preset.baseline);
  const [customFrom,setCustomFrom]=useState(()=>preset.customFrom||(()=>{const {year,month}=monthAtMadrid();return first(year,month);})());
  const [customTo,setCustomTo]=useState(()=>preset.customTo||madridToday());
@@ -138,26 +152,47 @@ export default function ObjetivosPromociones({clientSlug,pharmacies=[],warehouse
   return()=>{clearTimeout(timer);clearTimeout(deadline);controller.abort();};
  },[clientSlug,search,mode,searchNonce,searchPage]);
 
+ // No mostrar cifras de la selección anterior mientras arranca una nueva
+ // consulta, incluso en el render anterior a la limpieza del efecto.
+ const historyScope=JSON.stringify([clientSlug,selectedKey,pharmacyKey,availablePeriods,validRange]);
+ const historyEnabled=Boolean(selectedCNs.length&&selectedPharmacies.length&&validRange&&availablePeriods.length);
+ const history=historyState?.scope===historyScope?historyState.data:null;
+ const initialStatus={loaded:0,failed:0,done:false,complete:false,error:""};
+ const salesStatus=history?.salesStatus||initialStatus,stockStatus=history?.stockStatus||initialStatus;
+ const historyBusy=historyEnabled&&!history?.done;
+ const historical=history?.periods||{},stock=history?.stock||{};
+ const stockPartialIds=history?.stockPartialPharmacyIds||[];
+ const stockUnavailable=Boolean(history?.stockUnavailable);
+ const historyError=history?.error||"";
+ const hasHistoryFailures=Boolean(historyError||salesStatus.failed||stockStatus.failed);
+
  useEffect(()=>{
-  if(!selectedCNs.length||!selectedPharmacies.length||!validRange||!availablePeriods.length){
-   setHistorical({});setStock({});setStockPartialIds([]);setStockUnavailable(false);setHistoryBusy(false);setHistoryError("");return;
-  }
+  if(!historyEnabled){historyResume.current=null;setHistoryState(null);return;}
   const controller=new AbortController();
-  setHistoryBusy(true);setHistoryError("");
-  loadPromotionHistoryInBatches(selectedCNs,batch=>
-   post(clientSlug,"/api/ventas/objetivos/historico",{
-    cns:batch,pharmacyIds:selectedPharmacies,periods:availablePeriods
-   },controller.signal),{pharmacyIds:selectedPharmacies}).then(data=>{
+  const prior=historyResume.current;
+  const resume=prior?.scope===historyScope&&prior.nonce!==historyNonce?prior.value:undefined;
+  const publish=data=>{
    if(controller.signal.aborted)return;
-   setHistorical(data.periods||{});
-   setStock(data.stock||{});
-   setStockPartialIds(data.stockPartialPharmacyIds||[]);
-   setStockUnavailable(Boolean(data.stockUnavailable));
-  }).catch(error=>{
-   if(!controller.signal.aborted){setHistoryError(error.message);setHistorical({});setStock({});setStockPartialIds([]);setStockUnavailable(false);}
-  }).finally(()=>{if(!controller.signal.aborted)setHistoryBusy(false);});
-  return()=>controller.abort();
- },[clientSlug,selectedKey,pharmacyKey,customFrom,customTo,objectiveMonth]);
+   setHistoryState({scope:historyScope,data});
+   historyResume.current={scope:historyScope,nonce:historyNonce,value:data.resume};
+  };
+  // Dejar terminar la edición de fechas/selección antes de ocupar PostgreSQL.
+  const timer=setTimeout(()=>{
+   loadResilientPromotionHistory(selectedCNs,(batch,section,excludeCns)=>
+    postHistory(clientSlug,{cns:batch,pharmacyIds:selectedPharmacies,periods:availablePeriods,section,excludeCns},
+     controller.signal),{
+    pharmacyIds:selectedPharmacies,periodIds:availablePeriods.map(p=>p.id),
+    signal:controller.signal,onProgress:publish,resume
+   }).catch(error=>{
+    if(!controller.signal.aborted){
+     historyResume.current=null;
+     setHistoryState(current=>({scope:historyScope,data:{...(current?.scope===historyScope?current.data:{}),
+      done:true,error:error.message||"No se pudo completar la consulta"}}));
+    }
+   });
+  },250);
+  return()=>{clearTimeout(timer);controller.abort();};
+ },[historyScope,historyEnabled,historyNonce]);
 
  // Recalcular objetivos cuando cambian productos, la referencia o las fechas
  // del período seleccionado. No sobrescribir una edición manual al recibir datos.
@@ -172,23 +207,29 @@ export default function ObjetivosPromociones({clientSlug,pharmacies=[],warehouse
  const rate=id=>Number(rateByPharmacy[id]??5);
  const stockUnits=id=>Object.prototype.hasOwnProperty.call(stock,id)?Number(stock[id]):null;
  const stockPartial=id=>stockPartialIds.includes(String(id));
- const partialStockCount=selectedPharmacies.filter(stockPartial).length;
  const missingStockCount=selectedPharmacies.filter(id=>stockUnits(id)===null).length;
- const proposal=id=>baseline==="stock"?simulatorStockTarget(stockUnits(id)):
-   historicPeriodAvailable(chosen,today)?simulatorTarget(units(id,chosen.id),rate(id)):"";
+ const proposal=id=>baseline==="stock"?
+  (stockStatus.complete&&!stockUnavailable&&stockUnits(id)!==null?
+   simulatorStockTarget(stockUnits(id)):""):
+   salesStatus.complete&&historicPeriodAvailable(chosen,today)?simulatorTarget(units(id,chosen.id),rate(id)):"";
  const target=id=>manualTargets[id]===undefined?proposal(id):manualTargets[id];
  const totals=periodId=>selectedPharmacies.reduce((n,id)=>n+units(id,periodId),0);
  const totalStock=()=>selectedPharmacies.reduce((n,id)=>n+(stockUnits(id)??0),0);
  const hasStock=selectedPharmacies.some(id=>stockUnits(id)!==null);
  const totalTarget=()=>selectedPharmacies.reduce((n,id)=>n+(Number(target(id))||0),0);
- // La falta de datos de stock no impide crear una campaña: se parte de 0
- // únicamente en el campo de objetivo editable, sin presentar ese 0 como stock real.
- // Las campañas basadas en stock no dependen de que las ventas históricas estén disponibles.
+ // Un lote pendiente o fallido no sirve para calcular objetivos automáticos.
+ // Una vez consultados todos los lotes se conserva el stock registrado aun
+ // si algún artículo no tiene ficha de stock, como en la operativa anterior.
+ const referenceReady=baseline==="stock"?stockStatus.done:salesStatus.complete;
+ const salesCell=value=>!salesStatus.loaded?"—":<>
+  <strong>{num(value)}</strong>{!salesStatus.complete&&<small className="fm-objectives-partial">Parcial</small>}</>;
+ const stockCell=(value,partial)=>value===null?"—":<>
+  <strong>{num(value)}</strong>{partial&&<small className="fm-objectives-partial">Parcial</small>}</>;
  const validTargets=selectedPharmacies.length>0&&selectedPharmacies.every(id=>
   target(id)!==""&&Number.isSafeInteger(Number(target(id)))&&Number(target(id))>=0)&&
   (!isEditing||selectedPharmacies.some(id=>Number(target(id))>0));
  const canCreate=Boolean(canManage&&(!isEditing||!months.length||monthRange)&&selectedCNs.length&&selectedPharmacies.length&&
-  validTargets&&validRange&&!historyBusy&&!savingObjectives&&(baseline==="stock"||!historyError));
+  validTargets&&validRange&&referenceReady&&!savingObjectives&&!historyError);
  const chosenPharmacies=active.filter(f=>selectedPharmacies.includes(String(f.id)));
  function append(items){setDraftTouched(true);setSelected(current=>mergePromotionSelection(current,items));}
  async function addPastedCNs(){
@@ -389,7 +430,9 @@ export default function ObjetivosPromociones({clientSlug,pharmacies=[],warehouse
    </div>
    {!validRange&&<p role="alert" className="fm-objectives-warning">
     Selecciona un período válido de hasta 367 días para consultar las ventas.</p>}
-   <LoadingFrame loading={historyBusy} label="Calculando ventas y objetivos por farmacia…" className="fm-objectives-loading-frame">
+   {historyBusy&&<div className="fm-objectives-history-progress"><LoadingStatus compact
+    label={`Consultando ventas (${salesStatus.loaded}/${selectedCNs.length} CN) y stock (${stockStatus.loaded}/${selectedCNs.length} CN)…`}/></div>}
+   <div className="fm-objectives-loading-frame" aria-busy={historyBusy}>
    <div className="fm-objectives-history-scroll">
     <table className={"fm-objectives-table fm-objectives-unified-table"+(baseline==="stock"?" fm-objectives-stock-mode":"")}>
      <thead><tr>{!singlePharmacy&&<th>Farmacia</th>}
@@ -409,11 +452,8 @@ export default function ObjetivosPromociones({clientSlug,pharmacies=[],warehouse
       {chosenPharmacies.map(f=>{
        const id=String(f.id),pct=rate(id);
        return <tr key={id}>{!singlePharmacy&&<th>{f.name}</th>}
-        {periods.map(p=><td key={p.id}>{!periodReady(p)?"Aún no disponible":!selectedCNs.length||historyBusy||historyError?"—":
-         <strong>{num(units(id,p.id))}</strong>}</td>)}
-        <td>{!selectedCNs.length||historyBusy||historyError?"—":
-         stockUnits(id)===null?<span title="No hay un stock confirmado para los artículos seleccionados">—</span>:
-         <strong title="Unidades registradas para los CN seleccionados">{num(stockUnits(id))}</strong>}</td>
+        {periods.map(p=><td key={p.id}>{!periodReady(p)?"Aún no disponible":salesCell(units(id,p.id))}</td>)}
+        <td>{stockCell(stockUnits(id),!stockStatus.complete||stockPartial(id)||stockUnavailable)}</td>
         {baseline!=="stock"&&<td><div className="fm-objectives-rate-line"><div className="fm-objectives-rates">{[5,8,10,12,14].map(value=><button type="button"
          key={value} className={pct===value?"chosen":""} aria-pressed={pct===value}
          onClick={()=>{setDraftTouched(true);setRateByPharmacy(v=>({...v,[id]:value}));setManualTargets(v=>({...v,[id]:undefined}));}}>
@@ -437,29 +477,34 @@ export default function ObjetivosPromociones({clientSlug,pharmacies=[],warehouse
        </tr>;
       })}
       {!singlePharmacy&&<tr className="fm-objectives-summary"><th>Total</th>
-       {periods.map(p=><td key={p.id}>{!periodReady(p)?"—":!selectedCNs.length||historyBusy||historyError?"—":
-        <strong>{num(totals(p.id))}</strong>}</td>)}
-       <td>{!selectedCNs.length||historyBusy||historyError||!hasStock?"—":
-        <strong title="Suma de unidades registradas para las farmacias seleccionadas">{num(totalStock())}</strong>}</td>
-       {baseline!=="stock"&&<td>—</td>}<td><strong>{num(totalTarget())}</strong></td></tr>}
+       {periods.map(p=><td key={p.id}>{!periodReady(p)?"—":salesCell(totals(p.id))}</td>)}
+       <td>{stockCell(hasStock?totalStock():null,!stockStatus.complete||stockUnavailable||selectedPharmacies.some(stockPartial)||missingStockCount>0)}</td>
+       {baseline!=="stock"&&<td>—</td>}<td><strong>{selectedPharmacies.every(id=>target(id)!=="")?num(totalTarget()):"—"}</strong></td></tr>}
      </tbody>
     </table>
    </div>
-   </LoadingFrame>
+   </div>
    {chosen.id!=="stock"&&!periodReady(chosen)&&<p role="status" className="fm-objectives-warning">
     La referencia elegida todavía no está disponible. Puedes seleccionar otra referencia histórica o indicar los objetivos manualmente; no se inventarán ventas futuras.</p>}
-   {historyError&&<p role="alert" className="fm-objectives-warning">{historyError}</p>}
-   {!historyBusy&&!historyError&&selectedCNs.length>0&&(stockUnavailable||missingStockCount>0)&&
+   {!historyBusy&&hasHistoryFailures&&<div role="alert" className="fm-objectives-warning fm-objectives-history-retry">
+    <span>{historyError||[
+      salesStatus.failed?`Faltan ventas de ${salesStatus.failed} CN.`:"",
+      stockStatus.failed?`Falta stock de ${stockStatus.failed} CN.`:""
+     ].filter(Boolean).join(" ")} Se conservan los datos recuperados; los lotes pendientes no se usan para propuestas automáticas.</span>
+    <button type="button" className="btn btn-secondary btn-sm" onClick={()=>{setHistoryState(current=>current?{...current,data:{...current.data,done:false}}:current);setHistoryNonce(n=>n+1);}}>Reintentar pendientes</button>
+   </div>}
+   {stockStatus.done&&selectedCNs.length>0&&(stockUnavailable||missingStockCount>0||stockPartialIds.length>0)&&
     <p role="status" className="fm-objectives-stock-note">
      {stockUnavailable?"No se han podido consultar algunas existencias. Revisa las cifras antes de guardar. ":""}
+     {!stockUnavailable&&stockPartialIds.length>0?"El stock parcial refleja las existencias registradas en Farmatic; algunas referencias no tienen stock informado. ":""}
      {missingStockCount>0?"En "+missingStockCount+" "+(missingStockCount===1?"farmacia":"farmacias")+
        " no hay stock registrado para esta selección; puedes ajustar su objetivo manualmente.":""}
     </p>}
   </section>
   <section className="card fm-objectives-card fm-objectives-extraction" aria-label="Extracción de ventas">
    <div className="fm-objectives-extract-head"><h2>3. Extracción de ventas</h2></div>
-   <DetalleVentas simulator directQuery={query} pharmacies={pharmacies} warehouses={warehouses}
-    pharmacyScopeIds={selectedPharmacies} connected={true}/>
+   <DetalleVentas simulator directQuery={historyBusy?null:query} loading={historyBusy}
+    pharmacies={pharmacies} warehouses={warehouses} pharmacyScopeIds={selectedPharmacies} connected={true}/>
   </section>
   <div className="fm-objectives-create">
    {saveError&&<p role="alert" className="fm-objectives-warning">{saveError}</p>}

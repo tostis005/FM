@@ -1,4 +1,4 @@
-// Prueba real de solo lectura de 800 CN contra el PostgreSQL del VPS.
+// Prueba real de solo lectura de 10 a 1.000 CN contra PostgreSQL del VPS.
 import pg from "pg";
 import {setupPromotionObjectives} from "./promocionesObjetivos.js";
 import {resolvePromotionArticleKeys} from "./promocionesArticulos.js";
@@ -9,7 +9,7 @@ if(!process.env.DATABASE_URL)throw Error("Base de datos no disponible");
 const pool=new pg.Pool({connectionString:process.env.DATABASE_URL,max:3,
  connectionTimeoutMillis:5000,statement_timeout:30000,query_timeout:35000,
  options:"-c default_transaction_read_only=on -c lock_timeout=3s"});
-const report={requested:800,batchSize:100,concurrency:2};
+const report={requested:1000,batchSize:100,concurrency:2};
 const routes=new Map(),app={post(path,...handlers){routes.set(path,handlers.at(-1));}};
 setupPromotionObjectives(app,pool,{requireTenantModule:()=>[]});
 async function request(path,body,context){
@@ -41,27 +41,35 @@ try{
  const {rows:sample}=await pool.query({text:
   "SELECT DISTINCT btrim(a.origen_id::text) AS cn FROM \""+schema+"\".articulos a "+
   "JOIN farmetrica.farmacias f ON f.cliente_slug=$1 AND upper(btrim(a.farmacia_codigo))="+pharmacyDataCodeSQL("f")+
-  " WHERE f.id=ANY($2::int[]) AND length(btrim(a.origen_id::text))=6 AND btrim(a.origen_id::text)~'^[0-9]+$' LIMIT 800",
+  " WHERE f.id=ANY($2::int[]) AND length(btrim(a.origen_id::text))=6 AND btrim(a.origen_id::text)~'^[0-9]+$' LIMIT 1000",
   values:[slug,ids],query_timeout:16000});
  const cns=sample.map(r=>r.cn);
  report.existingCN=cns.length;
  const seen=new Set(cns);
- for(let i=0;cns.length<800;i++){
+ for(let i=0;cns.length<1000;i++){
   const cn=String(i).padStart(6,"0");
   if(!seen.has(cn)){seen.add(cn);cns.push(cn);}
  }
- if(cns.length!==800)throw Error("No se pudieron seleccionar 800 códigos");
+ if(cns.length!==1000)throw Error("No se pudieron seleccionar 1.000 códigos");
  const context={client:{slug,schema},allowedPharmacyIds:ids};
- const periods=[
-  {id:"previous",from:"2026-10-01",to:"2026-10-31"},
-  {id:"year",from:"2025-10-01",to:"2025-10-31"},
-  {id:"twoYears",from:"2024-10-01",to:"2024-10-31"},
-  {id:"custom",from:"2026-11-01",to:"2026-11-06"}
- ];
+ const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Madrid",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+ const year=Number(today.slice(0,4)),month=Number(today.slice(5,7))-1;
+ const date=(y,m,d)=>new Date(Date.UTC(y,m,d)).toISOString().slice(0,10);
+ const range=(id,y,m)=>({id,from:date(y,m,1),to:date(y,m+1,0)});
+ const periods=[range("previous",year,month-1),range("year",year-1,month),
+  range("twoYears",year-2,month),{id:"custom",from:date(year,month,1),to:today}];
  report.catalog=await batches(cns,chunk=>request("/api/ventas/objetivos/buscar",
   {search:"",cns:chunk},context));
- report.history=await batches(cns,chunk=>request("/api/ventas/objetivos/historico",
-  {cns:chunk,pharmacyIds:ids,periods},context));
+ report.history={};
+ for(const size of [10,100,500,800,1000]){
+  report.history[size]=await batches(cns.slice(0,size),async chunk=>{
+   const body={cns:chunk,pharmacyIds:ids,periods};
+   const sales=await request("/api/ventas/objetivos/historico",{...body,section:"sales"},context);
+   if(periods.some(p=>!sales.periods?.[p.id]||!sales.amounts?.[p.id]))throw Error("Histórico incompleto");
+   const stock=await request("/api/ventas/objetivos/historico",{...body,section:"stock"},context);
+   if(stock.stockUnavailable||!stock.stock)throw Error("Stock no consultado");
+  });
+ }
  const started=Date.now();
  const keys=await resolvePromotionArticleKeys(pool,context,cns);
  const articleIds=[...new Set([...cns,...keys.map(x=>x.key.split("|").slice(1).join("|")).filter(Boolean)])];
@@ -73,7 +81,7 @@ try{
   "v.fecha < ($4::date+interval '1 day') AND btrim(v.articulo_id::text)=ANY($5::text[]) "+
   "AND (btrim(v.articulo_id::text)=ANY($6::text[]) OR "+
   "f.id::text||'|'||btrim(v.articulo_id::text)=ANY($7::text[]))",
-  values:[slug,ids,"2026-10-01","2026-10-31",articleIds,cns,keys.map(x=>x.key)],
+  values:[slug,ids,periods[0].from,periods[0].to,articleIds,cns,keys.map(x=>x.key)],
   query_timeout:30000});
  report.ticketCount={wallMs:Date.now()-started,hasMatches:Number(count[0]?.total||0)>0};
  console.log("PROMOTION_800_READONLY_OK",JSON.stringify(report));

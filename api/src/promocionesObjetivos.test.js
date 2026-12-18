@@ -2,12 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {setupPromotionObjectives} from "./promocionesObjetivos.js";
 
-function fixture({directRows,stockRows,matchedSupplierRows}={}){
- const routes=new Map(),queries=[];
+function fixture({directRows,stockRows,matchedSupplierRows,failStage,failCode="57014"}={}){
+ const routes=new Map(),queries=[],transactions=[];
  const pool={async query(input,values=[]){
   const sql=typeof input==="string"?input:input.text;
   const params=typeof input==="string"?values:input.values||[];
   queries.push({sql,params,timeout:input?.query_timeout});
+  if((failStage==="sales"&&sql.includes("sum(v.unidades) FILTER (WHERE"))||
+     (failStage==="stock"&&sql.includes("WITH latest AS"))){
+   throw Object.assign(Error("cancelled"),{code:failCode});
+  }
   if(sql.includes("WITH latest AS"))return {rows:stockRows??[{pharmacy_id:"1",units:12,updated_at:"2026-11-06T00:00:00Z"}]};
   if(sql.includes("SELECT DISTINCT f.id::text AS pharmacy_id"))
    return {rows:[{pharmacy_id:"1",source_id:"ERP-123"}]};
@@ -32,6 +36,13 @@ function fixture({directRows,stockRows,matchedSupplierRows}={}){
     national_code:"123456",normalized_code:null,laboratory:null,supplier_ref:"PR1",
     supplier_name:null}]};
   throw Error("Consulta SQL inesperada: "+sql);
+ },async connect(){
+  return {query(input,values){
+   if(typeof input==="string"&&/^(BEGIN|SET LOCAL|COMMIT|ROLLBACK)/.test(input)){
+    transactions.push(input);return Promise.resolve({rows:[]});
+   }
+   return pool.query(input,values);
+  },release(error){transactions.push(error?"DISCARD":"RELEASE");}};
  }};
  const app={post(path,...handlers){routes.set(path,handlers.at(-1));}};
  setupPromotionObjectives(app,pool,{requireTenantModule:()=>[]});
@@ -44,7 +55,7 @@ function fixture({directRows,stockRows,matchedSupplierRows}={}){
   if(error)throw error;
   return {status,response};
  }
- return {call,queries};
+ return {call,queries,transactions};
 }
 const periods=[{id:"october",from:"2026-10-01",to:"2026-10-31"}];
 test("histórico por farmacia devuelve unidades e importe neto",async()=>{
@@ -56,11 +67,13 @@ test("histórico por farmacia devuelve unidades e importe neto",async()=>{
  assert.deepEqual(response.amounts,{october:{"1":53.8}});
  assert.deepEqual(api.queries[1].params,["ampedia",[1],["123456"]]);
  assert.deepEqual(api.queries[2].params,
-   ["ampedia",[1],["123456"],["123456","ERP-123"],["1|ERP-123"],
+   ["ampedia",[1],["123456"],[1],["ERP-123"],
     "2026-10-01","2026-10-31"]);
  assert.match(api.queries[2].sql,/sum\(v.importe\) FILTER \(WHERE/);
- assert.match(api.queries[2].sql,/btrim\(v.articulo_id::text\)=ANY\(\$4::text\[\]\)/);
- assert.ok(api.queries[2].timeout<=30000);
+ assert.match(api.queries[2].sql,/btrim\(v.articulo_id::text\)=k.article_id/);
+ assert.match(api.queries[2].sql,/UNION\s+SELECT f.id, m.article_id/);
+ assert.equal(api.queries[2].timeout,50000);
+ assert.ok(api.transactions.includes("SET LOCAL statement_timeout = '45000ms'"));
  assert.deepEqual(response.stock,{"1":12});
  assert.equal(response.stockUnavailable,false);
  assert.match(api.queries[3].sql,/DISTINCT ON \(f.id,a.origen_id\)/);
@@ -220,7 +233,7 @@ test("cuatro períodos de 500 CN ejecutan una sola agregación de ventas",async(
  const sales=api.queries.filter(q=>q.sql.includes("sum(v.unidades) FILTER (WHERE"));
  assert.equal(sales.length,1,"no consultar la tabla de ventas cuatro veces");
  assert.equal(sales[0].params.length,5+four.length*2);
- assert.ok(sales[0].params[3].includes("ERP-123"));
+ assert.ok(sales[0].params[4].includes("ERP-123"));
  assert.match(sales[0].sql,/OR \(v.fecha >= \$12::date/);
  const links=api.queries.find(q=>q.sql.includes("SELECT DISTINCT f.id::text AS pharmacy_id"));
  assert.match(links.sql,/left\(btrim\(a.codigo_nacional::text\),6\)=ANY/);
@@ -269,4 +282,52 @@ test("un solo CN sin stock no vuelve a marcar como parcial una farmacia con 699 
  assert.deepEqual(response.stock,{"1":479,"2":310});
  assert.deepEqual(response.stockMissingPharmacyIds,[]);
  assert.equal(response.stockUnavailable,false);
+});
+
+test("ventas y stock tienen consultas independientes y respetan los permisos",async()=>{
+ const body={cns:["123456"],pharmacyIds:[1],periods};
+ const api=fixture({failStage:"sales"});
+ const stock=await api.call("/api/ventas/objetivos/historico",{...body,section:"stock"});
+ assert.equal(stock.status,200);
+ assert.deepEqual(stock.response.stock,{"1":12});
+ assert.equal(api.queries.some(q=>q.sql.includes("sum(v.unidades)")),false);
+ assert.equal(api.queries.some(q=>q.sql.includes("SELECT DISTINCT f.id::text AS pharmacy_id")),false);
+ const sold=await api.call("/api/ventas/objetivos/historico",{...body,section:"sales"});
+ assert.equal(sold.status,504);
+ assert.equal(sold.response.code,"PROMOTION_QUERY_TIMEOUT");
+ assert.ok(api.transactions.includes("ROLLBACK"));
+ assert.equal(api.transactions.at(-1),"RELEASE");
+ const denied=await api.call("/api/ventas/objetivos/historico",{...body,pharmacyIds:[2],section:"stock"},[1]);
+ assert.equal(denied.status,403);
+});
+test("un fallo en el stock no afecta las ventas y se devuelve como reintentable",async()=>{
+ const body={cns:["123456"],pharmacyIds:[1],periods};
+ const api=fixture({failStage:"stock",failCode:"55P03"});
+ const sales=await api.call("/api/ventas/objetivos/historico",{...body,section:"sales"});
+ assert.deepEqual(sales.response.periods,{october:{"1":7}});
+ assert.equal(api.queries.some(q=>q.sql.includes("WITH latest AS")),false);
+ const stock=await api.call("/api/ventas/objetivos/historico",{...body,section:"stock"});
+ assert.equal(stock.status,503);
+ assert.equal(stock.response.code,"PROMOTION_TEMPORARY");
+ const combined=await api.call("/api/ventas/objetivos/historico",body);
+ assert.equal(combined.status,200);
+ assert.equal(combined.response.stockUnavailable,true);
+ assert.deepEqual(combined.response.periods,{october:{"1":7}});
+});
+
+test("los sublotes excluyen claves ya consultadas aunque varios CN resuelvan al mismo ID",async()=>{
+ const api=fixture();
+ const body={cns:["123456"],excludeCns:["654321"],pharmacyIds:[1],periods};
+ const sales=await api.call("/api/ventas/objetivos/historico",{...body,section:"sales"});
+ assert.equal(sales.status,200);
+ const q=api.queries.find(q=>q.sql.includes("sum(v.unidades)"));
+ assert.match(q.sql,/EXCEPT\s*\(/);
+ assert.deepEqual(q.params.slice(-3),[["654321"],[1],["ERP-123"]]);
+ const stock=await api.call("/api/ventas/objetivos/historico",{...body,section:"stock"});
+ assert.equal(stock.status,200);
+ const stockQuery=api.queries.find(q=>q.sql.includes("WITH latest AS"));
+ assert.match(stockQuery.sql,/earlier.origen_id IS NOT DISTINCT FROM a.origen_id/);
+ assert.deepEqual(stockQuery.params.slice(-1),[["654321"]]);
+ const bad=await api.call("/api/ventas/objetivos/historico",{...body,excludeCns:["123456"]});
+ assert.equal(bad.status,400);
 });

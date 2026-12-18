@@ -342,3 +342,8 @@
  .fm-objectives-save-success{padding:13px;gap:10px}
  .fm-objectives-save-success strong{font-size:13px}
 }
+
+.fm-objectives-history-progress{margin:12px 0 0}
+.fm-objectives-partial{display:block;color:#91601b;font-size:11px;font-weight:500;margin-top:3px}
+.fm-objectives-history-retry{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.fm-objectives-history-retry .btn{flex-shrink:0}

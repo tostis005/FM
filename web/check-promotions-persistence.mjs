@@ -47,8 +47,9 @@ await page.route("**/api/**",async route=>{
    sourceId:"123456",referenceType:"farmatic"}],hasMore:false};
  else if(path==="/api/ventas/objetivos/historico"){
   const request=route.request().postDataJSON();
-  body={periods:Object.fromEntries((request.periods||[]).map(p=>[p.id,{"1":10}])),
-   stock:{"1":10},amounts:{},stockUnavailable:false};
+  body=request.section==="stock"?{stock:{"1":10},stockUnavailable:false}:
+   {periods:Object.fromEntries((request.periods||[]).map(p=>[p.id,{"1":10}])),
+    amounts:Object.fromEntries((request.periods||[]).map(p=>[p.id,{"1":100}]))};
  }
  await route.fulfill({status,contentType:"application/json",body:JSON.stringify(body)});
 });

@@ -1,0 +1,48 @@
+-- Histórico de promociones: índice por ID de artículo normalizado.
+-- La vista fm_ventas_analitica usa articulo_origen_id de las líneas.
+-- CONCURRENTLY: no bloquear las escrituras del sincronizador.
+-- Los esquemas demo pueden utilizar vistas; sólo se indexan tablas reales.
+CREATE TEMP TABLE fm_promotion_history_targets AS
+ SELECT DISTINCT c.esquema_datos AS schema_name
+ FROM farmetrica.clientes c
+ JOIN pg_namespace n ON n.nspname=c.esquema_datos
+ JOIN pg_class t ON t.relnamespace=n.oid AND t.relname='fm_ventas_lineas'
+  AND t.relkind='r'
+ WHERE c.esquema_datos ~ '^[a-z][a-z0-9_]{1,62}$'
+  AND NOT EXISTS (
+   SELECT 1 FROM pg_index i JOIN pg_class idx ON idx.oid=i.indexrelid
+   WHERE i.indrelid=t.oid AND idx.relname='fm_promocion_ventas_articulo_trim_idx'
+    AND i.indisvalid AND i.indisready
+  );
+
+-- Un intento interrumpido de CREATE INDEX CONCURRENTLY puede dejar un
+-- índice inválido. No confundirlo con uno listo para utilizar.
+SELECT format('DROP INDEX CONCURRENTLY IF EXISTS %I.fm_promocion_ventas_articulo_trim_idx;',schema_name)
+ FROM fm_promotion_history_targets
+ WHERE to_regclass(format('%I.fm_promocion_ventas_articulo_trim_idx',schema_name)) IS NOT NULL
+\gexec
+
+SELECT format('CREATE INDEX CONCURRENTLY IF NOT EXISTS fm_promocion_ventas_articulo_trim_idx
+ ON %I.fm_ventas_lineas ((btrim(articulo_origen_id::text)),farmacia_codigo,sistema_origen,documento_id)
+ WHERE NOT eliminada_logicamente AND coalesce(anulada,false)=false;',schema_name)
+ FROM fm_promotion_history_targets
+\gexec
+
+SELECT format('ANALYZE %I.fm_ventas_lineas;',schema_name)
+ FROM fm_promotion_history_targets
+\gexec
+
+DO $$
+BEGIN
+ IF EXISTS (SELECT 1 FROM fm_promotion_history_targets t
+  WHERE NOT EXISTS (
+   SELECT 1 FROM pg_index i JOIN pg_class idx ON idx.oid=i.indexrelid
+   WHERE i.indrelid=to_regclass(format('%I.fm_ventas_lineas',t.schema_name))
+    AND idx.relname='fm_promocion_ventas_articulo_trim_idx'
+    AND i.indisvalid AND i.indisready
+  )) THEN
+  RAISE EXCEPTION 'Índice de histórico de promociones no disponible';
+ END IF;
+END $$;
+
+DROP TABLE fm_promotion_history_targets;

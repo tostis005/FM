@@ -1,7 +1,7 @@
 import {notifyActivity,notifyExport} from "./activityAudit.js";
 import {transferCapabilities} from "./transferTopology.js";
 import {PharmacyPresentationProvider} from "./PharmacyPresentationContext.jsx";
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Activity, ArrowDownToLine, ArrowRight, ArrowRightLeft, Bell, CalendarDays, Check, CheckCircle2, ChevronDown,
@@ -69,7 +69,7 @@ import {NAVIGATION_GROUPS,groupForPage,availableGroups,availableTabs,canonicalTa
 import {MultiSelectFilter} from "./MultiSelectFilter.jsx";
 import {ReportPageHeader,ReportFilterBar,QUICK_PERIODS} from "./ReportControls.jsx";
 import {resolveSalesPeriod} from "./salesPeriods.js";
-import {currentPromotionMonth,promotionMonthRange,promotionMonthFromRange,promotionOverlapsPeriod,promotionMatchesReportScope} from "./promotionMonthFilter.js";
+import {currentPromotionMonth,promotionMonthRange,promotionMonthFromRange,promotionOverlapsPeriod,promotionMatchesReportScope,promotionIdsForReportScope} from "./promotionMonthFilter.js";
 import {mapLimited} from "./asyncBatches.js";
 import {reconcilePharmacyIds} from "./reportFilterScopes.js";
 import {readSharedReportFilters,updateSharedReportFilters} from "./sharedReportFilters.js";
@@ -520,10 +520,12 @@ function App(){
  const [pharmacySelectorOpen,setPharmacySelectorOpen]=useState(false);
  const pharmacySelectorRef=useRef(null);
  const reportCloseRef=useRef(null);
- const [reportSelectedIds,setReportSelectedIds]=useState(()=>{
-  const ids=reportFiltersFromUrl().ids;
-  return ids===null?data.promos.map(p=>p.id):ids;
- });
+ // null significa todas las campañas del ámbito, incluso si el catálogo
+ // se recibe después de montar la página. Un array conserva selecciones manuales.
+ const [reportSelection,setReportSelectedIds]=useState(()=>reportFiltersFromUrl().ids);
+ const reportSelectedIds=useMemo(()=>reportSelection??promotionIdsForReportScope(data.promos,
+  {status:reportStatus,month:reportMonth,year:reportYear}),
+  [reportSelection,data.promos,reportStatus,reportMonth,reportYear]);
   const [salesStatus,setSalesStatus]=useState("sin_conexion");
   const [salesError,setSalesError]=useState("");
   const [salesByPromotion,setSalesByPromotion]=useState({});
@@ -653,7 +655,7 @@ function App(){
    const onBackForward=()=>{
    const filters=reportFiltersFromUrl();
    setReportStatus(filters.status);setReportYear(filters.year);setReportMonth(filters.month);
-   setReportSelectedIds(filters.ids===null?data.promos.map(p=>p.id):filters.ids);
+   setReportSelectedIds(filters.ids);
    setSelectedPharmacyIds(filters.pharmacies);setPharmacySelectorOpen(false);setReportPage(0);setReportModal(null);
    setObjectiveRouteRevision(v=>v+1);
    setPage(pageFromUrl());setSearch("");setMobileMenu(false);
@@ -832,7 +834,7 @@ function App(){
   if(id==="seguimiento-campana"||id==="seguimiento-global"){
    const p=promoId?promos.find(item=>item.id===promoId):null;
    const defaultStatus=data.promos.some(item=>item.status==="Activa")?"Activa":"Borrador";
-   const status=p?p.status:defaultStatus,ids=p?[p.id]:data.promos.filter(item=>item.status===status).map(item=>item.id);
+   const status=p?p.status:defaultStatus,ids=p?[p.id]:null;
    // Entrar al seguimiento de una campaña concreta no debe descartarla
    // por conservar el filtro mensual de la página anterior.
    const month=p?"":promotionSelectedMonth;
@@ -859,20 +861,14 @@ function App(){
  function updateDraftScope(status,month){
   setReportModal(prev=>{
    if(!prev)return prev;
-   const eligible=data.promos.filter(p=>promotionMatchesReportScope(p,{status,month}));
-   const kept=prev.ids.filter(id=>eligible.some(p=>p.id===id));
    return {...prev,status,month,year:"Todos",search:"",page:0,
-    ids:kept.length?kept:(status==="Todos"?eligible.filter(p=>p.status==="Activa"):eligible).map(p=>p.id)};
+    ids:promotionIdsForReportScope(data.promos,{status,month})};
   });
  }
  function selectReportMonth(month){
   if(month&&!promotionMonthRange(month))return;
-  const eligible=data.promos.filter(p=>promotionMatchesReportScope(p,{status:reportStatus,month}));
   setReportMonth(month);setReportYear("Todos");
-  setReportSelectedIds(previous=>{
-   const kept=previous.filter(id=>eligible.some(p=>p.id===id));
-   return kept.length?kept:(reportStatus==="Todos"?eligible.filter(p=>p.status==="Activa"):eligible).map(p=>p.id);
-  });
+  setReportSelectedIds(null);
   setReportPage(0);
  }
  function selectDraftAll(visible){setReportModal(prev=>prev?{...prev,ids:[...new Set([...prev.ids,...visible.map(p=>p.id)])]}:prev);}
@@ -1067,7 +1063,7 @@ function App(){
    // Solo quitar la campaña de la lista tras confirmar la operación del servidor.
    await deleteStoredPromotion(p.id);
    setData(prev=>({...prev,promos:prev.promos.filter(x=>String(x.id)!==String(p.id))}));
-   setReportSelectedIds(prev=>prev.filter(id=>String(id)!==String(p.id)));
+   setReportSelectedIds(prev=>prev===null?null:prev.filter(id=>String(id)!==String(p.id)));
    setSelectedPromotionIds(prev=>prev.filter(id=>String(id)!==String(p.id)));
    setExpandedCampaignIds(prev=>prev.filter(id=>String(id)!==String(p.id)));
    if(String(promoForm.id)===String(p.id))setEditingPromo(null);
@@ -1088,7 +1084,7 @@ function App(){
    const result=await deleteStoredPromotions(ids);
    const removed=new Set((result.deletedIds||[]).map(String));
    setData(prev=>({...prev,promos:prev.promos.filter(p=>!removed.has(String(p.id)))}));
-   setReportSelectedIds(prev=>prev.filter(id=>!removed.has(String(id))));
+   setReportSelectedIds(prev=>prev===null?null:prev.filter(id=>!removed.has(String(id))));
    setExpandedCampaignIds(prev=>prev.filter(id=>!removed.has(String(id))));
    setSelectedPromotionIds(prev=>prev.filter(id=>!removed.has(String(id))));
    if(removed.has(String(promoForm.id)))setEditingPromo(null);
@@ -1153,7 +1149,7 @@ function App(){
     const source="Excel: "+file.name;
     const summary=importResultSummary(result,newPromos,source);
     setData(prev=>({...prev,promos:result.promotions}));
-    setReportSelectedIds(prev=>[...new Set([...prev,...result.promotions.map(p=>p.id)])]);
+    setReportSelectedIds(prev=>prev===null?null:[...new Set([...prev,...result.promotions.map(p=>p.id)])]);
     // Las campañas importadas sin objetivos son borradores; el filtro Activa
     // y la selección de farmacias solían ocultarlas aunque el servidor las
     // hubiera guardado. Mostrar las del fichero sin depender de esos filtros.
@@ -1334,11 +1330,11 @@ function App(){
   params.set("estado",reportStatus);
   if(reportMonth)params.set("mes",reportMonth);
   else if(reportYear!=="Todos")params.set("anio",reportYear);
-  params.set("ids",reportSelectedIds.join(","));
+  if(reportSelection!==null)params.set("ids",reportSelection.join(","));
    if(selectedPharmacyIds!==null)params.set("farmacias",selectedPharmacyIds.join(","));
   const url="/promociones/seguimiento?"+params.toString();
   if(window.location.pathname+window.location.search!==url)window.history.replaceState({page},"",url);
- },[page,reportStatus,reportYear,reportMonth,reportSelectedIds,selectedPharmacyIds]);
+ },[page,reportStatus,reportYear,reportMonth,reportSelection,selectedPharmacyIds]);
  const role=tenantContext?.role;
  const canManagePromotions=["gestor","administrador","superadministrador"].includes(role);
  // Los perfiles limitan operaciones sin modificar la política previa de rol.

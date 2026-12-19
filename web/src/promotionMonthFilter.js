@@ -1,4 +1,4 @@
-import { civilToday } from "./promotionLifecycle.js";
+import { civilToday, promotionDurationMode, effectivePromotionStatus } from "./promotionLifecycle.js";
 // Períodos mensuales de promociones: días completos, incluidos ambos extremos.
 const dayPattern=/^\d{4}-\d{2}-\d{2}$/;
 const monthPattern=/^(19|20)\d{2}-(0[1-9]|1[0-2])$/;
@@ -37,19 +37,32 @@ export function promotionOverlapsPeriod(promo,from="",to=""){
    return (!from||uploaded>=from)&&(!to||uploaded<=to);
   return false;
  }
- const end=promo?.closedOn||promo?.end||(
-  start>civilToday()?start:civilToday());
- if(!dayPattern.test(end||"")||start>end)return false;
- return (!from||end>=from)&&(!to||start<=to);
+ // El archivo tardío no prolonga una campaña con fecha de fin; si se
+ // archiva antes, se respeta la fecha de cierre efectiva.
+ const endDates=[promo?.end,promo?.closedOn].filter(Boolean);
+ if(endDates.some(end=>!dayPattern.test(end)))return false;
+ const end=endDates.sort()[0];
+ if(end&&start>end)return false;
+ // «Hasta agotar existencias» no tiene caducidad por cambio de mes mientras
+ // siga abierta. Para una fecha de fin antigua ausente, mantener el límite conocido.
+ const last=end||(promotionDurationMode(promo)==="stock"?null:
+  (start>civilToday()?start:civilToday()));
+ return (!from||!last||last>=from)&&(!to||start<=to);
 }
 
 // Seguimiento comparte con Campañas la misma definición de vigencia mensual.
 // El año se conserva únicamente para interpretar enlaces históricos ?anio=AAAA.
 export function promotionMatchesReportScope(promo,{status="Todos",month="",year="Todos"}={}){
- if(status!=="Todos"&&promo?.status!==status)return false;
+ if(status!=="Todos"&&effectivePromotionStatus(promo)!==status)return false;
  if(month){
   const range=promotionMonthRange(month);
   return Boolean(range&&promotionOverlapsPeriod(promo,range.from,range.to));
  }
  return year==="Todos"||promo?.start?.slice(0,4)===year;
+}
+
+// Un cambio de período selecciona todas las campañas compatibles, no sólo
+// las seleccionadas en el mes anterior (que puede tener campañas transversales).
+export function promotionIdsForReportScope(promotions,scope){
+ return promotions.filter(p=>promotionMatchesReportScope(p,scope)).map(p=>p.id);
 }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {currentPromotionMonth,promotionMonthRange,promotionMonthFromRange,promotionOverlapsPeriod,promotionMatchesReportScope} from "./promotionMonthFilter.js";
+import {currentPromotionMonth,promotionMonthRange,promotionMonthFromRange,promotionOverlapsPeriod,promotionMatchesReportScope,promotionIdsForReportScope} from "./promotionMonthFilter.js";
 
 test("mes actual usa calendario del cliente, no huso del navegador",()=>{
  assert.equal(currentPromotionMonth(new Date("2026-11-01T00:30:00Z"),"Europe/Madrid"),"2026-11");
@@ -66,4 +66,25 @@ test("campaña futura hasta agotar existencias aparece en su propio mes",()=>{
  const future={start:"2027-01-10",end:"",durationMode:"stock"};
  assert.equal(promotionOverlapsPeriod(future,"2027-01-01","2027-01-31"),true);
  assert.equal(promotionOverlapsPeriod(future,"2026-11-01","2026-11-30"),false);
+});
+
+test("cambiar de mes muestra también nuevas campañas aunque haya campañas solapadas ya seleccionadas",()=>{
+ const campaigns=[
+  {id:"cross",status:"Activa",start:"2026-11-20",end:"2027-01-05"},
+  {id:"dec",status:"Activa",start:"2026-12-01",end:"2026-12-31"},
+  {id:"draft",status:"Borrador",start:"2026-12-10",end:"2026-12-31"},
+  {id:"outside",status:"Activa",start:"2026-11-01",end:"2026-11-30"}
+ ];
+ assert.deepEqual(promotionIdsForReportScope(campaigns,{status:"Activa",month:"2026-11"}),["cross","outside"]);
+ assert.deepEqual(promotionIdsForReportScope(campaigns,{status:"Activa",month:"2026-12"}),["cross","dec"]);
+ assert.deepEqual(promotionIdsForReportScope(campaigns,{status:"Todos",month:"2026-12"}),["cross","dec","draft"]);
+ assert.deepEqual(promotionIdsForReportScope(campaigns,{status:"Todos",month:"2027-01"}),["cross"]);
+});
+test("el cierre no alarga la vigencia programada y las campañas hasta agotar stock no caducan al cambiar de mes",()=>{
+ const inMonth=(promo,month)=>promotionMatchesReportScope(promo,{month});
+ assert.equal(inMonth({start:"2026-10-01",end:"2026-10-31",closedOn:"2026-12-01"},"2026-11"),false);
+ assert.equal(inMonth({start:"2026-10-01",end:"2026-12-31",closedOn:"2026-10-20"},"2026-11"),false);
+ assert.equal(inMonth({start:"2026-10-01",durationMode:"stock",end:""},"2027-01"),true);
+ assert.equal(inMonth({start:"2026-10-01",durationMode:"stock",closedOn:"2026-11-20"},"2026-12"),false);
+ assert.equal(promotionOverlapsPeriod({start:"2026-10-15",end:"2027-01-02"},"2026-11-01","2026-12-31"),true);
 });

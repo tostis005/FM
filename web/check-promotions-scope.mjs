@@ -119,6 +119,14 @@ try{
  await page.getByLabel("Seleccionar mes y año de seguimiento").waitFor();
  assert.equal(await page.getByLabel("Seleccionar mes y año de seguimiento").inputValue(),"2026-11",
   "El mes y año se conservan al recargar un enlace compartido");
+ // Al cambiar desde noviembre (P4 y P5) a octubre (P1, P2, P3 y P5),
+ // la campaña transversal P5 no puede impedir seleccionar las otras tres.
+ await page.getByLabel("Seleccionar mes y año de seguimiento").fill("2026-10");
+ await page.waitForFunction(()=>document.querySelector(".report-scope-info")?.innerText.includes("4 promociones seleccionadas"));
+ await page.getByLabel("Seleccionar mes y año de seguimiento").fill("2026-11");
+ await page.waitForFunction(()=>document.querySelector(".report-scope-info")?.innerText.includes("2 promociones seleccionadas"));
+ await page.reload({waitUntil:"domcontentloaded"});
+ await page.waitForFunction(()=>document.querySelector(".report-scope-info")?.innerText.includes("2 promociones seleccionadas"));
  await page.getByRole("button",{name:"Ver todos los meses"}).first().click();
  await page.waitForURL(url=>!new URL(url).searchParams.has("mes"),{timeout:8000});
  assert.equal(await page.getByLabel("Seleccionar mes y año de seguimiento").inputValue(),"");

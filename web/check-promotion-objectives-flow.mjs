@@ -10,6 +10,7 @@ const page=await context.newPage();
 const errors=[],writes=[],created=[];
 let salesRequests=0;
 const pharmacy={id:"1",name:"Abadía",sourceCode:"ABA",active:true};
+const warehouse={id:"6",name:"Almacén",sourceCode:"ALMACEN",establishmentType:"almacen",active:true};
 const user={email:"admin@example.invalid",role:"superadministrador",name:"Administrador"};
 let campaign={id:"X-NOV-1",name:"Gama nueva · 20% DTO",laboratory:"LAB",
  subtitle:"LAB",range:"Gama nueva",originalOffer:"20% DTO",description:"Oferta",
@@ -26,7 +27,7 @@ await page.route("**/api/**",async route=>{
  else if(path==="/api/tenant/context")response={
   user,client:{slug:"ampedia",name:"Ampedia",schema:"ampedia"},
   clients:[{slug:"ampedia",name:"Ampedia"}],role:"superadministrador",
-  modules:{promociones:true},pharmacies:[pharmacy],allowedPharmacyIds:[1]};
+  modules:{promociones:true},pharmacies:[pharmacy],warehouses:[warehouse],allowedPharmacyIds:[1]};
  else if(path==="/api/tenant/farmacias")response=[pharmacy];
  else if(path==="/api/tenant/promociones")response={promotions:[campaign,...created],deletedIds:[]};
  else if(path==="/api/ventas/seguimiento"){salesRequests++;response={sales:{},totalSales:{}};}
@@ -36,9 +37,10 @@ await page.route("**/api/**",async route=>{
  }
  else if(path==="/api/ventas/objetivos/historico"){
   const body=route.request().postDataJSON();
-  response=body.section==="stock"?{stock:{"1":8},stockUnavailable:false,stockMissingPharmacyIds:["1"]}:
-   {periods:Object.fromEntries(body.periods.map(p=>[p.id,{"1":14}])),
-    amounts:Object.fromEntries(body.periods.map(p=>[p.id,{"1":100}]))};
+  const includeWarehouse=body.warehouseIds?.includes("6");
+  response=body.section==="stock"?{stock:{"1":8,...(includeWarehouse?{"6":32}:{})},stockUnavailable:false,stockMissingPharmacyIds:[]}:
+   {periods:Object.fromEntries(body.periods.map(p=>[p.id,{"1":14,...(includeWarehouse?{"6":6}:{})}])),
+    amounts:Object.fromEntries(body.periods.map(p=>[p.id,{"1":100,...(includeWarehouse?{"6":50}:{})}]))};
  }else if(path==="/api/ventas/detalle")response={lines:[],total:0,items:[],rows:[]};
  else if(path.startsWith("/api/tenant/promociones/")&&method==="PUT"){
   const body=route.request().postDataJSON(),next=body.promotion;
@@ -51,6 +53,7 @@ await page.route("**/api/**",async route=>{
 });
 try{
  await page.goto(BASE+"/promociones",{waitUntil:"domcontentloaded"});
+ await page.getByLabel("Seleccionar mes y año de promociones").fill("2026-11");
  await page.getByRole("button",{name:"Asignar objetivos",exact:true}).waitFor({timeout:15000});
   assert.equal(salesRequests,0,"La pantalla de gestión no debe consultar ventas de Seguimiento");
   assert.equal(await page.locator(".campaign-metrics").count(),0,"Los KPI se muestran en Seguimiento, no en gestión");
@@ -80,6 +83,7 @@ try{
    null,{timeout:15000});
  assert.equal(await page.getByRole("spinbutton",{name:"Objetivo Abadía"}).inputValue(),"8");
  assert.equal(await page.locator(".fm-objectives-table").getByText("Parcial").count(),0);
+ assert.equal(await page.locator(".fm-objectives-warehouse").count(),0,"No añadir almacén al editar objetivos");
  await page.getByRole("spinbutton",{name:"Objetivo Abadía"}).fill("25");
  assert.match(await page.locator(".fm-objectives-storage").innerText(),/Cambios sin guardar/);
  assert.match(await page.locator(".fm-objectives-goal-cell").first().innerText(),/Sin guardar/);
@@ -143,6 +147,7 @@ try{
  assert.equal(await page.getByRole("spinbutton",{name:"Objetivo Abadía"}).inputValue(),"25");
  await page.getByRole("button",{name:"Volver a promociones"}).click();
  await page.reload({waitUntil:"domcontentloaded"});
+ await page.getByLabel("Seleccionar mes y año de promociones").fill("2026-11");
  await page.getByText("Gama nueva · 20% DTO").first().waitFor({timeout:15000});
  assert.equal(writes.length,2);
  // Simular sin crear campaña no debe guardar ningún objetivo de momento.
@@ -158,6 +163,13 @@ try{
  await page.getByRole("spinbutton",{name:"Objetivo Abadía"}).waitFor();
  await page.waitForFunction(()=>document.querySelector('input[aria-label="Objetivo Abadía"]')?.value==="8",
    null,{timeout:15000});
+ const warehouseRow=page.locator(".fm-objectives-warehouse");
+ const totalRow=page.locator(".fm-objectives-summary");
+ await warehouseRow.getByText("32",{exact:true}).waitFor();
+ await totalRow.getByText("40",{exact:true}).waitFor();
+ await totalRow.getByText("20",{exact:true}).first().waitFor();
+ assert.equal(await warehouseRow.locator("input").count(),0,"Almacén sin objetivos comerciales");
+ assert.match(await totalRow.innerText(),/Total farmacias \+ almacén/);
  await page.getByRole("spinbutton",{name:"Objetivo Abadía"}).fill("53");
  assert.equal(writes.length,2,"Simular no debe crear ni modificar campañas");
  await page.getByRole("button",{name:"Crear promoción con esta propuesta"}).click();
@@ -183,6 +195,7 @@ try{
  assert.deepEqual(added.monthlyObjectives["2026-12"].targets,{"1":53});
  assert.equal(added.monthlyObjectives["2026-11"],undefined);
  assert.equal(added.targets["1"],53);
+ assert.equal(Object.hasOwn(added.targets,"6"),false);
  assert.equal(added.objectiveBaseline,"stock");
  await page.goto(BASE+"/promociones/nueva?promocion="+encodeURIComponent(added.id)+"&mes=2026-12",
   {waitUntil:"domcontentloaded"});

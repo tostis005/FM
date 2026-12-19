@@ -170,10 +170,22 @@ export function setupPromotionObjectives(app,pool,{requireTenantModule}){
      !Array.isArray(req.body?.cns)||cns.length!==new Set(req.body.cns).size)
     return res.status(400).json({error:"CNs o períodos inválidos"});
    const allowed=new Set(req.context.allowedPharmacyIds.map(Number));
-   const ids=Array.isArray(requested)?[...new Set(requested.map(Number))]:
+   const pharmacyIds=Array.isArray(requested)?[...new Set(requested.map(Number))]:
      [...allowed];
-   if(ids.some(id=>!Number.isSafeInteger(id)||!allowed.has(id)))
+   if(pharmacyIds.some(id=>!Number.isSafeInteger(id)||!allowed.has(id)))
      return res.status(403).json({error:"Farmacia fuera de tu ámbito"});
+   // El simulador de nueva campaña puede consultar almacenes explícitamente,
+   // sin ampliar el ámbito comercial de las farmacias ni el de otros informes.
+   const requestedWarehouses=req.body?.warehouseIds??[];
+   if(!Array.isArray(requestedWarehouses))
+    return res.status(400).json({error:"Almacenes inválidos"});
+   const warehouseIds=[...new Set(requestedWarehouses.map(Number))];
+   const allowedWarehouses=new Set(
+    ["gestor","administrador","superadministrador"].includes(req.context.role)?
+     (req.context.warehouses||[]).filter(w=>w.active!==false).map(w=>Number(w.id)):[]);
+   if(warehouseIds.some(id=>!Number.isSafeInteger(id)||!allowedWarehouses.has(id)))
+    return res.status(403).json({error:"Almacén fuera de tu ámbito"});
+   const ids=[...new Set([...pharmacyIds,...warehouseIds])];
    const emptyPeriods=()=>Object.fromEntries(periods.map(p=>[p.id,{}]));
    if(!ids.length)return res.json({periods:emptyPeriods(),amounts:emptyPeriods(),
     stock:{},stockUnavailable:false,stockMissingPharmacyIds:[]});

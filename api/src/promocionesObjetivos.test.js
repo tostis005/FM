@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {setupPromotionObjectives} from "./promocionesObjetivos.js";
 
-function fixture({directRows,stockRows,matchedSupplierRows,failStage,failCode="57014"}={}){
+function fixture({directRows,stockRows,salesRows,matchedSupplierRows,failStage,failCode="57014"}={}){
  const routes=new Map(),queries=[],transactions=[];
  const pool={async query(input,values=[]){
   const sql=typeof input==="string"?input:input.text;
@@ -16,7 +16,7 @@ function fixture({directRows,stockRows,matchedSupplierRows,failStage,failCode="5
   if(sql.includes("SELECT DISTINCT f.id::text AS pharmacy_id"))
    return {rows:[{pharmacy_id:"1",source_id:"ERP-123"}]};
   if(sql.includes("sum(v.unidades) FILTER (WHERE"))
-   return {rows:[{pharmacy_id:"1",units_0:7,amount_0:53.8,
+   return {rows:salesRows??[{pharmacy_id:"1",units_0:7,amount_0:53.8,
     units_1:4,amount_1:20}]};
   if(sql.includes("SELECT table_name,column_name FROM information_schema.columns"))
    return {rows:[
@@ -46,9 +46,9 @@ function fixture({directRows,stockRows,matchedSupplierRows,failStage,failCode="5
  }};
  const app={post(path,...handlers){routes.set(path,handlers.at(-1));}};
  setupPromotionObjectives(app,pool,{requireTenantModule:()=>[]});
- async function call(path,body,scope=[1,2]){
+ async function call(path,body,scope=[1,2],context={}){
   const req={body,context:{role:"gestor",client:{slug:"ampedia",schema:"ampedia"},
-   allowedPharmacyIds:scope}};
+   allowedPharmacyIds:scope,...context}};
   let status=200,response=null,error=null;
   const res={status(code){status=code;return res;},json(data){response=data;return res;}};
   await routes.get(path)(req,res,e=>{error=e;});
@@ -335,4 +335,37 @@ test("los sublotes excluyen claves ya consultadas aunque varios CN resuelvan al 
  assert.deepEqual(stockQuery.params.slice(-1),[["654321"]]);
  const bad=await api.call("/api/ventas/objetivos/historico",{...body,excludeCns:["123456"]});
  assert.equal(bad.status,400);
+});
+
+test("el simulador incorpora almacenes activos autorizados al histórico sin sustituir las farmacias",async()=>{
+ const api=fixture({stockRows:[
+  {pharmacy_id:"1",units:12},{pharmacy_id:"2",units:3},{pharmacy_id:"6",units:20}
+ ],salesRows:[{pharmacy_id:"1",units_0:7,amount_0:53.8},{pharmacy_id:"6",units_0:4,amount_0:20}]});
+ const body={cns:["123456"],pharmacyIds:[1,2],warehouseIds:[6],periods};
+ const context={warehouses:[{id:"6",active:true},{id:"7",active:false}]};
+ const stock=await api.call("/api/ventas/objetivos/historico",{...body,section:"stock"},[1,2],context);
+ assert.equal(stock.status,200);
+ assert.deepEqual(stock.response.stock,{"1":12,"2":3,"6":20});
+ assert.deepEqual(api.queries.find(q=>q.sql.includes("WITH latest AS")).params[1],[1,2,6]);
+ const sales=await api.call("/api/ventas/objetivos/historico",{...body,section:"sales"},[1,2],context);
+ assert.equal(sales.status,200);
+ assert.deepEqual(sales.response.periods,{october:{"1":7,"6":4}});
+ assert.deepEqual(api.queries.find(q=>q.sql.includes("candidate_lines AS MATERIALIZED")).params[1],[1,2,6]);
+});
+test("almacenes no solicitados, inactivos, ajenos o sin rol autorizado no amplían el ámbito",async()=>{
+ const body={cns:["123456"],pharmacyIds:[1],periods,section:"stock"};
+ const context={warehouses:[{id:"6",active:true},{id:"7",active:false}]};
+ for(const [request,ctx] of [
+  [{...body,warehouseIds:[7]},context],
+  [{...body,warehouseIds:[99]},context],
+  [{...body,warehouseIds:[6]},{...context,role:"farmacia"}],
+  [{...body,pharmacyIds:[6]},context]
+ ]){
+  const api=fixture();
+  assert.equal((await api.call("/api/ventas/objetivos/historico",request,[1],ctx)).status,403);
+  assert.equal(api.queries.length,0);
+ }
+ const api=fixture();
+ assert.equal((await api.call("/api/ventas/objetivos/historico",body,[1],context)).status,200);
+ assert.deepEqual(api.queries.find(q=>q.sql.includes("WITH latest AS")).params[1],[1]);
 });

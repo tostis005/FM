@@ -6,7 +6,8 @@ import {putPurchaseLink} from "./PurchasePlanner.jsx";
 import {PieChart,Pie,Cell,ResponsiveContainer,Tooltip} from "recharts";
 import {euro,integer,percentage,numberFormatES} from "./localeES.js";
 import {salesTicketWindows,mapTicketWindows} from "./salesTicketWindows.js";
-import {HEAT_STOPS,HEAT_DAYS,heatColor,heatmapHours,mergeSalesHeatmap,formatHeatAmount} from "./salesHeatmap.js";
+import {HEAT_STOPS,HEAT_DAYS,heatColor,heatmapHours,mergeSalesHeatmap,formatHeatAmount,heatmapWeekdayCounts,averageSalesHeatmap} from "./salesHeatmap.js";
+import {historyStartDate} from "./historyStartDate.js";
 import "./dashboardInsights.css";
 import "./salesOverview.css";
 
@@ -74,34 +75,48 @@ function useTicketHeatmap({clientSlug,from,to,pharmacyIds,reloadKey,valid}){
  useEffect(()=>{
   if(!valid)return;
   const controller=new AbortController();
-  const windows=salesTicketWindows(from,to);
   setResult({token,status:"loading"});
-  const maxWait=Math.min(360000,Math.max(135000,windows.length*105000));
-  const timeout=setTimeout(()=>{
+  const timedOut=()=>{
    if(controller.signal.aborted)return;
    setResult({token,status:"error",
     error:"El recuento de tickets tarda demasiado. Prueba un período más corto."});
    controller.abort();
-  },maxWait);
-  void mapTicketWindows(windows,async window=>{
-   const params=new URLSearchParams({desde:window.from,hasta:window.to});
-   if(pharmacyIds.length)params.set("farmacias",pharmacyIds.join(","));
-   const response=await fetch("/api/analytics/ventas/horarios-tickets?"+params,{
-    credentials:"same-origin",cache:"no-store",
-    headers:{"X-Farmetrica-Cliente":clientSlug},signal:controller.signal
-   });
-   const data=await response.json().catch(()=>({}));
-   if(!response.ok)throw Error(data.error||"No se pudo contar las operaciones");
-   if(!Array.isArray(data.cells)||!Number.isFinite(Number(data.total)))
-    throw Error("El recuento de tickets está incompleto");
-   return data;
-  },{concurrency:1,onProgress:(done,total)=>{
-   if(!controller.signal.aborted&&done<total)
-    setResult({token,status:"loading",
-     message:"Consultando tickets históricos ("+done+" de "+total+" tramos)…"});
-  }}).then(parts=>{
-   if(!controller.signal.aborted)
-    setResult({token,status:"ready",data:mergeSalesHeatmap(parts)});
+  };
+  let timeout=setTimeout(timedOut,30000);
+  void (async()=>{
+   // «Todo el histórico» usa 1900 como marcador; no incluir años previos
+   // a los primeros movimientos reales en el denominador de la media.
+   const effectiveFrom=from==="1900-01-01"?
+    await historyStartDate({from,to,source:"ventas",pharmacyIds,clientSlug,
+     signal:controller.signal}):from;
+   if(controller.signal.aborted)return null;
+   clearTimeout(timeout);
+   if(from==="1900-01-01"&&effectiveFrom===from)
+    throw Error("No se pudo determinar el inicio del histórico para calcular la media. Vuelve a actualizar.");
+   const windows=salesTicketWindows(effectiveFrom,to);
+   const maxWait=Math.min(360000,Math.max(135000,windows.length*105000));
+   timeout=setTimeout(timedOut,maxWait);
+   const parts=await mapTicketWindows(windows,async window=>{
+    const params=new URLSearchParams({desde:window.from,hasta:window.to});
+    if(pharmacyIds.length)params.set("farmacias",pharmacyIds.join(","));
+    const response=await fetch("/api/analytics/ventas/horarios-tickets?"+params,{
+     credentials:"same-origin",cache:"no-store",
+     headers:{"X-Farmetrica-Cliente":clientSlug},signal:controller.signal
+    });
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw Error(data.error||"No se pudo contar las operaciones");
+    if(!Array.isArray(data.cells)||!Number.isFinite(Number(data.total)))
+     throw Error("El recuento de tickets está incompleto");
+    return data;
+   },{concurrency:1,onProgress:(done,total)=>{
+    if(!controller.signal.aborted&&done<total)
+     setResult({token,status:"loading",
+      message:"Consultando tickets históricos ("+done+" de "+total+" tramos)…"});
+   }});
+   return {...mergeSalesHeatmap(parts),weekdayCounts:heatmapWeekdayCounts(effectiveFrom,to)};
+  })().then(data=>{
+   if(!controller.signal.aborted&&data)
+    setResult({token,status:"ready",data});
   }).catch(error=>{
    if(!controller.signal.aborted)setResult({token,status:"error",error:error.message});
   }).finally(()=>clearTimeout(timeout));
@@ -113,19 +128,12 @@ function Heatmap({scope}){
  const [mode,setMode]=useState("sales");
  const insight=useTicketHeatmap(scope);
  const cells=Array.isArray(insight.data?.cells)?insight.data.cells:EMPTY;
+ const weekdayCounts=insight.data?.weekdayCounts||EMPTY;
  const metric=mode==="sales"?"sales":"tickets";
  const total=Number(mode==="sales"?insight.data?.totalSales:insight.data?.total)||0;
- const grid=useMemo(()=>{
-  const map=new Map();
-  for(const cell of cells){
-   const key=String(cell.weekday)+"|"+String(cell.hour);
-   const current=map.get(key)||{sales:0,tickets:0};
-   current.sales+=Number(cell.sales)||0;
-   current.tickets+=Number(cell.tickets)||0;
-   map.set(key,current);
-  }
-  return map;
- },[cells]);
+ const grid=useMemo(()=>new Map(averageSalesHeatmap(cells,weekdayCounts)
+  .map(cell=>[cell.weekday+"|"+cell.hour,cell])),[cells,weekdayCounts]);
+ const ticketAverage=numberFormatES({maximumFractionDigits:2});
  const hours=useMemo(()=>heatmapHours(cells),[cells]);
  // La escala se calcula siempre sobre la métrica que está seleccionada.
  const levels=[...new Set([...grid.values()].map(cell=>cell[metric]).filter(value=>value>0))]
@@ -141,42 +149,46 @@ function Heatmap({scope}){
  return <Panel title="Mapa de calor de ventas" icon={Clock3} insight={insight} controls={controls}>
   {insight.status==="ready"&&cells.length===0?
    <p className="fm-insight-status">No hay ventas registradas para la selección.</p>:
-   <><div className="fm-heat-scroll">
+   <><p className="fm-heat-note">Media por día de la semana y franja horaria, incluidos los días sin ventas.</p>
+   <div className="fm-heat-scroll">
     <div className="fm-heat-grid" role="table"
-     aria-label={(mode==="sales"?"Importe vendido":"Tickets realizados")+
+     aria-label={(mode==="sales"?"Importe medio vendido":"Media de tickets")+
       " por día de la semana y franja horaria"}
-     style={{gridTemplateColumns:"112px repeat(7,minmax(98px,1fr))"}}>
+     style={{gridTemplateColumns:"96px repeat("+hours.length+",minmax(84px,1fr))",
+      minWidth:(96+hours.length*87)+"px"}}>
      <div className="fm-heat-row" role="row">
-      <div className="fm-heat-axis" role="columnheader">Horario</div>
-      {HEAT_DAYS.map(day=><div key={day} className="fm-heat-axis" role="columnheader">{day}</div>)}
+      <div className="fm-heat-axis fm-heat-sticky" role="columnheader">Día</div>
+      {hours.map(({hour,label})=><div key={hour} className="fm-heat-axis" role="columnheader">{label}</div>)}
      </div>
-     {hours.map(({hour,label})=><div key={hour} className="fm-heat-row" role="row">
-      <div className="fm-heat-day" role="rowheader">{label}</div>
-      {HEAT_DAYS.map((day,index)=>{
+     {HEAT_DAYS.map((day,index)=><div key={day} className="fm-heat-row" role="row">
+      <div className="fm-heat-day fm-heat-sticky" role="rowheader">{day}</div>
+      {hours.map(({hour,label})=>{
+       const count=weekdayCounts[index]||0;
        const value=grid.get(String(index+1)+"|"+String(hour))?.[metric]||0;
        const rank=value>0&&levels.length>1?levels.indexOf(value)/(levels.length-1):0;
-       const background=value<=0?"#eef2eb":heatColor(rank);
-       return <div key={day} role="cell"
+       const background=!count?"transparent":value<=0?"#eef2eb":heatColor(rank);
+       const description=day+" de "+label+": "+(!count?"Fuera del período":
+        (mode==="sales"?euro(value):ticketAverage.format(value)+" tickets")+" de media");
+       return <div key={hour} role="cell"
         className={"fm-heat-cell"+(value>0&&rank>=0.7?" fm-heat-cell-strong":"")}
         style={{backgroundColor:background}}
-        title={day+" "+label+": "+(mode==="sales"?euro(value):integer(value)+" tickets")}
-        aria-label={day+" de "+label+": "+(mode==="sales"?euro(value):integer(value)+" tickets")}>
-        {mode==="sales"?formatHeatAmount(value):integer(value)}
+        title={description} aria-label={description}>
+        {!count?"—":mode==="sales"?formatHeatAmount(value,{average:true}):ticketAverage.format(value)}
        </div>;
       })}
      </div>)}
     </div>
    </div>
    <div className="fm-heat-legend" aria-label={"Leyenda de "+(mode==="sales"?"importe":"tickets")+" por franja"}>
-    <span>{mode==="sales"?"Menor importe":"Menos ventas"}</span>
+    <span>{mode==="sales"?"Menor importe medio":"Menos tickets de media"}</span>
     {HEAT_STOPS.map(color=><span key={color} className="fm-heat-legend-swatch"
      style={{backgroundColor:color}} aria-hidden="true"/>)}
-    <span>{mode==="sales"?"Mayor importe":"Más ventas"}</span>
+    <span>{mode==="sales"?"Mayor importe medio":"Más tickets de media"}</span>
     <span className="fm-heat-legend-empty" aria-hidden="true"/>
     <span>{mode==="sales"?"Sin importe":"Sin ventas"}</span>
    </div>
    <p className="fm-sales-heat-total">
-    {mode==="sales"?"Importe total: ":"Ventas realizadas: "}
+    {mode==="sales"?"Importe total del período: ":"Tickets totales del período: "}
     <strong>{mode==="sales"?euro(total):integer(total)+" tickets"}</strong>
    </p></>}
  </Panel>;

@@ -21,11 +21,11 @@ export function heatmapHours(cells=[]){
  })).filter(h=>(h.hour>=9&&h.hour<=21)||active.has(h.hour));
 }
 // Cantidades monetarias legibles en celdas estrechas; el título ofrece el valor exacto.
-export function formatHeatAmount(value){
+export function formatHeatAmount(value,{average=false}={}){
  const amount=Number(value)||0;
  if(Math.abs(amount)>=10000)return numberFormatES({
   notation:"compact",maximumFractionDigits:1}).format(amount)+" €";
- return numberFormatES({maximumFractionDigits:0,useGrouping:"always"}).format(amount)+" €";
+ return numberFormatES({maximumFractionDigits:average?2:0,useGrouping:"always"}).format(amount)+" €";
 }
 // Las consultas de históricos largos se dividen por años y deben fusionarse
 // sumando importe, unidades y tickets del mismo día y hora.
@@ -52,4 +52,25 @@ export function mergeSalesHeatmap(parts=[]){
  return {cells,total:cells.reduce((sum,cell)=>sum+cell.tickets,0),
   totalUnits:cells.reduce((sum,cell)=>sum+cell.units,0),
   totalSales:cells.reduce((sum,cell)=>sum+cell.sales,0)};
+}
+
+// Contar cada día natural del intervalo inclusivo, incluso si no tuvo ventas.
+// UTC evita los cambios de hora y las semanas parciales tienen su propio divisor.
+export function heatmapWeekdayCounts(from,to){
+ const start=Date.parse(from+"T00:00:00Z"),end=Date.parse(to+"T00:00:00Z");
+ const counts=Array(7).fill(0);
+ if(!Number.isFinite(start)||!Number.isFinite(end)||start>end)return counts;
+ const days=(end-start)/86400000+1;
+ counts.fill(Math.floor(days/7));
+ const first=(new Date(start).getUTCDay()+6)%7;
+ for(let i=0;i<days%7;i++)counts[(first+i)%7]++;
+ return counts;
+}
+// Dividir después de fusionar todos los tramos históricos: las medias
+// de años de distinta duración nunca se promedian entre sí.
+export function averageSalesHeatmap(cells,weekdayCounts){
+ return cells.flatMap(cell=>{
+  const count=weekdayCounts[cell.weekday-1];
+  return count?[{...cell,tickets:cell.tickets/count,units:cell.units/count,sales:cell.sales/count}]:[];
+ });
 }

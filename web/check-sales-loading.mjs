@@ -87,8 +87,9 @@ await page.route("**/api/**",async route=>{
   };
  }
  else if(p==="/api/analytics/ventas/horarios-tickets"){
+  const weekday=(new Date(url.searchParams.get("desde")+"T00:00:00Z").getUTCDay()+6)%7+1;
   body={cells:[10,30,75,230,500].map((tickets,i)=>({
-   weekday:1,hour:9+i,tickets,units:[1,3,9,30,60][i],sales:10*(i+1)
+   weekday,hour:9+i,tickets,units:[1,3,9,30,60][i],sales:10*(i+1)
   })),total:845,totalUnits:103,totalSales:150};
  }
  else if(p==="/api/analytics/ventas/ticket-familias")body={
@@ -229,6 +230,12 @@ try{
  const heatColors=await page.locator(".fm-heat-cell").evaluateAll(cells=>
   [...new Set(cells.map(el=>getComputedStyle(el).backgroundColor))]);
  if(heatColors.length<6)throw Error("El mapa necesita cinco intensidades y cero");
+ const heatmap=page.locator(".fm-heat-grid");
+ const hours=await heatmap.locator("[role=columnheader]").allTextContents();
+ const weekdays=await heatmap.locator("[role=rowheader]").allTextContents();
+ if(hours[0]!=="Día"||hours[1]!=="09:00–10:00"||hours.at(-1)!=="21:00–22:00"||
+  weekdays.join(",")!=="Lunes,Martes,Miércoles,Jueves,Viernes,Sábado,Domingo")
+  throw Error("El mapa debe mostrar los días en filas y los horarios en columnas");
  // Tres alcances deliberados: todas, solo Centro y todas otra vez.
  // Al mover el ticket medio no deben aparecer consultas duplicadas por visual.
  if(totals().length!==3)
@@ -248,6 +255,14 @@ try{
  const current=totals().at(-1).query;
  if(current.desde!=="2026-10-05"||current.hasta!=="2026-10-12")
   throw Error("Fechas personalizadas incorrectas");
+ // Del 5 al 12 de octubre hay dos lunes; el resto de días, una vez.
+ const monday=heatmap.locator(".fm-heat-row").filter({has:page.locator("[role=rowheader]",{hasText:"Lunes"})});
+ const firstHour=monday.locator("[role=cell]").first();
+ await firstHour.filter({hasText:/^5 €$/}).waitFor();
+ await page.getByRole("group",{name:"Indicador del mapa de calor"})
+  .getByRole("button",{name:"Ventas (tickets)",exact:true}).click();
+ await monday.locator("[role=cell]").nth(2).filter({hasText:/^37,5$/}).waitFor();
+ await page.locator(".fm-sales-heat-total").getByText("845 tickets",{exact:true}).waitFor();
  noHeavyDetails();
  const beforeFocus=requests.length,beforeTotals=totals().length;
  await page.evaluate(()=>{

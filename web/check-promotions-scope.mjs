@@ -28,9 +28,9 @@ await page.route("**/api/**",async route=>{
  if(path==="/api/auth/me")payload={user};
  else if(path==="/api/tenant/context")payload={user,
   client:{slug:"ampedia",name:"Ampedia",schema:"ampedia"},role:"superadministrador",
-  clients:[{slug:"ampedia",name:"Ampedia"}],modules:{promociones:true,dashboard:true},
+  clients:[{slug:"ampedia",name:"Ampedia"}],modules:{promociones:true,dashboard:true},sections:{dashboard:true,promociones:true,"promociones-objetivos":true,"seguimiento-global":true},
   pharmacies,allowedPharmacyIds:[1,2]};
- else if(path==="/api/tenant/farmacias")payload=pharmacies;
+ else if(path==="/api/tenant/farmacias"||path==="/api/tenant/establecimientos")payload=pharmacies;
  else if(path==="/api/tenant/promociones")payload={promotions,deletedIds:[]};
  else if(path==="/api/ventas/seguimiento"){
   await Promise.race([firstTicketRequest,new Promise(resolve=>setTimeout(resolve,5000))]);

@@ -27,8 +27,9 @@ await page.route("**/api/**",async route=>{
  else if(path==="/api/tenant/context")response={
   user,client:{slug:"ampedia",name:"Ampedia",schema:"ampedia"},
   clients:[{slug:"ampedia",name:"Ampedia"}],role:"superadministrador",
-  modules:{promociones:true},pharmacies:[pharmacy],warehouses:[warehouse],allowedPharmacyIds:[1]};
+  modules:{promociones:true},sections:{promociones:true,"promociones-objetivos":true,"seguimiento-global":true},pharmacies:[pharmacy],warehouses:[warehouse],allowedPharmacyIds:[1]};
  else if(path==="/api/tenant/farmacias")response=[pharmacy];
+ else if(path==="/api/tenant/establecimientos")response=[pharmacy,warehouse];
  else if(path==="/api/tenant/promociones")response={promotions:[campaign,...created],deletedIds:[]};
  else if(path==="/api/ventas/seguimiento"){salesRequests++;response={sales:{},totalSales:{}};}
  else if(path==="/api/ventas/objetivos/buscar"){

@@ -35,3 +35,12 @@ export function invalidateCachedLaboratoryOptions(pool,tenant){
  if(!cache)return;
  for(const key of cache.keys())if(key.startsWith(tenant+"|"))cache.delete(key);
 }
+
+// Los informes de grupo pueden añadir almacenes activos, no los usuarios de
+// una farmacia. Mismo ámbito inicial para el catálogo de Ventas y Promociones.
+export function laboratoryAllowedSites(context){
+ const allowed=new Set((context.allowedPharmacyIds||[]).map(Number).filter(Number.isSafeInteger));
+ if(["gestor","administrador","superadministrador"].includes(context.role))
+  for(const w of context.warehouses||[])if(w.active!==false&&Number.isSafeInteger(Number(w.id)))allowed.add(Number(w.id));
+ return [...allowed];
+}

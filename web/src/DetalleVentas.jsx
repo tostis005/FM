@@ -46,6 +46,7 @@ export default function DetalleVentas({promotions=[],pharmacies=[],warehouses=[]
   const [applied,setApplied]=useState(INITIAL);
   const [result,setResult]=useState({rows:[],total:0,status:"idle",error:""});
   const [page,setPage]=useState(0);
+  const [retry,setRetry]=useState(0);
   const [pageSize,setPageSize]=useState(25);
   const [columnDraft,setColumnDraft]=useState({});
   const [columnFilters,setColumnFilters]=useState({});
@@ -101,7 +102,7 @@ export default function DetalleVentas({promotions=[],pharmacies=[],warehouses=[]
   useEffect(()=>{
     if(!eligible){setResult({rows:[],total:0,status:"idle",error:""});return;}
     let cancelled=false;
-    setResult(prev=>({...prev,status:"loading"}));
+    setResult(prev=>({...prev,status:"loading",error:"",warning:""}));
     loadTicketLines({...filters,columnFilters:effectiveColumnFilters,...(includeWarehouses?{includeWarehouses:true}:{}),orderBy:sort.key,orderDir:sort.direction,offset:page*pageSize,limit:pageSize})
       .then(x=>{
         if(cancelled)return;
@@ -112,12 +113,12 @@ export default function DetalleVentas({promotions=[],pharmacies=[],warehouses=[]
           // El ID ERP solo se muestra como CN si consta expresamente en la promoción.
           return {...nameExtractionRow(row,warehouseNames),...ticketLineAmounts(row),displayCN:code||(promotionCNs.has(origin)?origin:"")};
         });
-        setResult({rows,total:x.total||0,status:"ready",error:""});
+        setResult({rows,total:x.total||0,status:"ready",error:"",warning:x.warning||""});
       })
       .catch(err=>{if(!cancelled)setResult({rows:[],total:0,status:"error",error:err.message});});
     return()=>{cancelled=true;};
   },[connected,promoId,page,pageSize,sort.key,sort.direction,filterSignature,scopeKey,warehouseKey,includeWarehouses,applied.start,applied.end,
-    (promo?.cns||[]).join(","),promo?.start,promo?.end,simulator]);
+    (promo?.cns||[]).join(","),promo?.start,promo?.end,simulator,retry]);
   async function exportAllSimulation(){
     if(!simulator||!eligible||exporting)return;
     setExporting(true);setExportError("");
@@ -156,10 +157,12 @@ export default function DetalleVentas({promotions=[],pharmacies=[],warehouses=[]
       </label>
       <button type="submit" className="btn btn-secondary"><Filter size={16}/> Aplicar filtros</button>
     </form>}
-    {result.error&&<div className="access-alert access-alert-error">{result.error}</div>}
+    {result.error&&<div className="access-alert access-alert-error" role="alert">{result.error}
+     <button type="button" className="btn btn-secondary btn-sm" onClick={()=>setRetry(n=>n+1)}>Reintentar extracción</button></div>}
+    {result.warning&&<p role="status">{result.warning}</p>}
     {exportError&&<div className="access-alert access-alert-error">{exportError}</div>}
     <div className={"fm-table-toolbar"+(simulator?" fm-sales-compact-toolbar":"")}>
-     <div className="lab-detail-count">{result.status==="loading"?<LoadingStatus label="Consultando líneas de venta…"/>:num(result.total)+" líneas de venta"}</div>
+     <div className="lab-detail-count">{result.status==="loading"?<LoadingStatus label="Consultando líneas de venta…"/> :result.status==="error"?"Extracción pendiente":num(result.total)+" líneas de venta"}</div>
      <div className="fm-sales-export-actions">
       {simulator&&<button type="button" className="btn btn-secondary btn-sm"
        disabled={!eligible||result.status==="loading"||exporting}

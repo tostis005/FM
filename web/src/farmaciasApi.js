@@ -112,6 +112,9 @@ export const loadTicketLines = (filters) => request("/api/ventas/detalle", {
 // Promociones compartidas del esquema operativo de cada cliente.
 // Las campañas antiguas del navegador se conservan y se importan explícitamente.
 export const loadStoredPromotions = () => request("/api/tenant/promociones");
+export const loadPromotionLaboratories = (clientSlug,signal) => request("/api/tenant/promociones/laboratorios",{
+  signal,headers:{"X-Farmetrica-Cliente":clientSlug}
+});
 export const saveStoredPromotion = (promotion) => request(
   "/api/tenant/promociones/"+encodeURIComponent(promotion.id), {
     method:"PUT",body:JSON.stringify({promotion}),

@@ -110,6 +110,7 @@ jobs:
           node --check api/src/promotionCatalogSearch.js
           node --test api/src/promocionesObjetivos.test.js api/src/promotionCatalogSearch.test.js api/src/promocionesArticulos.test.js api/src/promotionTrackingSales.test.js
           node --test api/src/promocionesTenant.test.js
+          node --test api/src/promotionTicketDetail.test.js api/src/promotionLaboratories.test.js
           node --test api/src/promocionesReplace.test.js
           node --test api/src/promotionImportIdentity.test.js
           node --check api/src/genericos.js
@@ -187,6 +188,7 @@ jobs:
           node --test src/laboratoryLoadAll.test.js src/asyncBatches.test.js
           node --test src/localeES.test.js
           node --test src/promotionMetrics.test.js src/promotionMonthFilter.test.js src/promotionLifecycle.test.js src/promotionSalesRanges.test.js src/simuladorLogic.test.js src/simuladorProductSelection.test.js
+          node --test src/promotionLaboratories.test.js
           node --test src/laboratoryExport.test.js src/laboratoryOrderSheet.test.js src/laboratoryOrderGrouping.test.js src/orderExcelImport.test.js src/genericOffersImport.test.js src/genericOfferFilters.test.js src/genericSavingsView.test.js src/genericRedirection.test.js src/genericSalesDetail.test.js
           node --test src/genericOpportunityView.test.js src/genericVademecumRows.test.js
           node --test src/dictadoVoz.test.js src/assistantStreamClient.test.js src/profileDraftAccess.test.js

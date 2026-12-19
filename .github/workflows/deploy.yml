@@ -114,6 +114,7 @@ jobs:
           node --check api/src/promocionesArticulos.js
           node --test api/src/promocionesObjetivos.test.js api/src/promocionesArticulos.test.js api/src/promotionCatalogSearch.test.js api/src/promotionTrackingSales.test.js
           node --test api/src/promocionesTenant.test.js
+          node --test api/src/promotionTicketDetail.test.js api/src/promotionLaboratories.test.js
           node --test api/src/promocionesReplace.test.js
           node --test api/src/promotionEligibility.test.js
           node --test api/src/promotionImportIdentity.test.js
@@ -163,6 +164,7 @@ jobs:
           node --test src/cns.test.js src/promotionHistoryBatches.test.js src/importarPromociones.test.js src/objetivosImportacion.test.js src/listLogic.test.js src/pickingListChannelView.test.js src/laboratoryExport.test.js src/promotionImportFlow.test.js src/promotionObjectiveFlow.test.js src/promotionMonthlyObjectives.test.js src/promotionObjectiveRoute.test.js src/promotionTrackingPace.test.js src/navigationBreadcrumbs.test.js src/promotionSalesVisibility.test.js
           node --test src/businessAnalytics.test.js
           node --test src/promotionMetrics.test.js src/promotionTicketRules.test.js src/promotionMonthFilter.test.js src/simuladorLogic.test.js src/simuladorProductSelection.test.js
+          node --test src/promotionLaboratories.test.js
           node --test src/salesPeriods.test.js src/salesTicketWindows.test.js
           node --test src/loadingProgress.test.js src/historicalSummaries.test.js
           node --test src/laboratoryLoadAll.test.js src/asyncBatches.test.js
@@ -715,6 +717,16 @@ jobs:
             set -eu
             cd /opt/farmawao
             timeout 330 docker compose -f compose.yaml -f compose.farmacias.yml exec -T api env FM_PROMOTION_BENCH_800=1 node src/checkPromotion800Performance.mjs
+          '
+
+      - name: Comprobar extracción y maestro de promociones en PostgreSQL (solo lectura)
+        if: github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, 'VERIFY_PROMOTION_TICKETS')
+        timeout-minutes: 4
+        run: |
+          ssh -i ~/.ssh/id_fm -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" '
+            set -eu
+            cd /opt/farmawao
+            timeout 210 docker compose -f compose.yaml -f compose.farmacias.yml exec -T api env FM_PROMOTION_TICKET_CHECK=1 node src/checkPromotionTicketExtraction.mjs
           '
 
       - name: Precargar última recepción por CN fuera del selector

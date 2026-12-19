@@ -46,11 +46,12 @@ import {setupGenericOfferHistory} from "./genericOfferHistory.js";
 import {setupGenericOfferSales} from "./genericOfferSales.js";
 import {setupGenericosVentasFast} from "./genericosVentasFast.js";
 import {pharmacyDataCodeSQL,pharmacySourceCodeMatchSQL} from "./pharmacyCodes.js";
-import {warehouseTicketDiscountSQL,completeWarehouseTicketNames,attachWarehouseCatalog} from "./promotionWarehouseExport.js";
+import {setupPromotionTicketDetail} from "./promotionTicketDetail.js";
 import { setupTenantPromotions } from "./promocionesTenant.js";
+import {setupPromotionLaboratories} from "./promotionLaboratories.js";
+import {readUnifiedLaboratoryOptions} from "./unifiedSuppliers.js";
 import {setupPromotionObjectives} from "./promocionesObjetivos.js";
 import {calculatePromotionTracking} from "./promotionTrackingSales.js";
-import {resolvePromotionArticleKeys,articleKeysForCNs} from "./promocionesArticulos.js";
 import { setupPublicLeads } from "./publicLeads.js";
 import { setupPrivacyRequests } from "./privacyRequests.js";
 import {setupOperativa} from "./operativa.js";
@@ -62,8 +63,6 @@ import {setupStockMatrix} from "./stockMatrix.js";
 import {setupProactiveStock} from "./proactiveStock.js";
 import {setupMasterSources} from "./masterSources.js";
 import {setupFamilyMaster} from "./familyMaster.js";
-import {nameCommercialRows} from "./commercialNames.js";
-import {nameTicketArticleRows} from "./articleNames.js";
 
 const { Pool } = pg;
 const {
@@ -173,6 +172,7 @@ setupPrivacyRequests(app,pool,{requireSuperadmin});
 setupSyncStatus(app,pool,{requireTenant});
 setupPickingList(app,pool,{requireTenant});
 setupTenantPromotions(app,pool,{requireTenantModule});
+setupPromotionLaboratories(app,pool,{requireTenantModule,readLaboratoryOptions:readUnifiedLaboratoryOptions});
 setupPromotionObjectives(app,pool,{requireTenantModule});
 setupGenericAnalytics(app,pool,{requireTenantModule});
 setupRealReports(app,pool,{requireTenant});
@@ -404,134 +404,7 @@ app.get("/api/analytics/ventas",...analyticsAccess,async(req,res,next)=>{
  }catch(err){next(err)}
 });
 
-// Los importes originales no se modifican. En la pantalla, la ordenación y el
-// filtrado respetan el signo de las devoluciones; el Excel lo convierte aparte.
-const ticketSignSQL = "(CASE WHEN v.unidades<0 OR v.importe<0 THEN -1 ELSE 1 END)";
-const ticketLineDiscountSQL=warehouseTicketDiscountSQL();
-const ticketGrossSQL = `(${ticketSignSQL} * (CASE
-  WHEN v.importe IS NOT NULL AND ${ticketLineDiscountSQL} IS NOT NULL
-   THEN abs(v.importe)+abs(${ticketLineDiscountSQL})
-  WHEN v.precio_unitario IS NOT NULL AND v.unidades IS NOT NULL
-   THEN abs(v.precio_unitario*v.unidades)
-  ELSE NULL END))`;
-const ticketDiscountPercentSQL = `(CASE WHEN ${ticketLineDiscountSQL} IS NOT NULL
-  AND abs(${ticketGrossSQL})>0
-  THEN 100*abs(${ticketLineDiscountSQL})/NULLIF(abs(${ticketGrossSQL}),0)
-  ELSE NULL END)`;
-const ticketColumns = Object.freeze({
-  pharmacy:"f.nombre",seller:"v.vendedor_id",
-  ticket:"v.numero_ticket",at:"v.fecha",cn:"v.articulo_id",
-  pvp:"abs(v.precio_unitario)",quantity:`${ticketSignSQL}*abs(v.unidades)`,
-  gross:ticketGrossSQL,lineDiscount:`${ticketSignSQL}*abs(${ticketLineDiscountSQL})`,
-  net:`${ticketSignSQL}*abs(v.importe)`,discountPercent:ticketDiscountPercentSQL,
-});
-app.post("/api/ventas/detalle", ...requireTenantModule("promociones"), async (req, res, next) => {
-  const { start, end, cns, farmaciaId, ticket, cn, offset = 0, limit = 25,
-    columnFilters = {}, orderBy = "at", orderDir = "desc",
-    includeWarehouses = false, warehouseCatalog = false } = req.body || {};
-  if (!validDates(start, end) || !validCodes(cns) || !cns.length ||
-      cns.length > 1000 || typeof offset !== "number" || !Number.isInteger(offset) ||
-      offset < 0 || offset > 50000 || !Number.isInteger(limit) || limit < 1 || limit > 500 ||
-      (farmaciaId != null && farmaciaId !== "" && !/^[1-9]\\d{0,5}$/.test(String(farmaciaId))) ||
-      (ticket != null && (typeof ticket !== "string" || ticket.length > 60)) ||
-      (cn != null && cn !== "" && (!/^\\d{6}$/.test(cn) || !cns.includes(cn))) ||
-      !columnFilters || typeof columnFilters !== "object" || Array.isArray(columnFilters) ||
-      Object.keys(columnFilters).length > Object.keys(ticketColumns).length ||
-      Object.entries(columnFilters).some(([name,value]) => {
-        if(!Object.hasOwn(ticketColumns,name))return true;
-        if(Array.isArray(value)){
-          if(!["pharmacy","cn"].includes(name) || value.length>1000)return true;
-          return value.some(v=>typeof v!=="string"||
-            (name==="pharmacy"?!/^[1-9]\d{0,5}$/.test(v):!/^\d{6}$/.test(v)||!cns.includes(v)));
-        }
-        return typeof value!=="string"||value.length>80;
-      }) ||
-      !Object.hasOwn(ticketColumns,orderBy) || !["asc","desc"].includes(orderDir) ||
-      typeof includeWarehouses!=="boolean" || typeof warehouseCatalog!=="boolean" ||
-      (warehouseCatalog&&!includeWarehouses)) {
-    return res.status(400).json({ error: "Filtros de ventas inválidos" });
-  }
-  if(includeWarehouses&&!["gestor","administrador","superadministrador"].includes(req.context.role))
-    return res.status(403).json({error:"Sin permiso para exportar ventas del almacén"});
-  try {
-    const warehouseIds=includeWarehouses?
-      (req.context.warehouses||[]).map(f=>Number(f.id)).filter(Number.isSafeInteger):[];
-    const exportScope=includeWarehouses?{
-      ...req.context,allowedPharmacyIds:[...req.context.allowedPharmacyIds,...warehouseIds]
-    }:req.context;
-    const articleKeys=await resolvePromotionArticleKeys(pool,exportScope,cns);
-    const matchedKeys=articleKeysForCNs(articleKeys,cns);
-    const singleCNKeys=cn?articleKeysForCNs(articleKeys,[cn]):[];
-    const sourceKey="f.id::text||'|'||btrim(v.articulo_id::text)";
-    // Filtro previo compatible con el índice (farmacia, artículo, fecha).
-    // Con hasta 1.000 CN evita aplicar la concatenación farmacia|ERP a cada venta.
-    const articleIds=[...new Set([...cns,...articleKeys.map(({key})=>
-      key.slice(key.indexOf("|")+1)).filter(Boolean)])];
-    const filters=[
-      salesPeriod,
-      "btrim(v.articulo_id::text)=ANY($9::text[])",
-      "(btrim(v.articulo_id::text)=ANY($3::text[]) OR "+sourceKey+"=ANY($7::text[]))",
-      "($4::integer IS NULL OR f.id=$4)",
-      "($5::text IS NULL OR v.numero_ticket::text ILIKE '%' || $5 || '%')",
-      "($6::text IS NULL OR btrim(v.articulo_id::text)=$6 OR "+sourceKey+"=ANY($8::text[]))",
-    ];
-    const params=[
-      start,end,cns,
-      farmaciaId == null || farmaciaId === "" ? null : Number(farmaciaId),
-      ticket ? ticket.trim() : null, cn || null,matchedKeys,singleCNKeys,articleIds,
-    ];
-    for (const [column,value] of Object.entries(columnFilters)) {
-      if(Array.isArray(value)){
-        if(!value.length)continue;
-        params.push(value);
-        if(column==="cn"){
-          const pos=params.length;
-          params.push(articleKeysForCNs(articleKeys,value));
-          filters.push("(btrim(v.articulo_id::text)=ANY($"+pos+"::text[]) OR "+
-            sourceKey+"=ANY($"+params.length+"::text[]))");
-        }else{
-          filters.push("f.id::text=ANY($"+params.length+"::text[])");
-        }
-      }else{
-        if(!value.trim())continue;
-        params.push(value.trim());
-        filters.push(ticketColumns[column]+"::text ILIKE '%' || $"+params.length+" || '%'");
-      }
-    }
-    const where = salesJoin(req,{includeWarehouses}) + " WHERE " + filters.join(" AND ");
-    const { rows: countRows } = await pool.query(
-      "SELECT count(*)::integer AS total " + where, params);
-    const orderSql = " ORDER BY "+ticketColumns[orderBy]+" "+orderDir.toUpperCase()+
-      " NULLS LAST, v.fecha DESC, f.id, v.origen_id DESC";
-    const { rows } = await pool.query(
-      `SELECT f.id::text AS "pharmacyId", f.nombre AS "pharmacyName", f.codigo_origen AS "pharmacyCode",
-              v.origen_id::text AS "saleId", v.origen_id::text AS "lineId",
-              v.numero_ticket::text AS "ticket",
-              v.fecha AS "at",
-              btrim(v.articulo_id::text) AS "cn", NULL::text AS "description",
-              v.vendedor_id AS "sellerId",
-              v.precio_unitario::float8 AS "pvp", v.unidades::float8 AS "quantity",
-              ${ticketGrossSQL}::float8 AS "gross",
-              (CASE WHEN v.descuento_linea IS NOT NULL THEN v.descuento_linea ELSE ${ticketSignSQL}*abs(${ticketLineDiscountSQL}) END)::float8 AS "lineDiscount",
-              CASE WHEN v.descuento_linea IS NOT NULL THEN 'origen' WHEN ${ticketLineDiscountSQL} IS NOT NULL THEN 'bruto-neto' END AS "discountSource",
-              v.importe::float8 AS "net",
-              ${ticketDiscountPercentSQL}::float8 AS "discountPercent"
-       ` + where + orderSql +
-      " LIMIT $"+(params.length+1)+" OFFSET $"+(params.length+2),
-      [...params,limit,offset]);
-    const withSeller=await nameCommercialRows(pool,exportScope,rows);
-    const enriched=await nameTicketArticleRows(pool,exportScope,withSeller);
-    const named=includeWarehouses?await completeWarehouseTicketNames(pool,exportScope,enriched,{warehouseIds,cns,articleKeys}):enriched;
-    const output=warehouseCatalog?await attachWarehouseCatalog(pool,exportScope,named,{
-      warehouseIds:(req.context.warehouses||[]).filter(w=>w.active!==false).map(w=>Number(w.id)),cns,articleKeys
-    }):named;
-    res.json({
-      rows:output,total:countRows[0]?.total||0,offset,limit,
-      origin:req.context.client.schema+".fm_ventas_analitica",
-      sellerNamesAvailable:named.some(row=>row.sellerName&&row.sellerName!==row.sellerId),
-    });
-  } catch(err){ next(err); }
-});
+setupPromotionTicketDetail(app,pool,{requireTenantModule});
 
 app.use((err, req, res, next) => {
   if (err.message === "Datos inválidos" || err.message?.startsWith("Revisa")) return res.status(400).json({ error: err.message });

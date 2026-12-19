@@ -50,6 +50,8 @@ const Transferidor=React.lazy(()=>import("./Transferidor.jsx"));
 const RentabilidadProductos=React.lazy(()=>import("./RentabilidadProductos.jsx"));
 const AjustesPanel=React.lazy(()=>import("./AjustesPanel.jsx"));
 import {promotionWarehouses} from "./promotionExtractionScope.js";
+import PromotionLaboratoryField from "./PromotionLaboratoryField.jsx";
+import {promotionLaboratoryName,normalizedPromotionLaboratory,promotionLaboratoryOptions} from "./promotionLaboratories.js";
 const ObjetivosPromociones=React.lazy(()=>import("./ObjetivosPromociones.jsx"));
 const PromotionColorReport=React.lazy(()=>import("./PromotionColorReport.jsx"));
 import ListTable, {ListPagination} from "./ListTable.jsx";
@@ -111,7 +113,7 @@ const DEFAULT_PHARMACIES = [
   {id:"4",name:"Estación",city:"",active:true,sourceCode:"EST",sourceHost:"",sourceDatabase:"Farmatic"},
   {id:"5",name:"Valdemarías",city:"",active:true,sourceCode:"POL",databaseCode:"VAL",displayCode:"POL",sourceHost:"",sourceDatabase:"Farmatic"}
 ];
-const EMPTY_PROMO = {id:null,name:"",subtitle:"",description:"",status:"Borrador",start:"2026-10-16",end:"2026-11-30",cns:[],targets:{},sales:{},type:"sin_clasificar",discountPercent:"",durationMode:"dates"};
+const EMPTY_PROMO = {id:null,name:"",subtitle:"",laboratory:"",laboratoryKey:"",description:"",status:"Borrador",start:"2026-10-16",end:"2026-11-30",cns:[],targets:{},sales:{},type:"sin_clasificar",discountPercent:"",durationMode:"dates"};
 const PROMOTION_TYPES = [
   {id:"sin_clasificar",name:"Sin clasificar"},
   {id:"dos_por_uno",name:"2×1"},
@@ -350,6 +352,7 @@ function App(){
  },[page]);
  const [search,setSearch]=useState("");
  const [statusFilter,setStatusFilter]=useState("Todos");
+ const [laboratoryFilter,setLaboratoryFilter]=useState("");
   const [promotionClock,setPromotionClock]=useState(()=>new Date());
   useEffect(()=>{const id=setInterval(()=>setPromotionClock(new Date()),15*60*1000);return()=>clearInterval(id);},[]);
  const [from,setFrom]=useState(()=>promotionMonthRange(currentPromotionMonth())?.from||"");
@@ -481,7 +484,7 @@ function App(){
       setPromotionStoreStatus("checking");
       setData(prev=>({...prev,promos:[]}));
       const ctx=await loadContext(slug);
-      setData(await tenantState(ctx,sessionUser?.email));setObjectiveCatalogLoaded(true);
+      setData(await tenantState(ctx,sessionUser?.email));setObjectiveCatalogLoaded(true);setLaboratoryFilter("");
       setSalesStatus("sin_conexion");setSalesByPromotion({});setTotalSalesByPromotion({});
       const initial=ctx.sections?.dashboard||sessionUser?.role==="superadministrador"?"dashboard":
         NAV.find(item=>item.module&&ctx.sections?.[item.id])?.id||
@@ -753,8 +756,10 @@ function App(){
  }
  const filterText=search.toLocaleLowerCase("es");
  const importedIdSet=importViewIds?new Set(importViewIds.map(String)):null;
+ const laboratoryFilterOptions=promotionLaboratoryOptions(promos);
  const filteredPromos=promos.filter(p=>importedIdSet?importedIdSet.has(String(p.id)):
-  (p.name+" "+p.subtitle+" "+p.cns.join(" ")).toLocaleLowerCase("es").includes(filterText)
+  (p.name+" "+promotionLaboratoryName(p)+" "+p.cns.join(" ")).toLocaleLowerCase("es").includes(filterText)
+  &&(!laboratoryFilter||normalizedPromotionLaboratory(promotionLaboratoryName(p))===laboratoryFilter)
   &&(statusFilter==="Todos"||p.status===statusFilter)
   &&promotionOverlapsPeriod(p,from,to)
   &&(promotionVisibleInPharmacyScope(p,sharedPharmacyIds)||
@@ -768,7 +773,7 @@ function App(){
   status:reportStatus,month:reportMonth,year:reportYear}));
  const reportSelected=reportFilterBase.filter(p=>reportSelectedIds.includes(p.id));
  const draftFilterBase=reportModal?promos.filter(p=>promotionMatchesReportScope(p,reportModal)):[];
- const draftVisible=reportModal?draftFilterBase.filter(p=>(p.name+" "+p.id+" "+p.cns.join(" ")).toLocaleLowerCase("es").includes(reportModal.search.toLocaleLowerCase("es"))):[];
+ const draftVisible=reportModal?draftFilterBase.filter(p=>(p.name+" "+promotionLaboratoryName(p)+" "+p.id+" "+p.cns.join(" ")).toLocaleLowerCase("es").includes(reportModal.search.toLocaleLowerCase("es"))):[];
  const draftPageSize=reportModal?.pageSize||10;
  const draftMaxPage=Math.max(0,Math.ceil(draftVisible.length/draftPageSize)-1);
  const draftPage=Math.min(reportModal?.page||0,draftMaxPage);
@@ -788,7 +793,7 @@ function App(){
    .filter(([id])=>activePharmacySet.has(id))),
    totalSales:Object.fromEntries(Object.entries(p.totalSales||{}).filter(([id])=>activePharmacySet.has(id)))
  }));
- const goalListFiltered=reportFilteredCampaigns.filter(p=>(p.name+" "+p.subtitle+" "+p.cns.join(" "))
+ const goalListFiltered=reportFilteredCampaigns.filter(p=>(p.name+" "+promotionLaboratoryName(p)+" "+p.cns.join(" "))
    .toLocaleLowerCase("es").includes(reportListSearch.toLocaleLowerCase("es"))).sort((a,b)=>{
      const collate=(x,y)=>String(x).localeCompare(String(y),"es",{numeric:true});
      if(reportListSort==="goal-desc")return sum(b.targets)-sum(a.targets)||collate(a.name,b.name);
@@ -1035,7 +1040,8 @@ function App(){
   }
   setSavingPromo(true);
   try{
-   await saveStoredPromotion(result);
+   const saved=await saveStoredPromotion(result);
+   if(saved?.laboratoryKey)Object.assign(result,{laboratoryKey:saved.laboratoryKey,laboratory:saved.laboratory,subtitle:saved.subtitle});
    setData(prev=>({...prev,promos:prev.promos.some(p=>p.id===result.id)?
     prev.promos.map(p=>p.id===result.id?result:p):[result,...prev.promos]}));
    setEditingPromo(null);
@@ -1153,7 +1159,7 @@ function App(){
     // Las campañas importadas sin objetivos son borradores; el filtro Activa
     // y la selección de farmacias solían ocultarlas aunque el servidor las
     // hubiera guardado. Mostrar las del fichero sin depender de esos filtros.
-    setSearch("");setStatusFilter("Todos");
+    setSearch("");setStatusFilter("Todos");setLaboratoryFilter("");
     setImportViewIds(summary.visibleIds);
     setFrom("");setTo("");
     setImportFeedback({kind:"success",
@@ -1536,6 +1542,11 @@ function App(){
     <option value="Todos">Todos los estados</option><option>Activa</option><option>Borrador</option>
     <option value="Finalizada">Archivada</option>
    </select></label>
+  <label className="fm-unified-filter">Laboratorio
+   <select value={laboratoryFilter} onChange={e=>{setImportViewIds(null);setLaboratoryFilter(e.target.value);setSelectedPromotionIds([])}}>
+    <option value="">Todos los laboratorios</option>
+    {laboratoryFilterOptions.map(l=><option key={l.key} value={l.key}>{l.name}</option>)}
+   </select></label>
   <label className="fm-unified-filter">Mes y año
    <input type="month" value={promotionSelectedMonth} onChange={e=>selectPromotionMonth(e.target.value)}
     aria-label="Seleccionar mes y año de promociones"/></label>
@@ -1587,7 +1598,7 @@ function App(){
       disabled:deletingSelected||Boolean(deletingPromoId)}:null}
      onRowClick={canEditPromotions?p=>startPromo(promos.find(original=>original.id===p.id)||p):undefined} emptyText="No hay promociones con estos filtros"
     columns={[
-      {key:"name",label:"Promoción",value:p=>p.name+" "+(p.subtitle||""),render:p=><div className="promotion-cell"><span className="promotion-icon"><Tag size={17}/></span><div><strong title={p.name}>{p.name}</strong><small>{p.subtitle||"Promoción"}</small></div></div>},
+      {key:"name",label:"Promoción",value:p=>p.name+" "+promotionLaboratoryName(p),render:p=><div className="promotion-cell"><span className="promotion-icon"><Tag size={17}/></span><div><strong title={p.name}>{p.name}</strong><small>{promotionLaboratoryName(p)||"Promoción"}</small></div></div>},
       {key:"status",label:"Estado",filterMode:"multi",value:p=>p.status,render:p=><Pill status={p.status}/>},
       {key:"start",label:"Fechas",value:p=>p.start,render:p=><div className="small-stack">{dateES(p.start)}<small>{p.end?dateES(p.end):promotionDurationMode(p)==="stock"?"Hasta agotar stock":"Sin fecha de fin"}</small></div>},
       {key:"cns",label:"CN",value:p=>(p.cns||[]).length,render:p=><span className="td-number">{(p.cns||[]).length}</span>},
@@ -1873,6 +1884,8 @@ function App(){
    {(promoForm.retroactive||promoForm.simulatorDraft&&promoForm.status==="Finalizada")&&<div className="note data-note"><CircleHelp size={16}/>
      Promoción retroactiva: los tickets se consultarán al guardar, sin modificar las ventas originales. Los objetivos son opcionales, pero es necesario elegir el tipo de oferta.</div>}
    <Field label="Nombre de promoción"><input required placeholder="Ej.: Especial hidratación" value={promoForm.name} onChange={e=>setPromoForm({...promoForm,name:e.target.value})}/></Field>
+   <PromotionLaboratoryField key={tenantContext.client.slug+":"+editingPromo} clientSlug={tenantContext.client.slug}
+    promotion={promoForm} onChange={value=>setPromoForm(previous=>({...previous,...value}))}/>
    <Field label="Descripción"><textarea rows="3" placeholder="¿En qué consiste esta campaña?" value={promoForm.description} onChange={e=>setPromoForm({...promoForm,description:e.target.value})}/></Field>
    <div className="promotion-duration-picker" role="group" aria-label="Duración de campaña">
     <label className={promotionDurationMode(promoForm)==="dates"?"chosen":""}>

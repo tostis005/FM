@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import pg from "pg";
 import {warehouseTicketDiscountSQL,completeWarehouseTicketNames} from "./promotionWarehouseExport.js";
 import {nameTicketArticleRows} from "./articleNames.js";
+import {promotionTicketQuery} from "./promotionTicketDetail.js";
 import {resolvePromotionArticleKeys} from "./promocionesArticulos.js";
 
 test("PostgreSQL: importe de descuento explícito, recuperado y desconocido sin inventar importes",{
@@ -36,6 +37,36 @@ test("PostgreSQL: resolver artículos ERP y nombre de un almacén autorizado",{
   const completed=await completeWarehouseTicketNames(db,context,rows,{warehouseIds:[warehouse],cns:cn,articleKeys:links});
   assert.equal(completed[1].nationalCode,"345678");
   assert.ok(completed[1].articleName);
+  await db.query("SELECT farmetrica.preparar_modelo_documental('prom_alm_ci')");
+  await db.query(`INSERT INTO prom_alm_ci.fm_ventas_cabeceras(farmacia_codigo,sistema_origen,documento_id,fecha,numero_documento,estado,lineas_completas) VALUES
+   ('ALM','ERP','A','2026-11-10','A','emitido',true),
+   ('F1','ERP','B','2026-11-11','B','emitido',true),
+   ('F1','ERP','C','2026-11-12','C','cancelado',true),
+   ('ALM','ERP','D','2026-11-12','D','emitido',false),
+   ('ALM','ERP','E','2026-10-12','E','emitido',true)`);
+  await db.query(`INSERT INTO prom_alm_ci.fm_ventas_lineas(farmacia_codigo,sistema_origen,documento_id,linea_id,articulo_origen_id,cantidad,precio_unitario,importe_neto,devuelta,anulada) VALUES
+   ('ALM','ERP','A','1','ERP-1',2,10,15,false,false),
+   ('F1','ERP','B','1','ERP-1',2,10,15,false,false),
+   ('F1','ERP','B','2','ERP-2',1,8,8,true,false),
+   ('F1','ERP','B','3','ERP-2',1,8,8,false,true),
+   ('F1','ERP','C','1','ERP-2',1,8,8,false,false),
+   ('ALM','ERP','D','1','ERP-1',1,10,10,false,false),
+   ('ALM','ERP','E','1','ERP-1',1,10,10,false,false)`);
+  const options={start:"2026-11-01",end:"2026-11-30",cns:cn,orderBy:"net",orderDir:"desc"};
+  const fetchPage=async (patch={},scope=context)=>(await db.query(promotionTicketQuery(scope,{...options,...patch},links))).rows;
+  const data=await fetchPage();
+  assert.equal(data.length,2,"Solo CN de promoción, en la farmacia correcta, con ventas válidas");
+  assert.deepEqual(data.map(r=>r._total),[2,2]);
+  assert.deepEqual(data.map(r=>r.net),[15,-8]);
+  assert.equal(data[0].pharmacyId,String(warehouse));
+  assert.equal(data[0].lineDiscount,5);
+  assert.equal(data[0].gross,20);
+  assert.equal(data[1].quantity,-1);
+  assert.equal((await fetchPage({limit:1,offset:1}))[0].net,-8);
+  const beyond=await fetchPage({offset:2});assert.equal(beyond[0]._total,2);assert.equal(beyond[0].pharmacyId,null);
+  assert.equal((await fetchPage({columnFilters:{cn:["123456"]}}))[0]._total,1);
+  assert.equal((await fetchPage({farmaciaId:String(warehouse),ticket:"A"}))[0]._total,1);
+  assert.equal((await fetchPage({},{...context,allowedPharmacyIds:[pharmacy]}))[0]._total,1);
   const restricted=await nameTicketArticleRows(db,{...context,allowedPharmacyIds:[pharmacy]},[{pharmacyId:String(warehouse),cn:"ERP-1"}]);
   assert.equal(restricted[0].articleName,null);
  }finally{await db.query("ROLLBACK").catch(()=>{});await db.end()}

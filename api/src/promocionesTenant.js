@@ -96,6 +96,9 @@ export function cleanDocument(raw,id,pharmacyIds) {
     raw.cns.some(v=>typeof v!=="string"||v.length<1||v.length>120) ||
     !raw.targets || typeof raw.targets!=="object" || Array.isArray(raw.targets))
     return null;
+  if(raw.laboratoryKey!=null&&raw.laboratoryKey!==""&&
+     (typeof raw.laboratoryKey!=="string"||!/^P:[1-9][0-9]{0,17}$/.test(raw.laboratoryKey)))return null;
+  if(raw.laboratory!=null&&(typeof raw.laboratory!=="string"||raw.laboratory.length>250))return null;
   const ids=Object.keys(raw.targets);
   if(ids.length>500||ids.some(key=>!pharmacyIds.has(String(key))||
     (raw.targets[key]!=="" && (!Number.isFinite(Number(raw.targets[key])) || Number(raw.targets[key])<0))))
@@ -344,6 +347,19 @@ export function setupTenantPromotions(app,pool,{requireTenantModule}) {
          await db.query("ROLLBACK");
          return res.status(403).json({error:"Promoción fuera de tus farmacias autorizadas"});
        }
+      // Vincular una selección nueva a una identidad del maestro del propio
+      // cliente; conservar referencias históricas ya guardadas aunque se retiren.
+      if(document.laboratoryKey&&document.laboratoryKey!==old[0]?.documento?.laboratoryKey){
+       const {rows:labs}=await db.query(
+        "SELECT nombre AS name FROM farmetrica.proveedores_unificados WHERE cliente_slug=$1 AND id=$2::bigint AND activo AND clase IN ('DIRECTO','VACUNAS','FÓRMULAS')",
+        [req.context.client.slug,document.laboratoryKey.slice(2)]);
+       if(!labs.length){
+        await db.query("ROLLBACK");
+        return res.status(400).json({error:"Selecciona un laboratorio válido del maestro."});
+       }
+       document.laboratory=labs[0].name;
+       document.subtitle=labs[0].name;
+      }
       if(old.length && JSON.stringify(old[0].documento)!==JSON.stringify(document)){
         await db.query(
           `INSERT INTO "${schema}".fm_promocion_revisiones(promocion_id,documento_anterior,cambiado_por) VALUES($1,$2::jsonb,$3)`,
@@ -356,7 +372,7 @@ export function setupTenantPromotions(app,pool,{requireTenantModule}) {
           actualizado_por=EXCLUDED.actualizado_por,actualizado_en=now()`,
         [id,JSON.stringify(document),String(document.source||"").slice(0,200),req.user.email]);
       await db.query("COMMIT");
-      res.json({id,saved:true});
+      res.json({id,saved:true,...(document.laboratoryKey?{laboratory:document.laboratory,subtitle:document.subtitle,laboratoryKey:document.laboratoryKey}:{})});
     }catch(e){if(db)await db.query("ROLLBACK").catch(()=>{});next(e);}
     finally{db?.release();}
   });

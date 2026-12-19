@@ -484,10 +484,10 @@ export default function ObjetivosPromociones({clientSlug,pharmacies=[],warehouse
          </small></td>
        </tr>;
       })}
-      {creationWarehouses.map(w=>{
+      {creationWarehouses.map((w,index)=>{
        const id=String(w.id);
        return <tr key={id} className="fm-objectives-warehouse">
-        <th>{w.name}<small>Almacén · sin objetivo</small></th>
+        <th>{creationWarehouses.length===1?"Almacén":(w.name||"Almacén "+(index+1))}</th>
         {periods.map(p=><td key={p.id}>{!periodReady(p)?"Aún no disponible":salesCell(units(id,p.id))}</td>)}
         <td>{stockCell(stockUnits(id),!stockStatus.complete||stockPartial(id)||stockUnavailable)}</td>
         {baseline!=="stock"&&<td>—</td>}<td>—</td>

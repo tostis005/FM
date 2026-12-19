@@ -326,3 +326,32 @@ test("activar-lote publica dos borradores con metas mensuales aunque otros meses
  assert.equal(queries.includes("COMMIT"),true);
  assert.equal(queries.includes("ROLLBACK"),false);
 });
+
+test("la promoción guarda la identidad de laboratorio del propio cliente con su nombre maestro",async()=>{
+ const routes=new Map(),writes=[];
+ const pool={connect:async()=>({async query(sql,params=[]){
+  if(sql.includes("SELECT documento,creado_por"))return {rows:[]};
+  if(sql.includes("FROM farmetrica.proveedores_unificados")){
+   assert.equal(params[0],"ampedia");
+   return {rows:params[1]==="42"?[{name:"Nombre maestro"}]:[]};
+  }
+  if(sql.includes("INSERT INTO")&&sql.includes("fm_promociones"))writes.push(JSON.parse(params[1]));
+  return {rows:[]};
+ },release(){}})};
+ const app={get(){},post(){},delete(){},put(path,...h){routes.set(path,h.at(-1));}};
+ setupTenantPromotions(app,pool,{requireTenantModule:()=>[]});
+ async function write(key){
+  let status=200,body;const res={status(n){status=n;return this},json(v){body=v;return this}};
+  const promotion={id:"P1",name:"Oferta",start:"2026-11-01",end:"2026-11-30",durationMode:"dates",status:"Borrador",
+   cns:["123456"],targets:{},laboratoryKey:key,laboratory:"Nombre enviado",subtitle:"Nombre enviado"};
+  await routes.get("/api/tenant/promociones/:id")({params:{id:"P1"},body:{promotion},
+   context:{role:"administrador",client:{slug:"ampedia",schema:"ampedia"},allowedPharmacyIds:[1],pharmacies:[{id:"1"}]},
+   user:{email:"admin@example.com"}},res,e=>{throw e});
+  return {status,body};
+ }
+ assert.equal((await write("P:42")).body.laboratory,"Nombre maestro");
+ assert.equal(writes[0].subtitle,"Nombre maestro");
+ assert.equal(writes[0].laboratoryKey,"P:42");
+ assert.equal((await write("P:99")).status,400);
+ assert.equal(writes.length,1);
+});

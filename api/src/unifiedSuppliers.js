@@ -66,6 +66,12 @@ export async function listUnifiedSuppliers(pool,ctx,pharmacies,forOrders=false){
  return (await supplierQuery).rows;
 }
 
+// Selector maestro compartido por compras, ventas y promociones.
+export function readUnifiedLaboratoryOptions(pool,context,pharmacies,loader=listUnifiedSuppliers){
+ return readCachedLaboratoryOptions(pool,context.client.slug,pharmacies,
+  ()=>loader(pool,context,pharmacies,true),"unified");
+}
+
 async function readMasterWithoutBlockingOrders(pool,ctx,opts){
  try{return {rows:await readSupplierMasterCatalogue(pool,ctx,opts),warning:null}}
  catch(error){
@@ -273,9 +279,7 @@ export function setupUnifiedSuppliers(app,pool,{requireTenant,requireTenantAdmin
  app.get("/api/analytics/pedidos/proveedores-unificados",...requireTenant(),async(req,res,next)=>{
   if(!permitted(req))return res.status(403).json({error:"Compras no habilitado"});
   const ph=ids(req);if(!ph)return res.status(400).json({error:"Farmacias no autorizadas"});
-  try{res.json({laboratories:await readCachedLaboratoryOptions(
-   pool,req.context.client.slug,ph,
-   ()=>listUnifiedSuppliers(pool,req.context,ph,true),"unified")})}
+  try{res.json({laboratories:await readUnifiedLaboratoryOptions(pool,req.context,ph)})}
   catch(e){next(e)}
  });
  // Importación del Excel inicial. Solo crea correspondencias no existentes:

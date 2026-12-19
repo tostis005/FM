@@ -44,7 +44,6 @@
 .fm-objectives-table thead th{background:#f2faf5;color:#34644a;font-weight:750;white-space:nowrap}
 .fm-objectives-table thead small{display:block;margin-top:5px;color:#819b8b;font-weight:500;font-size:10px}
 .fm-objectives-table tbody th{font-weight:700;color:#3c5c4b}
-.fm-objectives-warehouse th small{display:block;font-size:10px;font-weight:500;color:inherit;margin-top:4px}
 .fm-objectives-summary{background:#f6fcf8;font-weight:800;color:#13744f}
 .fm-objectives-summary th,.fm-objectives-summary td{border-top:2px solid #cbe9d6}
 .fm-objectives-rates{display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end}

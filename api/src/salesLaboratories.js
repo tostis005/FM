@@ -4,8 +4,9 @@ import {validSalesDateRange} from "./salesAnalysisPeriod.js";
 import {laboratorySavings} from "./salesLaboratoryModel.js";
 import {readGenericHistoricalReferences} from "./genericPriceReferences.js";
 import {planGenericSalesSources} from "./genericOfferSalesSources.js";
-import {listUnifiedSuppliers,readUnifiedSupplierCN} from "./unifiedSuppliers.js";
-import {readCachedLaboratoryOptions} from "./laboratoryOptionCache.js";
+import {listUnifiedSuppliers,readUnifiedSupplierCN,readUnifiedLaboratoryOptions} from "./unifiedSuppliers.js";
+import {laboratoryAllowedSites} from "./laboratoryOptionCache.js";
+export {laboratoryAllowedSites} from "./laboratoryOptionCache.js";
 import {hasNativeNormalizedCN} from "./articleSchemaCache.js";
 // Match supplier codes using the same normalization as the purchasing planner.
 export const supplierCodeSQL=e=>"CASE WHEN btrim(coalesce("+e+"::text,'')) ~ '^[0-9]+$' THEN coalesce(nullif(ltrim(btrim("+e+"::text),'0'),''),'0') ELSE upper(btrim(coalesce("+e+"::text,''))) END";
@@ -14,14 +15,6 @@ const official=a=>"coalesce(nullif(btrim("+a+".laboratorio_comercializador),''),
 // WAO usa exclusivamente el origen ALMACEN. AMP se conserva en la base de
 // datos, pero queda fuera de todos los cálculos del análisis por laboratorio.
 const pharmacies="WITH pharmacies AS MATERIALIZED (SELECT f.id,"+pharmacyDataCodeSQL("f")+" AS code,coalesce(f.tipo_establecimiento='almacen',false) AS is_warehouse FROM farmetrica.farmacias f WHERE f.cliente_slug=$1 AND f.id=ANY($2::int[]) AND NOT (f.cliente_slug='ampedia' AND upper(btrim(coalesce(f.codigo_origen,'')))='AMP'))";
-export function laboratoryAllowedSites(context){
- const allowed=new Set((context.allowedPharmacyIds||[]).map(Number));
- // Mismo criterio de acceso de grupo que el informe de promociones:
- // el almacén central no concede acceso implícito a usuarios de una farmacia.
- if(["gestor","administrador","superadministrador"].includes(context.role))
-  for(const w of context.warehouses||[])if(w.active!==false&&Number.isSafeInteger(Number(w.id)))allowed.add(Number(w.id));
- return [...allowed];
-}
 export function aggregateLaboratorySites(rows,sites){
  const byCode=new Map(sites.map(p=>[String(p.code),String(p.id)])),totals=new Map();
  for(const row of rows){
@@ -281,7 +274,7 @@ export function summarizeDirectLaboratory(rows,keys=null){
 export function setupSalesLaboratories(app,pool,{requireTenantModule,plannerList=listUnifiedSuppliers,plannerCatalogue=readUnifiedSupplierCN,nativeCN=hasNativeNormalizedCN}){
  const guard=requireTenantModule("ventas");
  const keysCache=shortCache(180000),catalogueCache=shortCache(180000,48),namesCache=shortCache(120000),salesCache=shortCache(120000,48),purchaseCache=shortCache(120000,48),directCache=shortCache(120000,48),sitesCache=shortCache(120000,48);
- const plannerOptions=s=>readCachedLaboratoryOptions(pool,s.tenant,s.ids,()=>plannerList(pool,s.context,s.ids,true),"unified");
+ const plannerOptions=s=>readUnifiedLaboratoryOptions(pool,s.context,s.ids,plannerList);
  const periodKey=(s,lab)=>JSON.stringify([scopeKey(s),lab,s.from,s.to]);
  const directFor=(s,lab)=>directCache(periodKey(s,lab),()=>timed("direct",()=>pool.query({text:directQuery(s,plannerKey(lab)),values:[s.tenant,s.ids,plannerKey(lab)?lab.slice(2):lab,s.from,s.to],query_timeout:35000})));
  const verifiedKeys=(s,lab)=>keysCache(scopeKey(s)+"|"+lab,async()=>{

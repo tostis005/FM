@@ -8,9 +8,9 @@ const context=await browser.newContext({viewport:{width:390,height:844},
  deviceScaleFactor:2,isMobile:true,hasTouch:true});
 const page=await context.newPage();
 const errors=[],writes=[],created=[];
-let salesRequests=0;
+let salesRequests=0,failExtraction=false;
 const pharmacy={id:"1",name:"Abadía",sourceCode:"ABA",active:true};
-const warehouse={id:"6",name:"Almacén",sourceCode:"ALMACEN",establishmentType:"almacen",active:true};
+const warehouse={id:"6",name:"ALM",sourceCode:"ALMACEN",establishmentType:"almacen",active:true};
 const user={email:"admin@example.invalid",role:"superadministrador",name:"Administrador"};
 let campaign={id:"X-NOV-1",name:"Gama nueva · 20% DTO",laboratory:"LAB",
  subtitle:"LAB",range:"Gama nueva",originalOffer:"20% DTO",description:"Oferta",
@@ -30,6 +30,7 @@ await page.route("**/api/**",async route=>{
   modules:{promociones:true},sections:{promociones:true,"promociones-objetivos":true,"seguimiento-global":true},pharmacies:[pharmacy],warehouses:[warehouse],allowedPharmacyIds:[1]};
  else if(path==="/api/tenant/farmacias")response=[pharmacy];
  else if(path==="/api/tenant/establecimientos")response=[pharmacy,warehouse];
+ else if(path==="/api/tenant/promociones/laboratorios")response={items:[{key:"P:42",name:"Laboratorio Ejemplo"},{key:"P:43",name:"Otro laboratorio"}]};
  else if(path==="/api/tenant/promociones")response={promotions:[campaign,...created],deletedIds:[]};
  else if(path==="/api/ventas/seguimiento"){salesRequests++;response={sales:{},totalSales:{}};}
  else if(path==="/api/ventas/objetivos/buscar"){
@@ -42,7 +43,10 @@ await page.route("**/api/**",async route=>{
   response=body.section==="stock"?{stock:{"1":8,...(includeWarehouse?{"6":32}:{})},stockUnavailable:false,stockMissingPharmacyIds:[]}:
    {periods:Object.fromEntries(body.periods.map(p=>[p.id,{"1":14,...(includeWarehouse?{"6":6}:{})}])),
     amounts:Object.fromEntries(body.periods.map(p=>[p.id,{"1":100,...(includeWarehouse?{"6":50}:{})}]))};
- }else if(path==="/api/ventas/detalle")response={lines:[],total:0,items:[],rows:[]};
+ }else if(path==="/api/ventas/detalle"){
+  if(failExtraction){status=503;response={error:"Extracción temporalmente no disponible"};}
+  else response={lines:[],total:0,items:[],rows:[]};
+ }
  else if(path.startsWith("/api/tenant/promociones/")&&method==="PUT"){
   const body=route.request().postDataJSON(),next=body.promotion;
   writes.push(next);
@@ -152,6 +156,7 @@ try{
  await page.getByText("Gama nueva · 20% DTO").first().waitFor({timeout:15000});
  assert.equal(writes.length,2);
  // Simular sin crear campaña no debe guardar ningún objetivo de momento.
+ failExtraction=true;
  await page.goto(BASE+"/promociones/nueva",{waitUntil:"domcontentloaded"});
  await page.getByRole("heading",{name:"Simulador de ventas y objetivos"}).waitFor({timeout:15000});
  assert.equal(new URL(page.url()).searchParams.has("promocion"),false);
@@ -169,6 +174,11 @@ try{
  await warehouseRow.getByText("32",{exact:true}).waitFor();
  await totalRow.getByText("40",{exact:true}).waitFor();
  await totalRow.getByText("20",{exact:true}).first().waitFor();
+ assert.equal((await warehouseRow.locator("th").innerText()).trim(),"Almacén");
+ const retry=page.getByRole("button",{name:"Reintentar extracción"});
+ await retry.waitFor({timeout:20000});
+ failExtraction=false;await retry.click();
+ await page.getByText("0 líneas de venta",{exact:true}).waitFor({timeout:15000});
  assert.equal(await warehouseRow.locator("input").count(),0,"Almacén sin objetivos comerciales");
  assert.match(await totalRow.innerText(),/Total farmacias \+ almacén/);
  await page.getByRole("spinbutton",{name:"Objetivo Abadía"}).fill("53");
@@ -178,6 +188,8 @@ try{
  assert.equal(await page.locator(".fm-promotion-proposal-month").count(),0);
  assert.match(await page.locator(".fm-promotion-proposal").innerText(),/Indica las fechas/);
  await page.getByLabel("Nombre de promoción").fill("Promoción desde simulador");
+ await page.getByRole("combobox",{name:"Laboratorio de la promoción"}).fill("Ejemplo");
+ await page.getByRole("option",{name:"Laboratorio Ejemplo",exact:true}).click();
  await page.getByLabel("Fecha de inicio").fill("2026-11-15");
  await page.getByLabel("Fecha de fin").fill("2026-12-15");
  assert.equal(await page.locator('input[name="proposal-objective-month"]').count(),2);
@@ -192,6 +204,9 @@ try{
  assert.equal(writes.length,3);
  const added=created[0];
  assert.equal(added.name,"Promoción desde simulador");
+ assert.equal(added.laboratoryKey,"P:42");
+ assert.equal(added.laboratory,"Laboratorio Ejemplo");
+ assert.equal(added.subtitle,"Laboratorio Ejemplo");
  assert.equal(added.start,"2026-11-15");assert.equal(added.end,"2026-12-15");
  assert.deepEqual(added.monthlyObjectives["2026-12"].targets,{"1":53});
  assert.equal(added.monthlyObjectives["2026-11"],undefined);
@@ -204,6 +219,22 @@ try{
  assert.equal(await page.getByRole("spinbutton",{name:"Objetivo Abadía"}).inputValue(),"53");
  assert.equal(await page.getByRole("button",{name:/diciembre 2026: Objetivos guardados/i}).count(),1);
  assert.equal(await page.getByRole("button",{name:/noviembre 2026: Sin objetivos asignados/i}).count(),1);
+ await page.goto(BASE+"/promociones",{waitUntil:"domcontentloaded"});
+ await page.getByLabel("Seleccionar mes y año de promociones").fill("2026-11");
+ await page.getByRole("button",{name:"Editar Promoción desde simulador",exact:true}).click();
+ await page.getByRole("heading",{name:"Editar promoción"}).waitFor();
+ const laboratory=page.getByRole("combobox",{name:"Laboratorio de la promoción"});
+ await page.waitForFunction(()=>document.querySelector('input[aria-label="Laboratorio de la promoción"]')?.value==="Laboratorio Ejemplo");
+ await laboratory.fill("Otro");
+ await page.getByRole("option",{name:"Otro laboratorio",exact:true}).click();
+ await page.getByRole("button",{name:"Guardar cambios",exact:true}).click();
+ await page.getByRole("heading",{name:"Editar promoción"}).waitFor({state:"hidden",timeout:15000});
+ assert.equal(writes.length,4);
+ assert.equal(writes[3].laboratoryKey,"P:43");
+ assert.equal(writes[3].laboratory,"Otro laboratorio");
+ await page.getByRole("combobox",{name:"Laboratorio",exact:true}).selectOption({label:"Otro laboratorio"});
+ await page.getByText("Promoción desde simulador",{exact:true}).waitFor();
+ assert.equal(await page.getByText("Gama nueva · 20% DTO",{exact:true}).count(),0);
  assert.deepEqual(errors,[]);
  console.log("OBJETIVOS_MÓVIL_OK: guardado mensual inline sin drawer, confirmación, vuelta al listado, simulación y URL persistente");
 }finally{await browser.close();}

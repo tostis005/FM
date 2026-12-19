@@ -22,11 +22,14 @@ try{
  const sample=candidates[0];if(!sample)throw Error("Sin promoción de muestra con fechas");
  const cns=[...new Set(sample.cns.filter(cn=>typeof cn==="string"&&/^\d{6}$/.test(cn)))];
  if(!cns.length)throw Error("Sin CN de muestra válidos");
- const started=Date.now();
- const data=await readPromotionTicketDetail(pool,context,{start:sample.start,end:sample.end,cns,includeWarehouses:true,limit:25});
- console.log("PROMOTION_TICKETS_OK",JSON.stringify({cnCount:cns.length,lines:data.total,pageRows:data.rows.length,elapsedMs:Date.now()-started,warning:Boolean(data.warning)}));
  const labs=await readUnifiedLaboratoryOptions(pool,context,laboratoryAllowedSites(context));
  if(!labs.length)throw Error("Catálogo maestro vacío");
  console.log("PROMOTION_LABORATORIES_OK",JSON.stringify({laboratoryCount:labs.length}));
+ for(const codes of [cns.slice(0,10),...(cns.length>10?[cns]:[])]){
+  const started=Date.now();
+  console.log("PROMOTION_TICKETS_START",JSON.stringify({cnCount:codes.length,days:Math.round((new Date(sample.end)-new Date(sample.start))/86400000)+1}));
+  const data=await readPromotionTicketDetail(pool,context,{start:sample.start,end:sample.end,cns:codes,includeWarehouses:true,limit:25});
+  console.log("PROMOTION_TICKETS_OK",JSON.stringify({cnCount:codes.length,lines:data.total,pageRows:data.rows.length,elapsedMs:Date.now()-started,warning:Boolean(data.warning)}));
+ }
 }catch(error){console.error("PROMOTION_TICKET_AUDIT_FAILED",error.code||error.name);process.exitCode=1;}
 finally{await pool.end();}

@@ -7,6 +7,10 @@ const options={start:"2026-11-01",end:"2026-11-30",cns:["123456","234567"]};
 test("acota líneas por CN y ERP, autoriza farmacias y obtiene total exacto y página en una consulta",()=>{
  const query=promotionTicketQuery(context,{...options,orderBy:"net",orderDir:"asc",columnFilters:{cn:["123456"],pharmacy:["1"]},offset:25,limit:25},[{cn:"123456",key:"1|ERP"}]);
  assert.match(query.text,/candidate_lines AS MATERIALIZED/);
+ assert.match(query.text,/JOIN article_keys k ON k.pharmacy_id=f.id AND k.article_id=l.article_id/);
+ const large=promotionTicketQuery(context,{...options,plan:"headers"},[]);
+ assert.match(large.text,/scoped_headers AS MATERIALIZED/);
+ assert.match(large.text,/JOIN scoped_headers h ON h.pharmacy_id=l.pharmacy_id/);
  assert.match(query.text,/JOIN LATERAL/);
  assert.match(query.text,/count\(\*\)::int/);
  assert.match(query.text,/ORDER BY "_sort" ASC/);

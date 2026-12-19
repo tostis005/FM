@@ -55,6 +55,7 @@ test("PostgreSQL: resolver artículos ERP y nombre de un almacén autorizado",{
   const options={start:"2026-11-01",end:"2026-11-30",cns:cn,orderBy:"net",orderDir:"desc"};
   const fetchPage=async (patch={},scope=context)=>(await db.query(promotionTicketQuery(scope,{...options,...patch},links))).rows;
   const data=await fetchPage();
+  assert.deepEqual(await fetchPage({plan:"headers"}),data,"Los dos planes devuelven exactamente las mismas líneas");
   assert.equal(data.length,2,"Solo CN de promoción, en la farmacia correcta, con ventas válidas");
   assert.deepEqual(data.map(r=>r._total),[2,2]);
   assert.deepEqual(data.map(r=>r.net),[15,-8]);

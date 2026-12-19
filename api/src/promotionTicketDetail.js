@@ -64,11 +64,43 @@ export function promotionTicketQuery(context,options,articleKeys){
    filters.push(ticketColumns[column]+"::text ILIKE '%' || $"+params.length+" || '%'");
   }
  }
+ // Selección grande: leer cabeceras de las farmacias y fechas por el
+ // índice documental y unir por las tres claves, en vez de decenas de
+ // miles de búsquedas aleatorias de cabeceras por cada línea candidata.
+ const scanHeaders=options.plan==="headers"||(options.plan!=="articles"&&cns.length>=80);
+ const headerFilters=`h.lineas_completas AND NOT h.eliminado_logicamente
+    AND lower(btrim(h.estado)) NOT IN ('anulado','anulada','cancelado','cancelada','void')
+    AND h.fecha >= $1::date AND h.fecha < ($2::date + interval '1 day')
+    AND ($5::text IS NULL OR h.numero_documento::text ILIKE '%' || $5 || '%')`;
+ const headersCTE=scanHeaders?`
+ ), scoped_headers AS MATERIALIZED (
+  SELECT f.id AS pharmacy_id,h.* FROM allowed f JOIN LATERAL (
+   SELECT h.farmacia_codigo,h.sistema_origen,h.documento_id,h.fecha,h.numero_documento,h.empleado_id,h.descuento_global
+   FROM ${schema}.fm_ventas_cabeceras h
+   WHERE upper(btrim(h.farmacia_codigo::text))=f.code AND ${headerFilters}
+   OFFSET 0
+  ) h ON true`:"";
+ const headerJoin=scanHeaders?`JOIN scoped_headers h ON h.pharmacy_id=l.pharmacy_id
+   AND h.farmacia_codigo=l.farmacia_codigo AND h.sistema_origen=l.sistema_origen AND h.documento_id=l.documento_id`:
+  `JOIN LATERAL (
+   SELECT h.fecha,h.numero_documento,h.empleado_id,h.descuento_global
+   FROM ${schema}.fm_ventas_cabeceras h
+   WHERE h.farmacia_codigo=l.farmacia_codigo AND h.sistema_origen=l.sistema_origen AND h.documento_id=l.documento_id
+    AND ${headerFilters}
+   OFFSET 0
+  ) h ON true`;
  const sort='"_sort" '+orderDir.toUpperCase()+' NULLS LAST, "at" DESC, "_site", "saleId" DESC';
  const text=`WITH allowed AS MATERIALIZED (
   SELECT f.id,f.nombre,f.codigo_origen,f.tipo_establecimiento,${pharmacyDataCodeSQL("f")} AS code
   FROM farmetrica.farmacias f WHERE f.cliente_slug=$10 AND f.id=ANY($11::int[])
    AND ($4::integer IS NULL OR f.id=$4)
+ ), article_keys AS MATERIALIZED (
+  SELECT f.id AS pharmacy_id,requested.cn AS article_id
+   FROM allowed f CROSS JOIN unnest($3::text[]) AS requested(cn)
+  UNION
+  SELECT f.id,substring(mapped.key FROM position('|' IN mapped.key)+1)
+   FROM unnest($7::text[]) AS mapped(key)
+    JOIN allowed f ON split_part(mapped.key,'|',1)=f.id::text
  ), candidate_lines AS MATERIALIZED (
   SELECT l.farmacia_codigo,l.sistema_origen,l.documento_id,l.linea_id,
    upper(btrim(l.farmacia_codigo::text)) AS code,btrim(l.articulo_origen_id::text) AS article_id,
@@ -79,24 +111,17 @@ export function promotionTicketQuery(context,options,articleKeys){
   WHERE btrim(l.articulo_origen_id::text)=ANY($9::text[])
    AND NOT l.eliminada_logicamente AND coalesce(l.anulada,false)=false
  ), matched_lines AS MATERIALIZED (
-  SELECT f.id AS pharmacy_id,l.* FROM candidate_lines l JOIN allowed f ON l.code=f.code
-  WHERE (l.article_id=ANY($3::text[]) OR (f.id::text||'|'||l.article_id)=ANY($7::text[]))
-   AND ($6::text IS NULL OR l.article_id=$6 OR (f.id::text||'|'||l.article_id)=ANY($8::text[]))
+  SELECT f.id AS pharmacy_id,l.* FROM candidate_lines l
+  JOIN allowed f ON l.code=f.code
+  JOIN article_keys k ON k.pharmacy_id=f.id AND k.article_id=l.article_id
+  WHERE ($6::text IS NULL OR l.article_id=$6 OR (f.id::text||'|'||l.article_id)=ANY($8::text[]))
+ ${headersCTE}
  ), v AS MATERIALIZED (
   SELECT l.pharmacy_id,concat_ws(chr(31),l.sistema_origen,l.documento_id,l.linea_id) AS origen_id,
    h.fecha,l.article_id AS articulo_id,l.unidades,l.importe,l.precio_unitario,l.descuento_linea,
    h.numero_documento AS numero_ticket,h.empleado_id AS vendedor_id,
    h.descuento_global AS descuento_operacion_documento
-  FROM matched_lines l JOIN LATERAL (
-   SELECT h.fecha,h.numero_documento,h.empleado_id,h.descuento_global
-   FROM ${schema}.fm_ventas_cabeceras h
-   WHERE h.farmacia_codigo=l.farmacia_codigo AND h.sistema_origen=l.sistema_origen AND h.documento_id=l.documento_id
-    AND h.lineas_completas AND NOT h.eliminado_logicamente
-    AND lower(btrim(h.estado)) NOT IN ('anulado','anulada','cancelado','cancelada','void')
-    AND h.fecha >= $1::date AND h.fecha < ($2::date + interval '1 day')
-    AND ($5::text IS NULL OR h.numero_documento::text ILIKE '%' || $5 || '%')
-   OFFSET 0
-  ) h ON true
+  FROM matched_lines l ${headerJoin}
  ), filtered AS MATERIALIZED (
   SELECT f.id::text AS "pharmacyId",f.nombre AS "pharmacyName",f.codigo_origen AS "pharmacyCode",
    v.origen_id::text AS "saleId",v.origen_id::text AS "lineId",v.numero_ticket::text AS "ticket",v.fecha AS "at",
@@ -121,8 +146,8 @@ async function queryTicketPage(pool,query){
  let discard;
  try{
   await db.query("BEGIN READ ONLY");
-  await db.query("SET LOCAL statement_timeout = '45000ms'");
-  const result=await db.query({...query,query_timeout:50000});
+  await db.query("SET LOCAL statement_timeout = '75000ms'");
+  const result=await db.query({...query,query_timeout:80000});
   await db.query("COMMIT");
   return result;
  }catch(error){

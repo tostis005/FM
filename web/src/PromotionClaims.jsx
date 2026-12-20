@@ -166,7 +166,7 @@ export default function PromotionClaims({clientSlug,promotions=[],promotionsRead
      </div>}
      <div className="fm-claim-fields">
       {form.origin==="promotion"&&!editing?<label className="field fm-claim-wide"><span className="field-label">Promoción</span>
-       <select required value={form.promotionId} disabled={!promotionsReady} onChange={e=>{
+       <select aria-label="Promoción" required value={form.promotionId} disabled={!promotionsReady} onChange={e=>{
         const promo=available.find(p=>String(p.id)===e.target.value);resetFile();
         setForm(old=>selectPromotion(old,promo));
        }}><option value="">{promotionsReady?"Selecciona una promoción":"Cargando promociones…"}</option>
@@ -186,7 +186,7 @@ export default function PromotionClaims({clientSlug,promotions=[],promotionsRead
       <label className="field"><span className="field-label">Período desde</span><input type="date" value={form.from} onChange={e=>update("from",e.target.value)}/></label>
       <label className="field"><span className="field-label">Período hasta</span><input type="date" value={form.to} onChange={e=>update("to",e.target.value)}/></label>
       <label className="field"><span className="field-label">Importe a reclamar (€)</span><input required inputMode="decimal" value={form.amount} onChange={e=>update("amount",e.target.value)} placeholder="0,00"/></label>
-      <label className="field"><span className="field-label">Estado</span><select value={form.status} onChange={e=>update("status",e.target.value)}>{Object.entries(CLAIM_STATE_LABELS).map(([id,label])=><option value={id} key={id}>{label}</option>)}</select></label>
+      <label className="field"><span className="field-label">Estado</span><select aria-label="Estado" value={form.status} onChange={e=>update("status",e.target.value)}>{Object.entries(CLAIM_STATE_LABELS).map(([id,label])=><option value={id} key={id}>{label}</option>)}</select></label>
       <label className="field"><span className="field-label">Importe abonado (€)</span><input inputMode="decimal" value={form.paid} readOnly={form.status!=="parcial"} onChange={e=>update("paid",e.target.value)}/></label>
       <div className="field fm-claim-pending"><span className="field-label">Importe pendiente</span><strong>{claimMoney(form.status==="rechazado"?0:Math.max(0,(claimAmountCents(form.amount)||0)-(claimAmountCents(form.paid)||0)))}</strong></div>
       {form.origin==="promotion"&&<p className="fm-claim-hint fm-claim-wide">{suggested!==null&&<>El Excel propone {claimMoney(suggested)} en descuentos teóricos. </>}Confirma o corrige el importe acordado con el laboratorio; el descuento no equivale necesariamente al abono.</p>}

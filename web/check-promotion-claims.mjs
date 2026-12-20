@@ -62,6 +62,7 @@ try {
  assert.equal(writes[0].meta.promotionId,null);
  assert.equal(writes[0].meta.fileName,"factura.pdf");
  await manual.getByRole("button",{name:"Editar"}).click();
+ await page.getByRole("heading",{name:"Editar reclamación"}).waitFor({timeout:15000});
  await page.getByLabel("Estado",{exact:true}).selectOption("parcial");
  await page.getByLabel("Importe abonado (€)",{exact:true}).fill("50");
  await page.getByRole("button",{name:"Guardar reclamación"}).click();
@@ -90,4 +91,4 @@ try {
  assert.equal(records.length,2);
  assert.deepEqual(errors,[]);
  console.log("ABONOS_MOVIL_OK: manual con fichero obligatorio, pago parcial, promoción con datos y Excel generado");
-}finally{await browser.close();}
+}catch(error){console.error("Pantalla:",(await page.locator("body").innerText()).slice(0,4000),"Errores:",errors);throw error;}finally{await browser.close();}

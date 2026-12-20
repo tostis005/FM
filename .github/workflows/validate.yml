@@ -642,6 +642,7 @@ jobs:
             sleep 1
           done
           node ../.github/tests/promotion-history-recovery.mjs
+          node check-promotion-claims.mjs
 
   validar_ahorro_postgresql:
     runs-on: ubuntu-latest

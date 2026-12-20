@@ -82,6 +82,7 @@ export function requestSections(req){
  if(screen&&byId.has(screen))return [screen];
  if(path.startsWith("/api/analytics/ventas/laboratorios"))return ["ventas"];
  if(path.startsWith("/api/analytics/rentabilidad/"))return ["rentabilidad"];
+ if(path.startsWith("/api/tenant/abonos-laboratorio"))return ["seguimiento-global"];
  if(path.startsWith("/api/ventas/objetivos/"))return ["promociones-objetivos"];
  if(path==="/api/ventas/detalle")return ["seguimiento-global","promociones-objetivos"];
  if(path.startsWith("/api/analytics/stock/sin-recepciones"))return ["stock-sin-recepciones"];

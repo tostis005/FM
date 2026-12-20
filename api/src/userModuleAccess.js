@@ -42,6 +42,7 @@ export function requestModules(req){
  if(path.startsWith("/api/analytics/catalogos/proveedores"))
   return ["compras","proveedores"];
  if(path.startsWith("/api/asistente/"))return ["asistente"];
+ if(path.startsWith("/api/tenant/abonos-laboratorio"))return ["promociones"];
  if(path.startsWith("/api/genericos/"))return ["genericos"];
  if(path.startsWith("/api/ventas/sincronizacion"))return ["ventas","dashboard"];
  // Los traspasos salientes son una función de Stock, no del directorio de proveedores.

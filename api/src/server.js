@@ -49,6 +49,7 @@ import {pharmacyDataCodeSQL,pharmacySourceCodeMatchSQL} from "./pharmacyCodes.js
 import {setupPromotionTicketDetail} from "./promotionTicketDetail.js";
 import { setupTenantPromotions } from "./promocionesTenant.js";
 import {setupPromotionLaboratories} from "./promotionLaboratories.js";
+import {setupPromotionClaims} from "./promotionClaims.js";
 import {readUnifiedLaboratoryOptions} from "./unifiedSuppliers.js";
 import {setupPromotionObjectives} from "./promocionesObjetivos.js";
 import {calculatePromotionTracking} from "./promotionTrackingSales.js";
@@ -173,6 +174,7 @@ setupSyncStatus(app,pool,{requireTenant});
 setupPickingList(app,pool,{requireTenant});
 setupTenantPromotions(app,pool,{requireTenantModule});
 setupPromotionLaboratories(app,pool,{requireTenantModule,readLaboratoryOptions:readUnifiedLaboratoryOptions});
+setupPromotionClaims(app,pool,{requireTenantModule,readLaboratoryOptions:readUnifiedLaboratoryOptions});
 setupPromotionObjectives(app,pool,{requireTenantModule});
 setupGenericAnalytics(app,pool,{requireTenantModule});
 setupRealReports(app,pool,{requireTenant});
@@ -479,6 +481,9 @@ try {
   } else {
     console.info("Base de datos inicializada: omitiendo DDL histórico al arrancar la API.");
   }
+  // Migración pequeña e independiente de las tablas de ventas.
+  const claimsTable=await pool.query("SELECT to_regclass('farmetrica.abonos_laboratorio') IS NOT NULL AS ready");
+  if(!claimsTable.rows[0]?.ready)await pool.query(await readFile(new URL("./migrations/077_abonos_laboratorio.sql",import.meta.url),"utf8"));
   // Cambio pequeño en el maestro: columna separada de codigo_origen.
   // Solo ejecutar DDL cuando todavía no existe, sin repetir las migraciones
   // pesadas de ventas en cada arranque.

@@ -1,7 +1,7 @@
 // Security activity, not employee productivity. Never store request bodies,
 // query strings, tokens, IPs, customer/patient data, or exported contents.
 import {USER_SECTIONS} from "./userSectionAccess.js";
-const sections=new Set([...USER_SECTIONS.map(s=>s.id),"ventas-laboratorios","compras-historial","stock-consulta","stock-inmovilizado","rentabilidad-categorias","rentabilidad-detalle-ventas","alertas-inteligentes","resumen-email","farmacias","usuarios","perfiles","familias-maestro","estado","ajustes","ajustes-general","ajustes-compras","ajustes-transferidor","ajustes-genericos","ajustes-picking-list","clientes","fuentes","solicitudes","accesos","auditoria"]);
+const sections=new Set([...USER_SECTIONS.map(s=>s.id),"promociones-abonos","ventas-laboratorios","compras-historial","stock-consulta","stock-inmovilizado","rentabilidad-categorias","rentabilidad-detalle-ventas","alertas-inteligentes","resumen-email","farmacias","usuarios","perfiles","familias-maestro","estado","ajustes","ajustes-general","ajustes-compras","ajustes-transferidor","ajustes-genericos","ajustes-picking-list","clientes","fuentes","solicitudes","accesos","auditoria"]);
 const actions=new Set(["login","page","export_requested","document_download","tariff_download","mutation","denied","audit_read"]);
 export const auditEnabled=ctx=>ctx?.client?.auditEnabled===true&&!ctx.client.demo;
 export const auditCanRead=ctx=>auditEnabled(ctx)&&ctx.auditAccess===true;
@@ -34,7 +34,7 @@ export async function recordAuditLogin(pool,user){
 export function classifyAuditRequest(method,path,status){
  if(!path||path.startsWith("/api/tenant/auditoria")||path.startsWith("/api/auth/"))return null;
  const rules=[
-  [/^\/api\/tenant\/(?:promociones|promociones-objetivos)(?:\/|$)/,"promociones"],
+  [/^\/api\/tenant\/(?:promociones|promociones-objetivos|abonos-laboratorio)(?:\/|$)/,"promociones"],
   [/^\/api\/tenant\/(?:usuarios|perfiles|farmacias)(?:\/|$)/,"usuarios"],
   [/^\/api\/tenant\/(?:proveedores-unificados|proveedor-documento-categorias)(?:\/|$)/,"proveedores"],
   [/^\/api\/analytics\/pedidos(?:\/|$)/,"compras"],

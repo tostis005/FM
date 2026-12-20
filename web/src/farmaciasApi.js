@@ -62,7 +62,7 @@ async function token() {
   }
 }
 
-async function request(path, options = {}) {
+async function request(path, options = {}, responseType="json") {
   // No consultar /api/auth/me antes de cada operación: el servidor comprueba
   // la cookie y los permisos en la propia petición. Entra usa fallback 401.
   const headers = {
@@ -78,6 +78,7 @@ async function request(path, options = {}) {
       ...init, headers: { ...headers, Authorization: `Bearer ${accessToken}` },
     });
   }
+  if(response.ok&&responseType==="blob")return response.blob();
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw Error(data.error || `Error del servidor (${response.status})`);
   return data;
@@ -103,8 +104,9 @@ export const loadPromotionSales = (promotions) => request("/api/ventas/seguimien
   })) }),
 });
 
-export const loadTicketLines = (filters) => request("/api/ventas/detalle", {
+export const loadTicketLines = (filters,clientSlug) => request("/api/ventas/detalle", {
   method: "POST",
+  ...(clientSlug?{headers:{"X-Farmetrica-Cliente":clientSlug}}:{}),
   body: JSON.stringify(filters),
 });
 
@@ -149,3 +151,22 @@ export const saveEstablishmentConfigurationToServer=(id,settings)=>request(
  "/api/tenant/establecimientos/"+encodeURIComponent(id)+"/configuracion",{
  method:"PATCH",body:JSON.stringify(settings)
 });
+
+// Seguimiento de abonos: se reutiliza la sesión y se fija explícitamente el cliente.
+const claimsRoot="/api/tenant/abonos-laboratorio";
+const claimsHeaders=clientSlug=>({"X-Farmetrica-Cliente":clientSlug});
+export const loadPromotionClaims=(clientSlug,signal)=>request(claimsRoot,{signal,headers:claimsHeaders(clientSlug)});
+export const downloadPromotionClaim=(clientSlug,id)=>request(
+ claimsRoot+"/"+encodeURIComponent(id)+"/justificante",{headers:claimsHeaders(clientSlug)},"blob");
+export function savePromotionClaim(clientSlug,claim,file,editing=false){
+ const headers=claimsHeaders(clientSlug);
+ const path=claimsRoot+(editing?"/"+encodeURIComponent(claim.id):"");
+ let body=JSON.stringify(claim);
+ if(file){
+  const metadata=encodeURIComponent(JSON.stringify({...claim,fileName:file.name}));
+  if(metadata.length>6500)throw Error("Las observaciones son demasiado largas para adjuntar el archivo");
+  headers["Content-Type"]="application/octet-stream";
+  headers["X-Claim-Metadata"]=metadata;body=file;
+ }
+ return request(path,{method:editing?"PUT":"POST",headers,body});
+}

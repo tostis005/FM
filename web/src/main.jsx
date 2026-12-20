@@ -53,6 +53,7 @@ import {promotionWarehouses} from "./promotionExtractionScope.js";
 import PromotionLaboratoryField from "./PromotionLaboratoryField.jsx";
 import {promotionLaboratoryName,normalizedPromotionLaboratory,promotionLaboratoryOptions} from "./promotionLaboratories.js";
 const ObjetivosPromociones=React.lazy(()=>import("./ObjetivosPromociones.jsx"));
+const PromotionClaims=React.lazy(()=>import("./PromotionClaims.jsx"));
 const PromotionColorReport=React.lazy(()=>import("./PromotionColorReport.jsx"));
 import ListTable, {ListPagination} from "./ListTable.jsx";
 import {LoadingStatus,SkeletonLine,StartupScreen,KpiValue} from "./LoadingState.jsx";
@@ -254,6 +255,7 @@ const NAV=[
  {id:"informes",label:"Informes",icon:ArrowDownToLine,module:"informes",childOf:"rentabilidad"},
  {id:"promociones",label:"Promociones",icon:Tag,module:"promociones"},
  {id:"promociones-objetivos",label:"Nueva campaña",icon:Plus,module:"promociones",childOf:"promociones"},
+ {id:"promociones-abonos",label:"Abonos",icon:ClipboardList,module:"promociones",childOf:"promociones"},
  {id:"acciones",label:"Trabajo y ahorro",icon:ClipboardList,module:"acciones"},
  {id:"oportunidades-seguimiento",label:"Seguimiento",icon:CheckCircle2,module:"acciones",childOf:"acciones"},
  {id:"alertas",label:"Alertas",icon:Bell,module:"acciones",childOf:"acciones"},
@@ -326,6 +328,7 @@ function pageFromUrl(){
  const path=window.location.pathname.replace(/^\/+|\/+$/g,"");
  if(path==="promociones/seguimiento"||path==="seguimiento"||promotionIdFromUrl())return "seguimiento-global";
  if(path==="promociones/nueva"||path==="promociones/simulador")return "promociones-objetivos";
+ if(path==="promociones/abonos")return "promociones-abonos";
  if(path==="proveedores-maestro"||path==="proveedores-condiciones")return "proveedores";
  if(path==="rentabilidad-productos")return "rentabilidad";
  if(path==="ajustes")return settingsPageFromSearch(window.location.search);
@@ -854,7 +857,8 @@ function App(){
    setPage("seguimiento-global");setSearch("");setMobileMenu(false);return;
   }
   if(!ROUTES.has(id))return;
-  const url=id==="promociones-objetivos"?objectiveEditorUrl(promoId||"",requestedObjectiveMonth):navigationUrl(id);
+  const url=id==="promociones-objetivos"?objectiveEditorUrl(promoId||"",requestedObjectiveMonth):
+    id==="promociones-abonos"&&promoId?navigationUrl(id)+"?promocion="+encodeURIComponent(promoId):navigationUrl(id);
   if(window.location.pathname+window.location.search!==url)window.history.pushState({page:id},"",url);
   setPage(id);setSearch("");setMobileMenu(false);
   if(id==="ajustes"||settingsViewForPage(id))window.dispatchEvent(new Event("fm-settings-navigate"));
@@ -1412,6 +1416,7 @@ function App(){
    if(!topologyAllows(id))return false;
    const item=NAV.find(item=>item.id===id);
    if(id==="seguimiento-global")return canOpenSection(id);
+   if(id==="promociones-abonos")return canManagePromotions&&!tenantContext?.client?.demo&&canOpenSection("seguimiento-global");
    if(!item)return false;
    if(item.super)return sessionUser?.role==="superadministrador";
    if(id==="auditoria")return tenantContext?.client?.auditEnabled===true&&!tenantContext.client.demo&&tenantContext.auditAccess===true;
@@ -1632,11 +1637,20 @@ function App(){
  </section>
 
 </>}
-{page==="seguimiento-global"&&promotionStoreStatus==="connected"&&<>
+{page==="promociones-abonos"&&<PromotionClaims key={tenantContext.client.slug+":"+window.location.search}
+  clientSlug={tenantContext.client.slug} promotions={promotionStoreStatus==="connected"?promos:[]}
+  promotionsReady={promotionStoreStatus==="connected"} promotionError={promotionStoreStatus==="error"}
+  refreshPromotions={()=>void retryPromotions()} pharmacies={pharmacies}
+  warehouses={promotionWarehouses(role,tenantContext.warehouses||[])} timeZone={reportTimeZone}
+  initialPromotionId={new URLSearchParams(window.location.search).get("promocion")||""}
+  canCreate={canCreatePromotions} canEdit={canEditPromotions} canExport={canExportPromotions}/> }
+ {page==="seguimiento-global"&&promotionStoreStatus==="connected"&&<>
  <ReportPageHeader title="Seguimiento" updatedAt={salesLastUpdated}
   period={from&&to&&from<=to?{valid:true,from,to}:null}
   onRefresh={()=>void retryPromotions()} refreshing={promotionStoreStatus==="checking"||salesStatus==="cargando"}
   actions={<div className="campaign-header-actions">
+   {canCreatePromotions&&canAccessPage("promociones-abonos")&&reportSelected.length===1&&reportSelected[0].status!=="Borrador"&&
+     <button className="btn btn-secondary" type="button" onClick={()=>nav("promociones-abonos",reportSelected[0].id)}><Plus size={17}/> Registrar abono</button>}
    <button className="btn btn-secondary" onClick={openReportFilters}><Filter size={17}/>
     Filtrar campañas <span className="report-button-count">{reportSelected.length}</span></button>
    {canExportPromotions&&<label className="fm-lab-seller-option">

@@ -391,6 +391,9 @@ jobs:
           psql_test --single-transaction < api/src/migrations/049_almacen_establecimiento.sql
           psql_test --single-transaction < api/src/migrations/074_nombre_informe_laboratorios.sql
           psql_test --single-transaction < api/src/migrations/075_usuarios_eliminados.sql
+          psql_test --single-transaction < api/src/migrations/077_abonos_laboratorio.sql
+          psql_test --single-transaction < api/src/migrations/077_abonos_laboratorio.sql
+          psql_test < api/src/migrations/test_abonos_laboratorio_fixture.sql
           psql_test --single-transaction < api/src/migrations/065_demo_monofarmacia_y_vistas.sql
           psql_test --single-transaction < api/src/migrations/065_demo_monofarmacia_y_vistas.sql
           psql_test --single-transaction < api/src/migrations/068_almacenes_configurables_demo.sql
@@ -639,6 +642,7 @@ jobs:
             sleep 1
           done
           node ../.github/tests/promotion-history-recovery.mjs
+          node check-promotion-claims.mjs
 
   validar_ahorro_postgresql:
     runs-on: ubuntu-latest

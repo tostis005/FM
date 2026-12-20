@@ -1,0 +1,39 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {normalizeClaimBody,parseClaimUpload,claimFileName} from "./promotionClaimsRules.js";
+const body={id:"4a2d178e-bcfb-4368-8ee8-d91bd9dab205",concept:"Promoción externa",
+ laboratoryKey:"P:21",amountCents:12345,paidCents:0,status:"pendiente",notes:"Factura diciembre",
+ from:"2026-12-01",to:"2026-12-31"};
+const upload=(metadata,bytes=Buffer.from("pdf"))=>({body:bytes,get:()=>encodeURIComponent(JSON.stringify(metadata))});
+test("manual con maestro, importe exacto y justificante obligatorio en alta",()=>{
+ assert.ok(normalizeClaimBody(body));
+ assert.equal(parseClaimUpload({body}),null);
+ const parsed=parseClaimUpload(upload({...body,fileName:"Liquidación.pdf"}));
+ assert.equal(parsed.data.promotionId,null);
+ assert.equal(parsed.data.amountCents,12345);
+ assert.equal(parsed.file.name,"Liquidación.pdf");
+});
+test("reclamación desde promoción tiene identificador y nombre del servidor",()=>{
+ const parsed=parseClaimUpload(upload({...body,concept:"",promotionId:"campaign-1",fileName:"Ventas.xlsx"}));
+ assert.equal(parsed.data.promotionId,"campaign-1");
+});
+test("edición sin re-subir archivo conserva comprobación de revisión",()=>{
+ assert.ok(parseClaimUpload({body:{...body,revision:1}},{editing:true}));
+ assert.equal(parseClaimUpload({body},{editing:true}),null);
+});
+test("rechaza datos incoherentes, estados e importes inválidos",()=>{
+ for(const bad of [{laboratoryKey:"no-lab"},{amountCents:0},{paidCents:1},{amountCents:1.5},
+  {status:"abonado"},{status:"parcial",paidCents:12345},{status:"otro"},
+  {from:"2026-02-31"},{from:"2027-01-01"},{concept:""}])
+  assert.equal(normalizeClaimBody({...body,...bad}),null,JSON.stringify(bad));
+ assert.ok(normalizeClaimBody({...body,status:"abonado",paidCents:12345}));
+ assert.ok(normalizeClaimBody({...body,status:"parcial",paidCents:5000}));
+});
+test("rechaza adjunto vacío, demasiado grande, nombre de ruta y extensiones ejecutables",()=>{
+ for(const fileName of ["../archivo.pdf","bad.exe","bad\n.pdf","foo/archivo.xlsx",""]){
+  assert.equal(claimFileName(fileName),null);
+  assert.equal(parseClaimUpload(upload({...body,fileName})),null);
+ }
+ assert.equal(parseClaimUpload(upload({...body,fileName:"archivo.pdf"},Buffer.alloc(0))),null);
+ assert.equal(parseClaimUpload(upload({...body,fileName:"archivo.pdf"},Buffer.alloc(15*1024*1024+1))),null);
+});

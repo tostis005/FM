@@ -13,7 +13,7 @@ export const NAVIGATION_GROUPS=[
  {id:"proveedores",label:"Proveedores",tabs:[["proveedores","Proveedores"]]},
  {id:"genericos",label:"Genéricos",tabs:[["genericos","Genéricos"]]},
  {id:"rentabilidad",label:"Rentabilidad",tabs:[["rentabilidad","Resumen"],["rentabilidad-categorias","Productos y categorías"],["rentabilidad-detalle-ventas","Detalle de ventas"],["rentabilidad-segmentos","Por familia"],["informes","Informes"]]},
- {id:"promociones",label:"Promociones",tabs:[["promociones","Promociones"],["seguimiento-global","Seguimiento"],["promociones-objetivos","Nueva campaña"]]},
+ {id:"promociones",label:"Promociones",tabs:[["promociones","Promociones"],["seguimiento-global","Seguimiento"],["promociones-abonos","Abonos"],["promociones-objetivos","Nueva campaña"]]},
  {id:"acciones",label:"Trabajo y ahorro",tabs:[["acciones","Oportunidades"],["mi-trabajo","Mis tareas"],["alertas","Alertas"],["rentabilidad-retorno","Ahorro verificado"],["resumen-email","Correos"],["alertas-inteligentes","Alertas inteligentes"]]},
  {id:"auditoria",label:"Auditoría",tabs:[["auditoria","Auditoría"]]},
  {id:"configuracion",label:"Configuración",tabs:[["farmacias","Farmacias"],["usuarios","Usuarios"],["perfiles","Perfiles"],["familias-maestro","Maestro de familias"],["estado","Estado"],["ajustes","Ajustes"],["ajustes-general","General"],["ajustes-compras","Ajustes de compras"],["ajustes-transferidor","Ajustes del transferidor"],["ajustes-genericos","Política de precios"],["ajustes-picking-list","Ajustes Picking List"]]},
@@ -35,5 +35,5 @@ export function settingsViewForPage(page){const view=page.startsWith("ajustes-")
 export function settingsPageFromSearch(search){const section=readSettingsSection(search);return section?"ajustes-"+section:"ajustes";}
 export function navigationUrl(page){
  const settings=settingsViewForPage(page);
- return settings?settingsSectionUrl(settings):page==="seguimiento-global"?"/promociones/seguimiento":page==="promociones-objetivos"?"/promociones/nueva":"/"+page;
+ return settings?settingsSectionUrl(settings):page==="seguimiento-global"?"/promociones/seguimiento":page==="promociones-objetivos"?"/promociones/nueva":page==="promociones-abonos"?"/promociones/abonos":"/"+page;
 }

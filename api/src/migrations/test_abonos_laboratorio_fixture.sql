@@ -1,0 +1,41 @@
+-- Solo CI: comprobar que el alta manual, el vínculo a una campaña y el pago
+-- parcial se persisten; ninguna de las filas de prueba queda guardada.
+BEGIN;
+DO $$
+DECLARE
+ claim_id uuid := '8c6a4665-1969-47ea-98e9-453a1fabc001';
+ linked_id uuid := '8c6a4665-1969-47ea-98e9-453a1fabc002';
+BEGIN
+ INSERT INTO farmetrica.abonos_laboratorio
+ (cliente_slug,id,concepto,laboratorio_clave,laboratorio_nombre,importe_centimos,
+  archivo_nombre,archivo,creado_por,actualizado_por)
+ VALUES('ampedia',claim_id,'Promo externa','P:1','Laboratorio prueba',12345,'prueba.pdf',
+  convert_to('justificante','UTF8'),'ci','ci');
+ INSERT INTO farmetrica.abonos_laboratorio
+ (cliente_slug,id,promocion_id,concepto,laboratorio_clave,laboratorio_nombre,importe_centimos,
+  archivo_nombre,archivo,creado_por,actualizado_por)
+ VALUES('ampedia',linked_id,'promocion-ci','Promo del catálogo','P:1','Laboratorio prueba',5000,
+  'prueba.xlsx',convert_to('excel','UTF8'),'ci','ci');
+ UPDATE farmetrica.abonos_laboratorio SET estado='parcial',abonado_centimos=4500,revision=revision+1
+ WHERE cliente_slug='ampedia' AND id=claim_id;
+ IF NOT EXISTS(SELECT 1 FROM farmetrica.abonos_laboratorio WHERE cliente_slug='ampedia' AND id=claim_id
+   AND estado='parcial' AND importe_centimos-abonado_centimos=7845 AND revision=2
+   AND archivo=convert_to('justificante','UTF8') AND promocion_id IS NULL) THEN
+  RAISE EXCEPTION 'No se conservan importe, pago parcial y justificante del abono';
+ END IF;
+ IF NOT EXISTS(SELECT 1 FROM farmetrica.abonos_laboratorio WHERE cliente_slug='ampedia' AND id=linked_id
+   AND promocion_id='promocion-ci') THEN
+  RAISE EXCEPTION 'No se conserva el origen de la promoción';
+ END IF;
+ BEGIN
+  UPDATE farmetrica.abonos_laboratorio SET estado='abonado' WHERE cliente_slug='ampedia' AND id=claim_id;
+  RAISE EXCEPTION 'Se aceptó un estado de abono completo con pago parcial';
+ EXCEPTION WHEN check_violation THEN NULL;
+ END;
+ BEGIN
+  UPDATE farmetrica.abonos_laboratorio SET archivo=''::bytea WHERE cliente_slug='ampedia' AND id=claim_id;
+  RAISE EXCEPTION 'Se aceptó un justificante vacío';
+ EXCEPTION WHEN check_violation THEN NULL;
+ END;
+END $$;
+ROLLBACK;

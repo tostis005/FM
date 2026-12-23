@@ -1,6 +1,21 @@
 export const CLAIM_STATE_LABELS={
- pendiente:"Pendiente de reclamar",reclamado:"Reclamado",parcial:"Abonado parcialmente",abonado:"Abonado",rechazado:"Rechazado"
+ pendiente:"Pendiente de envío",reclamado:"Pendiente de abono",parcial:"Abonado parcialmente",abonado:"Abonado",rechazado:"Rechazado"
 };
+export const CLAIM_METHOD_LABELS={cuenta:"Abono en cuenta",producto:"Abono en producto",factura:"Descuento en factura",otro:"Otro"};
+// La promoción ya es un registro persistente. Mostrar su seguimiento antes de
+// materializar el expediente evita altas masivas y duplicar importes históricos.
+export function claimTrackingRows(rows,promotions){
+ const existing=new Set(rows.filter(r=>r.promotionId).map(r=>String(r.promotionId)));
+ const automatic=promotions.filter(p=>p.id!=null&&!existing.has(String(p.id))).map(p=>({
+  id:"promotion:"+p.id,promotionId:String(p.id),concept:p.name,
+  laboratory:p.laboratory||p.subtitle||"",from:p.start||"",to:p.end||"",
+  status:"pendiente",amountCents:null,paidCents:0,automatic:true,
+  canRegister:p.managerCanEdit!==false&&["Activa","Finalizada"].includes(p.status),
+  updatedAt:p.updatedAt||p.start||""
+ }));
+ return [...rows,...automatic];
+}
+export const paymentCents=payments=>(payments||[]).reduce((sum,p)=>sum+p.amountCents,0);
 export const CLAIM_MAX_BYTES=15*1024*1024;
 export const CLAIM_FILE_ACCEPT=".pdf,.xlsx,.xls,.csv,.zip,.png,.jpg,.jpeg,.docx,.txt";
 export function claimAmountCents(value){
@@ -32,6 +47,11 @@ export function validateClaimForm(form,file,editing=false){
  if(form.status==="abonado"?paid!==amount:form.status==="parcial"?paid<=0||paid>=amount:paid!==0)
   return "Revisa el estado y el importe abonado.";
  if(!editing&&!file)return "Adjunta un justificante de la reclamación.";
+ if(form.payments){
+  if(form.status==="reclamado"&&!form.sentOn&&!form.legacySent)return "Indica la fecha de envío al laboratorio.";
+  if(form.status==="pendiente"&&form.sentOn)return "Cambia el estado a pendiente de abono para registrar el envío.";
+  if(form.payments.slice(form.savedPaymentCount||0).some(p=>!form.sentOn||p.date<form.sentOn))return "Indica una fecha de envío anterior o igual a los abonos.";
+ }
  if(file&&(!file.size||file.size>CLAIM_MAX_BYTES||
     !/\.(pdf|xlsx|xls|csv|zip|png|jpe?g|docx|txt)$/i.test(file.name)))
   return "Selecciona un archivo permitido de hasta 15 MB.";

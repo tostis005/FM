@@ -11,17 +11,18 @@ test("alta, modificación, justificante, separación por cliente y permisos",asy
  const app=express(),records=new Map(),labReads=[];
  app.use(express.json({limit:"1mb"}));
  const pool={async query(sql,v){
+  if(sql.startsWith("SELECT id FROM farmetrica.abonos_laboratorio"))return {rows:[...records.values()].filter(r=>r.slug===v[0]&&r.row.promotionId===v[1]).map(r=>({id:r.row.id}))};
   if(sql.includes(".fm_promociones"))return {rows:v[0]==="P1"?[{documento:{name:"Campaña del catálogo",status:"Activa",targets:{"1":10}}}]:[]};
   if(sql.startsWith("INSERT INTO farmetrica.abonos_laboratorio")){
    const k=v[0]+v[1];if(records.has(k))return {rows:[]};
    const row={id:v[1],promotionId:v[2],concept:v[3],laboratoryKey:v[4],laboratory:v[5],
-    from:v[6],to:v[7],amountCents:v[8],paidCents:v[9],status:v[10],notes:v[11],fileName:v[12],fileSize:v[13].length,revision:1};
+    from:v[6],to:v[7],amountCents:v[8],paidCents:v[9],status:v[10],notes:v[11],fileName:v[12],fileSize:v[13].length,revision:1,sentOn:v[15],payments:JSON.parse(v[16])};
    records.set(k,{row,bytes:v[13],slug:v[0]});return {rows:[row]};
   }
   if(sql.startsWith("UPDATE farmetrica.abonos_laboratorio")){
    const entry=records.get(v[0]+v[1]);if(!entry||entry.row.revision!==v[14])return {rows:[]};
    Object.assign(entry.row,{concept:v[2],laboratoryKey:v[3],laboratory:v[4],from:v[5],to:v[6],amountCents:v[7],
-    paidCents:v[8],status:v[9],notes:v[10],revision:v[14]+1});
+    paidCents:v[8],status:v[9],notes:v[10],revision:v[14]+1,sentOn:v[15]??entry.row.sentOn,payments:v[16]?JSON.parse(v[16]):entry.row.payments});
    return {rows:[entry.row]};
   }
   if(sql.includes("SELECT archivo_nombre,archivo")) {
@@ -66,9 +67,14 @@ test("alta, modificación, justificante, separación por cliente y permisos",asy
  response=await create({...metadata,id:"5a2d178e-bcfb-4368-8ee8-d91bd9dab205",promotionId:"P1",concept:"No confiar en cliente"});
  assert.equal(response.status,201);assert.equal((await response.json()).item.concept,"Campaña del catálogo");
  response=await call("/"+id,{method:"PUT",headers:{"Content-Type":"application/json"},
-  body:JSON.stringify({...metadata,revision:1,status:"parcial",paidCents:5000})});
+  body:JSON.stringify({...metadata,revision:1,status:"parcial",paidCents:5000,sentOn:"2026-12-10",payments:[{date:"2026-12-15",method:"cuenta",amountCents:5000}]})});
  assert.equal(response.status,200);assert.equal((await response.json()).item.paidCents,5000);
  response=await call("/"+id,{method:"PUT",headers:{"Content-Type":"application/json"},
-  body:JSON.stringify({...metadata,revision:1,status:"abonado",paidCents:12500})});
+  body:JSON.stringify({...metadata,revision:1,status:"abonado",paidCents:12500,sentOn:"2026-12-10",payments:[{date:"2026-12-15",method:"cuenta",amountCents:5000},{date:"2026-12-16",method:"producto",amountCents:7500}]})});
+ assert.equal(response.status,409);
+ response=await call("/"+id,{method:"PUT",headers:{"Content-Type":"application/json"},
+  body:JSON.stringify({...metadata,revision:2,status:"abonado",paidCents:12500,sentOn:"2026-12-10",payments:[{date:"2026-12-15",method:"cuenta",amountCents:5000},{date:"2026-12-16",method:"producto",amountCents:7500}]})});
+ assert.equal(response.status,200);assert.equal((await response.json()).item.payments.length,2);
+ response=await create({...metadata,id:"6a2d178e-bcfb-4368-8ee8-d91bd9dab205",promotionId:"P1"});
  assert.equal(response.status,409);
 });

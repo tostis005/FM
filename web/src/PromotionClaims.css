@@ -23,3 +23,5 @@
 .fm-claim-rechazado{background:#f9e3e3;color:#9e3b3b}
 .fm-claim-download{white-space:nowrap}
 @media(max-width:650px){.fm-claim-totals,.fm-claim-fields{grid-template-columns:1fr}.fm-claim-form{padding:14px}.fm-claim-actions>.btn{flex:1}}
+
+.fm-claim-payment-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--border,#d9e3e7)}

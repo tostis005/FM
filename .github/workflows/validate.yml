@@ -392,7 +392,9 @@ jobs:
           psql_test --single-transaction < api/src/migrations/074_nombre_informe_laboratorios.sql
           psql_test --single-transaction < api/src/migrations/075_usuarios_eliminados.sql
           psql_test --single-transaction < api/src/migrations/077_abonos_laboratorio.sql
+          psql_test --single-transaction < api/src/migrations/078_abonos_fechas_pagos.sql
           psql_test --single-transaction < api/src/migrations/077_abonos_laboratorio.sql
+          psql_test --single-transaction < api/src/migrations/078_abonos_fechas_pagos.sql
           psql_test < api/src/migrations/test_abonos_laboratorio_fixture.sql
           psql_test --single-transaction < api/src/migrations/065_demo_monofarmacia_y_vistas.sql
           psql_test --single-transaction < api/src/migrations/065_demo_monofarmacia_y_vistas.sql

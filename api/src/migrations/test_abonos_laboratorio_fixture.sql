@@ -27,6 +27,12 @@ BEGIN
    AND promocion_id='promocion-ci') THEN
   RAISE EXCEPTION 'No se conserva el origen de la promoción';
  END IF;
+ UPDATE farmetrica.abonos_laboratorio SET fecha_envio='2026-12-10',pagos='[{"date":"2026-12-15","method":"cuenta","amountCents":2000},{"date":"2026-12-16","method":"producto","amountCents":2500}]'::jsonb
+ WHERE cliente_slug='ampedia' AND id=claim_id;
+ IF NOT EXISTS(SELECT 1 FROM farmetrica.abonos_laboratorio WHERE cliente_slug='ampedia' AND id=claim_id
+   AND fecha_envio='2026-12-10' AND jsonb_array_length(pagos)=2 AND abonado_centimos=4500) THEN
+  RAISE EXCEPTION 'No se conservan fecha y abonos parciales';
+ END IF;
  BEGIN
   UPDATE farmetrica.abonos_laboratorio SET estado='abonado' WHERE cliente_slug='ampedia' AND id=claim_id;
   RAISE EXCEPTION 'Se aceptó un estado de abono completo con pago parcial';

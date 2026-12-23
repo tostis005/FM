@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {normalizeClaimBody,parseClaimUpload,claimFileName} from "./promotionClaimsRules.js";
+import {normalizeClaimBody,parseClaimUpload,claimFileName,claimPaymentsValid} from "./promotionClaimsRules.js";
 const body={id:"4a2d178e-bcfb-4368-8ee8-d91bd9dab205",concept:"Promoción externa",
  laboratoryKey:"P:21",amountCents:12345,paidCents:0,status:"pendiente",notes:"Factura diciembre",
  from:"2026-12-01",to:"2026-12-31"};
@@ -36,4 +36,18 @@ test("rechaza adjunto vacío, demasiado grande, nombre de ruta y extensiones eje
  }
  assert.equal(parseClaimUpload(upload({...body,fileName:"archivo.pdf"},Buffer.alloc(0))),null);
  assert.equal(parseClaimUpload(upload({...body,fileName:"archivo.pdf"},Buffer.alloc(15*1024*1024+1))),null);
+});
+
+test("abonos nuevos requieren fecha, método, importe y preservan el histórico",()=>{
+ const a={date:"2026-12-15",method:"cuenta",amountCents:5000};
+ const b={date:"2026-12-18",method:"producto",amountCents:7345};
+ const normalized=normalizeClaimBody({...body,status:"parcial",paidCents:5000,sentOn:"2026-12-12",payments:[a]});
+ assert.ok(claimPaymentsValid(normalized));
+ assert.equal(claimPaymentsValid({...normalized,sentOn:null}),false);
+ assert.equal(claimPaymentsValid({...normalized,paidCents:6000}),false);
+ const stored={paidCents:5000,sentOn:"2026-12-12",payments:[a]};
+ assert.ok(claimPaymentsValid({...normalized,status:"abonado",paidCents:12345,payments:[a,b]},stored));
+ assert.equal(claimPaymentsValid({...normalized,status:"abonado",paidCents:12345,payments:[{...a,method:"otro"},b]},stored),false);
+ assert.equal(normalizeClaimBody({...body,payments:[{...a,method:"invalid"}]}),null);
+ assert.ok(claimPaymentsValid({...normalized,status:"parcial",paidCents:5000,payments:[],sentOn:null},{paidCents:5000,payments:[]}));
 });

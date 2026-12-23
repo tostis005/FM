@@ -45,6 +45,8 @@ await page.route("**/api/**",async route=>{
 try {
  await page.goto(BASE+"/promociones/abonos",{waitUntil:"domcontentloaded"});
  await page.getByRole("heading",{name:"Seguimiento de abonos"}).waitFor({timeout:20000});
+ await page.locator("tbody tr").filter({hasText:"Campaña del catálogo"}).first().waitFor({timeout:15000});
+ await page.getByRole("button",{name:"Registrar envío"}).waitFor();
  await page.getByRole("button",{name:"Nueva reclamación manual"}).click();
  await page.getByLabel("Concepto",{exact:true}).fill("Promo manual");
  const laboratory=page.getByRole("combobox",{name:"Laboratorio de la reclamación"});
@@ -63,12 +65,16 @@ try {
  assert.equal(writes[0].meta.fileName,"factura.pdf");
  await manual.getByRole("button",{name:"Editar"}).click();
  await page.getByRole("heading",{name:"Editar reclamación"}).waitFor({timeout:15000});
- await page.getByLabel("Estado",{exact:true}).selectOption("parcial");
- await page.getByLabel("Importe abonado (€)",{exact:true}).fill("50");
+ await page.getByLabel("Fecha de envío al laboratorio",{exact:true}).fill("2026-12-10");
+ await page.getByLabel("Fecha de abono",{exact:true}).fill("2026-12-15");
+ await page.getByLabel("Nuevo abono (€)",{exact:true}).fill("50");
+ await page.getByRole("button",{name:"Añadir abono"}).click();
  await page.getByRole("button",{name:"Guardar reclamación"}).click();
  await manual.waitFor({timeout:15000});
  assert.equal(writes[1].meta.paidCents,5000);
  assert.equal(writes[1].method,"PUT");
+ assert.equal(writes[1].meta.sentOn,"2026-12-10");
+ assert.deepEqual(writes[1].meta.payments,[{date:"2026-12-15",method:"cuenta",amountCents:5000}]);
 
  // Entrada desde una promoción. El maestro, período y concepto se
  // recuperan automáticamente y el Excel se usa como justificante.
@@ -84,7 +90,7 @@ try {
  // Se puede ajustar el importe al acuerdo comercial.
  await page.getByLabel("Importe a reclamar (€)",{exact:true}).fill("3,50");
  await page.getByRole("button",{name:"Guardar reclamación"}).click();
- await page.locator("tbody tr").filter({hasText:"Campaña del catálogo"}).first().waitFor({timeout:15000});
+ await page.locator("tbody tr").filter({hasText:"Campaña del catálogo"}).getByRole("button",{name:"Editar"}).waitFor({timeout:15000});
  assert.equal(writes[2].meta.promotionId,"PROMO-1");
  assert.equal(writes[2].meta.amountCents,350);
  assert.match(writes[2].meta.fileName,/promociones_aplicadas_laboratorio\.xlsx$/);

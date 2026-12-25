@@ -52,9 +52,9 @@ async function visual({target,scope,name,page,format}){
   if(logo){const img=logo.cloneNode();img.style.cssText="max-width:145px;height:38px;object-fit:contain";header.append(img)}
   const title=doc.createElement("h2");title.textContent=scope.client+" · "+name;header.append(title);
   const info=doc.createElement("p");info.textContent=[...new Set(filters)].join(" · ");header.append(info);
-  copy.querySelectorAll('nav,.fm-export-table-row,.fm-breadcrumbs,.section-tabs,.fm-export,.fm-table-toolbar,.list-pagination,.table-scroll-hint,.smart-filter-row,.fm-unified-filter,.fm-so-controls,.recharts-tooltip-wrapper,[role=tablist],.goal-accordion-actions,.list-options,script,iframe,input,select,textarea,[hidden]').forEach(x=>x.remove());
+  copy.querySelectorAll('nav,.fm-export-caption,.fm-export-table-row,.fm-breadcrumbs,.section-tabs,.fm-export,.fm-table-toolbar,.list-pagination,.table-scroll-hint,.smart-filter-row,.fm-unified-filter,.fm-so-controls,.recharts-tooltip-wrapper,[role=tablist],.goal-accordion-actions,.list-options,script,iframe,input,select,textarea,[hidden]').forEach(x=>x.remove());
   copy.querySelectorAll("button").forEach(x=>{
-   if(x.closest("th")||x.matches(".fm-profit-bar")||x.matches(".fm-sl-family-bar")||x.querySelector(".fm-so-track")||x.closest(".goal-campaign-list")){
+   if(x.closest("td")&&!x.matches(".btn,.icon-btn")||x.closest("th")||x.matches(".fm-profit-bar")||x.matches(".fm-sl-family-bar")||x.querySelector(".fm-so-track")||x.closest(".goal-campaign-list")){
     const span=doc.createElement("div");span.className=x.className;span.append(...x.childNodes);x.replaceWith(span);
    }else x.remove();
   });
@@ -63,6 +63,9 @@ async function visual({target,scope,name,page,format}){
   for(const el of copy.querySelectorAll("*")){
    const style=win.getComputedStyle(el);
    if(/auto|scroll/.test(style.overflowX+style.overflowY)){el.style.setProperty("overflow","visible","important");el.style.maxHeight="none";el.style.height="auto"}
+  }
+  for(const grid of copy.querySelectorAll(".fm-so-grid,.fm-sl-charts,.fm-profit-grid")){
+   if(grid.scrollWidth>grid.clientWidth)grid.style.setProperty("display","block","important");
   }
   const width=Math.max(doc.body.scrollWidth,doc.documentElement.scrollWidth)+10;
   if(format!=="PNG"){

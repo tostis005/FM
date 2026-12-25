@@ -1,3 +1,4 @@
+import {ReportExport} from "./ReportExport.jsx";
 import {numberFormatES} from "./localeES.js";
 import React,{useEffect,useMemo,useRef,useState} from "react";
 import {Download,Save,AlertTriangle,MessageSquareText} from "lucide-react";
@@ -641,6 +642,10 @@ export default function LaboratoryOrderPanel({clientSlug,pharmacies=[],warehouse
      </div>}
     <div className="fm-lab-order-lower" aria-busy={metricsLoading}>
     <div className="fm-lab-order-summary">
+     <ReportExport kind="table" name={labName} disabled={loading||!tableVisibleRows.length} data={()=>{
+      const all=mergeOrderRows();
+      return laboratoryExcelRows(tableGroups.flatMap(group=>group.rows.map(row=>({row,line:orderLineFor(row,tab,ids,all)}))),chosen,tab,globalComment);
+     }}/>
      {(!loading||data.rows?.length>0)&&<span className="fm-lab-order-article-count"><strong>{tableVisibleRows.length}</strong> artículos{tableVisibleRows.length!==currentRows.length?" de "+currentRows.length+" del catálogo":""}</span>}
      <span title="Stock de las farmacias seleccionadas; las existencias sin dato cuentan como cero">
       <strong>{loading?"Calculando…":stockAvailable?fmt(stockTotals.pharmacyStock):"Sin datos"}</strong> stock farmacias

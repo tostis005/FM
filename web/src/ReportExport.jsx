@@ -34,6 +34,7 @@ export function ReportExport({name,data,kind="chart",disabled=false,remote,color
      }
     }
     const chunk=latest.current.data();
+    if(cancel.current||!button.current)throw Error('Exportación cancelada');
     if(latest.current.remote.total!==first.total||chunk.length-1!==Math.min(first.pageSize,first.total-rows.length+(n>1?1:0)))throw Error("Resultados incompletos. Actualiza la consulta.");
     for(const row of chunk.slice(n===1?0:1))rows.push(row);
    }
@@ -81,4 +82,17 @@ export async function reportPages(path,client,params){
   if(total!=null?all.length===total:!body.hasMore)return all;
   if(!body.rows.length||all.length>total)throw Error("No se han podido recuperar todas las filas.");
  }
+}
+
+export function TableDownload({name}){
+ const ref=useRef();
+ const scope=useContext(ExportScope);
+ if(!scope)return null;
+ return <caption ref={ref} className="fm-export-caption"><ReportExport name={name} kind="table" data={()=>{
+  const table=ref.current.closest("table");
+  return [...table.rows].filter(row=>!row.matches(".smart-filter-row,[aria-hidden=true]")).map(row=>[...row.cells].flatMap(cell=>{
+   const field=cell.querySelector("input:not([type=hidden]):not([type=password]),select");
+   return [field?.selectedOptions?.[0]?.text??field?.value??cell.innerText,...Array(cell.colSpan-1).fill("")];
+  }));
+ }}/></caption>
 }

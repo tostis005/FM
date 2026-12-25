@@ -1,3 +1,4 @@
+import {TableDownload} from "./ReportExport.jsx";
 import {numberFormatES} from "./localeES.js";
 import React,{useEffect,useMemo,useState} from "react";
 import {ShoppingCart,Download,Save,ChevronDown,AlertTriangle} from "lucide-react";
@@ -266,7 +267,7 @@ function LegacyPurchasePlanner({clientSlug,pharmacies=[],canEdit=false,onCreated
        <span>Propuesta del grupo: <b>{g.suggested==null?"Sin cálculo":whole(g.suggested)+" uds."}</b></span>
       </div>
       <HorizontalTableScroll className="fm-planner-table-scroll" label="detalle del preparador">
-       <table className="fm-planner-breakdown">
+       <table className="fm-planner-breakdown"><TableDownload name="Detalle por farmacia"/>
         <thead><tr><th>Farmacia</th><th>Ventas período</th><th>3 meses</th>
          <th>12 meses</th><th>Stock</th><th>Recomendado</th>
          <th>Unidades a pedir</th><th>Laboratorio / PUC</th><th>CN a comprar</th></tr></thead>

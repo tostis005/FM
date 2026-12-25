@@ -10,3 +10,4 @@
 .fm-export-dialog button:first-child{justify-self:end;padding:4px}.fm-export-dialog button:hover{background:#d9efe8}.fm-export-dialog [role=alert]{color:#a63728}
 @media print{.fm-export,.fm-export-mask,.sidebar,.topbar,.fm-breadcrumbs,.list-pagination,nav,.fm-table-toolbar,.section-tabs{display:none!important}}
 .fm-export-table-row:not(:has(button)){display:none}.fm-export-table-row th{text-align:left!important;position:static!important}
+.fm-export-caption{text-align:left;caption-side:top}.fm-export{font:inherit;font-size:13px;font-weight:600}

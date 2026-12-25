@@ -1,3 +1,4 @@
+import {TableDownload} from "./ReportExport.jsx";
 import {numberFormatES} from "./localeES.js";
 import React,{useEffect,useMemo,useRef,useState} from "react";
 import {Download,FileSpreadsheet,Save,Search,ShoppingCart,Upload,RefreshCcw,Settings2} from "lucide-react";
@@ -645,7 +646,7 @@ export default function GenericosComparador({clientSlug,pharmacies=[],canEdit=fa
    {target&&originBreakdown.length>0&&<div className="fm-gof-origin-breakdown">
     <h3>Ahorro por CN de origen hacia {target.name} · {target.selected.cn}</h3>
     <p className="fm-gof-hint">Compara la columna al 100 % con Ventas por laboratorio para el mismo CN de origen, destino, período y farmacias. Un importe negativo indica mayor coste.</p>
-    <div className="fm-gof-scroll"><table className="fm-gof-table">
+    <div className="fm-gof-scroll"><table className="fm-gof-table"><TableDownload name="Comparativa de genéricos"/>
      <thead><tr><th>Laboratorio de origen</th><th>CN origen</th><th>Uds. vendidas positivas netas</th><th>Uds. comparadas</th><th>PUC neto origen</th><th>Referencia de precio</th><th>PUC neto destino</th><th>Ahorro al 100 %</th><th>Ahorro al {percent(redirectPercent)}</th></tr></thead>
      <tbody>{originBreakdown.map(row=><tr key={row.cn}>
       <td>{row.laboratory}</td><td>{row.cn}</td><td className="fm-gof-num">{integers(row.units)}</td><td className="fm-gof-num">{integers(row.comparableUnits)}</td>

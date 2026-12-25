@@ -1451,7 +1451,7 @@ function App(){
     try{localStorage.setItem("fm_active_tenant",slug);window.location.reload();}
     catch{setAuthError("Permite el almacenamiento del navegador para cambiar de cliente.");}
   }}/>;
- const exportModule=page==="seguimiento-global"?"promociones":NAV.find(n=>n.id===page)?.module;
+ const exportModule=page==="auditoria"?"auditoria":page==="seguimiento-global"?"promociones":NAV.find(n=>n.id===page)?.module;
  const exportPermissions=tenantContext.profile?.permissions??tenantContext.profilePermissions;
  const exportScope=allowed&&exportModule&&["dashboard","ventas","compras","reposicion","stock","proveedores","genericos","rentabilidad","informes","promociones","acciones","auditoria"].includes(exportModule)&&
   (role==="superadministrador"||exportPermissions==null||exportPermissions[exportModule]?.includes("exportar"))?{page,client:tenantContext.client.name||tenantContext.client.slug}:null;

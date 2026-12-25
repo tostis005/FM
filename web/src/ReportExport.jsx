@@ -64,3 +64,21 @@ export function ReportExport({name,data,kind="chart",disabled=false,remote,color
  {progress&&<span role="status">{progress}</span>}{progress.startsWith("Recuperando")&&<button type="button" onClick={()=>cancel.current=true}>Cancelar</button>}
  {error&&<span role="alert">{error}</span>}</div></div>,document.body)}</>;
 }
+
+export async function reportPages(path,client,params){
+ const all=[],query=new URLSearchParams(params);
+ let total;
+ for(let page=1;;page++){
+  query.set("pagina",String(page));
+  const response=await fetch(path+"?"+query,{credentials:"same-origin",cache:"no-store",headers:{"X-Farmetrica-Cliente":client},signal:AbortSignal.timeout(120000)});
+  const body=await response.json();
+  if(!response.ok||!Array.isArray(body.rows))throw Error(body.error||"No se han podido descargar los datos");
+  if(body.total!=null){
+   if(total!=null&&total!==Number(body.total))throw Error("Han cambiado los resultados. Actualiza el informe.");
+   total=Number(body.total);
+  }
+  all.push(...body.rows);
+  if(total!=null?all.length===total:!body.hasMore)return all;
+  if(!body.rows.length||all.length>total)throw Error("No se han podido recuperar todas las filas.");
+ }
+}

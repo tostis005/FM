@@ -25,7 +25,7 @@ export function ColumnTableHead({table,grouped=false}){
  const values=c=>(source||[]).flatMap(r=>c.filterValues?.(r)||[c.value(r)]);
  const options=c=>[...new Set(values(c))];
  const mode=c=>c.disabled||c.searchable===false||typeof c.value!=="function"?"none":filterModeForColumn({label:c.label,declared:c.filterMode,values:values(c)});
- return <thead className="fm-column-head"><tr className="fm-export-table-row"><th colSpan={columns.length}><ReportExport kind="table" name="Resultados" disabled={!table.rows?.length} data={()=>[fields.map(label),...table.rows.map(r=>fields.map(c=>c.exportValue?c.exportValue(r):c.value(r)))]}/></th></tr>
+ return <thead className="fm-column-head"><tr className="fm-export-table-row"><th colSpan={columns.length}><ReportExport kind="table" name="Resultados" disabled={!table.rows?.length} data={async()=>[fields.map(label),...(table.loadRows?filterSortRows(await table.loadRows(),fields,filters,table.sortServer?null:sort):table.rows).map(r=>fields.map(c=>c.exportValue?c.exportValue(r):c.value(r)))]}/></th></tr>
   {grouped&&<tr className="fm-smart-group-row">{groups.map((g,i)=><th key={i} colSpan={g.cols.length} scope="colgroup">{g.group||""}</th>)}</tr>}
   <tr>{columns.map(c=><th key={c.key} data-column={c.key} scope="col" title={c.title||label(c)} aria-sort={sort?.key===c.key?(sort.direction==="asc"?"ascending":"descending"):"none"}>
    {c.sortable===false||c.disabled||typeof c.value!=="function"?<span className="smart-th-label">{c.label}</span>:<button type="button" className="smart-sort" aria-label={"Ordenar "+label(c)} onClick={()=>toggleSort(c.key)}><span>{c.label}</span><span className="smart-sort-arrow" aria-hidden="true">{sort?.key===c.key?(sort.direction==="asc"?"▲":"▼"):"↕"}</span></button>}

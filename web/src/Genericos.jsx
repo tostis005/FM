@@ -382,7 +382,7 @@ export default function Genericos({clientSlug="ampedia",pharmacies=[],demo=false
      onClick={()=>downloadRows(visibleGroups)}><Download size={16}/> Exportar CSV</button></div>
    {loading?<LoadingPanel kind="table" label="Agrupando presentaciones y movimientos…" rows={6}/>:
     !groups.length?<div className="fm-generic-empty-text">No hay conjuntos para estos filtros.</div>:
-    <ReportExport name="Genéricos" kind="table" disabled={loading||!visibleGroups.length} data={()=>[["DCPF","Descripción","Molécula","Códigos","ABCD","Ventas (€)","Unidades","Compras (€)","PUC medio","Mejor PUC","Ahorro"],...visibleGroups.map(g=>[g.dcpf,genericGroupLabel(g),g.principle,g.skuCount,g.abcdClass,g.revenue,g.salesUnits,g.spent,g.averagePuc,g.bestPuc,g.indicativeSavings])]}/>
+    <><ReportExport name="Genéricos" kind="table" disabled={loading||!visibleGroups.length} data={()=>[["DCPF","Descripción","Molécula","Códigos","ABCD","Ventas (€)","Unidades","Compras (€)","PUC medio","Mejor PUC","Ahorro"],...visibleGroups.map(g=>[g.dcpf,genericGroupLabel(g),g.principle,g.skuCount,g.abcdClass,g.revenue,g.salesUnits,g.spent,g.averagePuc,g.bestPuc,g.indicativeSavings])]}/>
     <HorizontalTableScroll className="fm-generic-table-scroll" label="genéricos"><table>
      <thead><tr>{sortColumns.map(([key,label])=><th key={key} scope="col"
        aria-sort={sort.key===key?(sort.direction==="asc"?"ascending":"descending"):"none"}>
@@ -423,7 +423,7 @@ export default function Genericos({clientSlug="ampedia",pharmacies=[],demo=false
          cacheKey={[clientSlug,g.dcpf,detailQuery,useReal,reload].join("|")}/>
       </td></tr>}
      </React.Fragment>)}</tbody>
-    </table></HorizontalTableScroll>}
+    </table></HorizontalTableScroll></>}
    {!loading&&<ListPagination total={visibleGroups.length} page={safePage} pageSize={pageSize}
      onPageChange={goToPage} onPageSizeChange={n=>{setPageSize(n);setPage(0);setActive(null)}} label="conjuntos"/>}
   </section>

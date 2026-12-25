@@ -1,4 +1,4 @@
-import {ReportExport,ExportScope} from "./ReportExport.jsx";
+import {ReportExport,ExportScope,reportPages} from "./ReportExport.jsx";
 import {numberFormatES} from "./localeES.js";
 import React,{useEffect,useMemo,useRef,useState} from "react";
 import {BarChart3,Download,Search,RefreshCw,TrendingUp,PackageSearch,ReceiptText,AlertCircle} from "lucide-react";
@@ -51,7 +51,7 @@ const allColumns=[
 // Las consultas de productos y ventas están paginadas en el servidor.
 // No se anuncia un orden global para campos no soportados por la consulta.
 const productSortFields={item:"name",family:"family",units:"units",sales:"sales",margin:"margin"};
-function ProfitTable({rows,headers,empty,complete=false,serverOrder,onServerSort}){
+function ProfitTable({rows,headers,loadRows,empty,complete=false,serverOrder,onServerSort}){
  const singlePharmacy=useSinglePharmacy();
  const visibleHeaders=singlePharmacy?headers.filter(col=>!isPharmacyColumn(col)):headers;
  const columns=visibleHeaders.map(col=>({...col,
@@ -73,7 +73,7 @@ function ProfitTable({rows,headers,empty,complete=false,serverOrder,onServerSort
  return <>
   <p className="fm-profit-note">{serverOrder?"La ordenación de las columnas habilitadas se aplica a toda la consulta; los filtros de cabecera solo a la página actual.":"Ordenación y filtros de cabecera de la página actual."}</p>
   <HorizontalTableScroll className="fm-profit-table-scroll" label="detalle de rentabilidad"><table className="fm-profit-table">
-   <ColumnTableHead table={table}/>
+   <ColumnTableHead table={{...table,loadRows,sortServer:!!serverOrder}}/>
    <tbody>{table.rows.map((item,index)=><tr key={item.key||index}>{visibleHeaders.map(col=>
     <td key={col.key} data-column={col.key} className={col.kind==="text"?"fm-profit-left":""} title={col.title?.(item)}>
      {col.render(item)}
@@ -195,6 +195,7 @@ export default function RentabilidadProductos({clientSlug="ampedia",pharmacies=[
   return()=>controller.abort();
  },[clientSlug,period.valid,period.from,period.to,tooLong,pharmacyKey,family,debounced,tab,page,pageSize,sort,direction,reload]);
  const rows=payload?.rows||[];
+ const loadRows=()=>reportPages("/api/analytics/rentabilidad/"+(tab==="productos"?"products":"sales"),clientSlug,{desde:period.from,hasta:period.to,tamano:String(pageSize),orden:sort,direccion:direction,...(ids.length?{farmacias:ids.join(",")}:{ }),...(family?{familia:family}:{}),...(debounced?{buscar:debounced}:{})});
  const pharmaciesRows=rows.filter(r=>r.kind==="pharmacy");
  const familyRows=rows.filter(r=>r.kind==="family").sort((a,b)=>Number(b.margin||0)-Number(a.margin||0));
  const months=rows.filter(r=>r.kind==="month").sort((a,b)=>String(a.bucket).localeCompare(String(b.bucket)));
@@ -404,7 +405,7 @@ export default function RentabilidadProductos({clientSlug="ampedia",pharmacies=[
      </select>
      <button type="button" onClick={()=>setDirection(d=>d==="desc"?"asc":"desc")}>Orden {direction==="desc"?"↓":"↑"}</button>
     </div>
-    <ProfitTable rows={rows.map((r,i)=>({...r,key:r.pharmacyId+"|"+r.articleId+"|"+i}))} headers={productHeaders} serverOrder={{key:sort,direction}} onServerSort={changeSort}/>
+    <ProfitTable loadRows={loadRows} rows={rows.map((r,i)=>({...r,key:r.pharmacyId+"|"+r.articleId+"|"+i}))} headers={productHeaders} serverOrder={{key:sort,direction}} onServerSort={changeSort}/>
     <Pagination page={page} size={pageSize} total={payload.total} hasMore={page*pageSize<Number(payload.total||0)}
      onPage={setPage} onSize={setPageSize}/>
     <p className="fm-profit-note">El CSV exporta las filas de la página actual. PVP, coste unitario y stock son valores actuales del catálogo, no históricos. El coste unitario del catálogo (PMC) no es necesariamente el PUC real pagado en cada recepción. El margen utiliza el coste unitario del catálogo de esa farmacia y solo aparece cuando es positivo. Las referencias no vendidas en el período no aparecen en esta tabla.</p>
@@ -414,7 +415,7 @@ export default function RentabilidadProductos({clientSlug="ampedia",pharmacies=[
      <p>Líneas originales por ticket, con devoluciones en negativo cuando proceda</p></div>
      <button className="btn btn-secondary btn-sm" onClick={exportCurrent} disabled={!rows.length}><Download size={15}/> CSV</button>
     </div>
-    <ProfitTable rows={rows.map((r,i)=>({...r,key:r.pharmacyId+"|"+r.documentId+"|"+r.lineId+"|"+i}))} headers={saleHeaders}/>
+    <ProfitTable loadRows={loadRows} rows={rows.map((r,i)=>({...r,key:r.pharmacyId+"|"+r.documentId+"|"+r.lineId+"|"+i}))} headers={saleHeaders}/>
     <Pagination page={page} size={pageSize} hasMore={payload.hasMore} onPage={setPage} onSize={setPageSize}/>
     <p className="fm-profit-note">El CSV exporta las filas de la página actual. El descuento se muestra tal como se registra en origen, sin asumir su unidad. El coste histórico no sustituye automáticamente al coste del catálogo: el margen mostrado es una estimación basada en el coste unitario actual. El bruto y el margen sobre bruto del PBIX requieren validar la equivalencia exacta de las columnas.</p>
    </section>}

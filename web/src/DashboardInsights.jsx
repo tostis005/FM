@@ -1,3 +1,4 @@
+import {ReportExport,ExportScope} from "./ReportExport.jsx";
 import React,{useEffect,useMemo,useState} from "react";
 import ListTable from "./ListTable.jsx";
 import {Clock3,UsersRound} from "lucide-react";
@@ -147,6 +148,8 @@ function Heatmap({scope}){
   </div>
  </div>;
  return <Panel title="Mapa de calor de ventas" icon={Clock3} insight={insight} controls={controls}>
+   <ReportExport name={mode==="sales"?"Mapa de calor · Importe medio (€)":"Mapa de calor · Media de tickets"} data={()=>[["Día",...hours.map(h=>h.label)],...HEAT_DAYS.map((day,i)=>[day,...hours.map(h=>weekdayCounts[i]?(grid.get((i+1)+"|"+h.hour)?.[metric]||0):null)])]}
+    colors={()=>HEAT_DAYS.map((_,i)=>hours.map(h=>{const v=grid.get((i+1)+"|"+h.hour)?.[metric]||0;return !weekdayCounts[i]?null:v<=0?"#eef2eb":heatColor(levels.length>1?levels.indexOf(v)/(levels.length-1):0)}))}/>
   {insight.status==="ready"&&cells.length===0?
    <p className="fm-insight-status">No hay ventas registradas para la selección.</p>:
    <><p className="fm-heat-note">Media por día de la semana y franja horaria, incluidos los días sin ventas.</p>
@@ -215,7 +218,7 @@ function Sellers({scope,shared,ticketActivity,onRequestTickets}){
  </div>;
  const activeInsight=mode==="tickets"&&ticketActivity?.status!=="ready"?
   ticketActivity||{status:"loading"}:insight;
- return <Panel title="Ventas por vendedor" icon={UsersRound} insight={activeInsight} controls={controls}>
+ return <Panel title="Ventas por vendedor" icon={UsersRound} insight={activeInsight} controls={controls}><ReportExport name="Ventas por vendedor" data={()=>[["Vendedor",mode==="sales"?"Importe":"Tickets"],...ordered.map(r=>[r.name,metric(r)])]}/>
   {!ordered.length?<p className="fm-insight-status">No hay vendedores con ventas para la selección.</p>:
    <><div className="fm-seller-list">
     {(showAll?ordered:ordered.slice(0,12)).map((s,i)=><div className="fm-seller-row" key={s.pharmacyId+"|"+s.sellerId+"|"+i}>
@@ -330,7 +333,7 @@ function Purchases({scope,pharmacies,onNavigate,canNavigate}){
  return <Panel title="¿Dónde estamos comprando mejor?" subtitle="Comparativa de mayorista y laboratorio · coste ponderado de las compras, según PUC registrado" insight={insight}>
   {insight.data?.available===false?<p className="fm-insight-status">{insight.data.reason||"No hay datos de compras por artículo."}</p>:
    <>
-    <div className="fm-purchase-overview">
+    <div className="fm-purchase-overview"><ReportExport name="Compras por canal" data={()=>[["Canal","Importe"],...classified.map(r=>[CHANNELS[r.channel],r.value])]}/>
      <div className="fm-purchase-pie">
       {classified.length>0?<ResponsiveContainer width="100%" height={190}>
        <PieChart><Pie data={classified} dataKey="value" nameKey="channel" innerRadius={51}

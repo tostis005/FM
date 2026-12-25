@@ -1,3 +1,4 @@
+import {ReportExport,ExportScope} from "./ReportExport.jsx";
 import {notifyActivity,notifyExport} from "./activityAudit.js";
 import {transferCapabilities} from "./transferTopology.js";
 import {PharmacyPresentationProvider} from "./PharmacyPresentationContext.jsx";
@@ -1450,6 +1451,10 @@ function App(){
     try{localStorage.setItem("fm_active_tenant",slug);window.location.reload();}
     catch{setAuthError("Permite el almacenamiento del navegador para cambiar de cliente.");}
   }}/>;
+ const exportModule=page==="auditoria"?"auditoria":page==="seguimiento-global"?"promociones":NAV.find(n=>n.id===page)?.module;
+ const exportPermissions=tenantContext.profile?.permissions??tenantContext.profilePermissions;
+ const exportScope=allowed&&exportModule&&["dashboard","ventas","compras","reposicion","stock","proveedores","genericos","rentabilidad","informes","promociones","acciones","auditoria"].includes(exportModule)&&
+  (role==="superadministrador"||exportPermissions==null||exportPermissions[exportModule]?.includes("exportar"))?{page,client:tenantContext.client.name||tenantContext.client.slug}:null;
  const appearance=normalizeClientAppearance(tenantContext.client.appearance);
  const customAppearance=isCustomAppearance(appearance);
  const officialAbadiaLogo="https://farmaciaabadia.com/cdn/shop/files/Logo_400x120px-03_235x@2x.jpg?v=1694444207";
@@ -1500,7 +1505,7 @@ function App(){
        <span className="top-user" title={userRoleAndProfileLabel(sessionUser,tenantContext)}>{sessionUser?.name||sessionUser?.email||"Administrador"}<small>{userRoleAndProfileLabel(sessionUser,tenantContext)}</small></span>
        <button type="button" className="icon-btn" title="Cerrar sesión" aria-label="Cerrar sesión" onClick={signOut}><LogOut size={18}/></button></div>
    </header>
-   <main className="main-content">
+   <main className="main-content"><ExportScope.Provider value={exportScope}><ReportExport key={page} kind="page" name={title}/>
    <PharmacyPresentationProvider pharmacies={pharmacies}>
    <AppBreadcrumbs items={breadcrumbs} onNavigate={nav}/>
    <SectionTabs page={page} canNavigate={canAccessPage} navigate={nav}/>
@@ -1697,12 +1702,12 @@ function App(){
       Hay promociones con el mismo CN, farmacia y fechas solapadas. Una misma
       venta puede atribuirse a varias promociones; este total no representa unidades únicas.
      </p>}
-    <div className="goal-pharmacy-summary">{reportTargets.map(([id,target])=><div className="goal-summary-line" key={id}><div className="goal-summary-name"><Store size={15}/><strong>{pharmaName(id)}</strong></div><GoalProgressBar goal={Number(target)} sold={Number(combinedReport.sales?.[id]||0)} loading={salesStatus==="cargando"} available={salesStatus==="real"}/></div>)}{!reportTargets.length&&<div className="report-choice-empty">No hay farmacias con objetivos en la selección.</div>}</div>
+    <ReportExport name="Consolidado por farmacia" disabled={salesStatus!=="real"} data={()=>[["Farmacia","Objetivo","Vendido"],...reportTargets.map(([id,v])=>[pharmaName(id),Number(v),Number(combinedReport.sales?.[id]||0)])]}/><div className="goal-pharmacy-summary">{reportTargets.map(([id,target])=><div className="goal-summary-line" key={id}><div className="goal-summary-name"><Store size={15}/><strong>{pharmaName(id)}</strong></div><GoalProgressBar goal={Number(target)} sold={Number(combinedReport.sales?.[id]||0)} loading={salesStatus==="cargando"} available={salesStatus==="real"}/></div>)}{!reportTargets.length&&<div className="report-choice-empty">No hay farmacias con objetivos en la selección.</div>}</div>
   </section>}
   <PromotionColorReport campaigns={reportFilteredCampaigns} pharmacies={pharmacies}
    pharmacyName={pharmaName} month={reportMonth} today={civilToday(new Date(),reportTimeZone)}
    salesReady={salesStatus==="real"} onMessage={setToast}/>
-  <section className="card report-goals-panel">
+  <section className="card report-goals-panel"><ReportExport name="Avance hacia los objetivos" disabled={salesStatus!=="real"} data={()=>[["Campaña","Farmacia","Objetivo","Vendido"],...goalListFiltered.flatMap(p=>Object.entries(p.targets||{}).map(([id,v])=>[p.name,pharmaName(id),Number(v),Number(p.sales?.[id]||0)]))]}/>
    <div className="section-heading goal-panel-title"><div><h2>Avance hacia los objetivos</h2></div><span className="count-label">{reportFilteredCampaigns.length} campañas</span></div>
    <div className="goal-chart-legend"><span className="goal-legend-fill"/><span>Vendido respecto al objetivo</span><span className="goal-legend-marker"/> <span>Meta 100 %</span><span className="goal-legend-over">≥100 %</span><span>Objetivo alcanzado</span></div>
    <div className="list-options">
@@ -1846,7 +1851,7 @@ function App(){
    </React.Suspense>
    </SectionLoadBoundary>
    </PharmacyPresentationProvider>
-   </main>
+   </ExportScope.Provider></main>
    <footer className="app-footer"><span>© 2026 Farmetrica</span></footer>
   </div>
   {passwordModal&&<React.Suspense fallback={null}><CambiarContrasena onClose={()=>setPasswordModal(false)}/></React.Suspense>}

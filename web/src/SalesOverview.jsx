@@ -1,3 +1,4 @@
+import {ReportExport,ExportScope} from "./ReportExport.jsx";
 import React,{useEffect,useMemo,useState} from "react";
 import {Layers3,Search,Store} from "lucide-react";
 import SalesCardHeading from "./SalesCardHeading.jsx";
@@ -120,7 +121,7 @@ function FamilyRanking({result,tickets,familyTickets,onNeedTickets}){
  const switched=()=>{setMode("tickets");onNeedTickets()};
  return <section className="card fm-so-family" aria-busy={result.status==="loading"||
   mode==="tickets"&&familyTickets.status==="loading"}>
-  <SalesCardHeading icon={Layers3} title="Ventas por familias"/>
+  <ReportExport name="Ventas por familias" disabled={!rows.length} data={()=>[["Familia",mode==="sales"?"Importe":"Tickets"],...rows.map(r=>[r.name,metric(r)])]}/><SalesCardHeading icon={Layers3} title="Ventas por familias"/>
   <div className="fm-so-controls">
    <label className="fm-so-search"><Search size={15}/><input type="search" value={search}
      onChange={e=>setSearch(e.target.value)} placeholder="Buscar familia…" aria-label="Buscar en ranking de familias"/></label>
@@ -185,7 +186,7 @@ function PharmacySales({activity,tickets,selectedPharmacies}){
  })).sort((a,b)=>(Number(b[mode])||0)-(Number(a[mode])||0));
  const maximum=Math.max(1,...sites.map(p=>Math.max(0,Number(p[mode])||0)));
  return <section className="card fm-so-pharmacies" aria-busy={activity.status==="loading"}>
-  <SalesCardHeading icon={Store} title="Ventas por farmacia"/>
+  <ReportExport name="Ventas por farmacia" disabled={activity.status!=="ready"} data={()=>[["Farmacia",mode==="sales"?"Importe":"Tickets"],...sites.map(r=>[r.name,r[mode]])]}/><SalesCardHeading icon={Store} title="Ventas por farmacia"/>
   <div className="fm-so-controls fm-heat-controls">
    <div className="fm-so-segment" role="group" aria-label="Indicador por farmacia">
     <button type="button" aria-pressed={mode==="sales"} className={mode==="sales"?"is-active":""}

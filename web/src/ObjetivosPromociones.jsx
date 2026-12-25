@@ -1,3 +1,4 @@
+import {TableDownload} from "./ReportExport.jsx";
 import {numberFormatES} from "./localeES.js";
 import React,{useEffect,useMemo,useRef,useState} from "react";
 import {Check,Plus,Search,Trash2} from "lucide-react";
@@ -442,7 +443,7 @@ export default function ObjetivosPromociones({clientSlug,pharmacies=[],warehouse
     label={`Consultando ventas (${salesStatus.loaded}/${selectedCNs.length} CN) y stock (${stockStatus.loaded}/${selectedCNs.length} CN)…`}/></div>}
    <div className="fm-objectives-loading-frame" aria-busy={historyBusy}>
    <div className="fm-objectives-history-scroll">
-    <table className={"fm-objectives-table fm-objectives-unified-table"+(baseline==="stock"?" fm-objectives-stock-mode":"")}>
+    <table className={"fm-objectives-table fm-objectives-unified-table"+(baseline==="stock"?" fm-objectives-stock-mode":"")}><TableDownload name="Objetivos y existencias"/>
      <thead><tr>{showEstablishmentColumn&&<th>{creationWarehouses.length?"Establecimiento":"Farmacia"}</th>}
       {periods.map(p=><th key={p.id}><label className={"fm-objectives-base "+(baseline===p.id?"chosen":"")}>
        <input type="radio" name="simulator-objective-reference" value={p.id}

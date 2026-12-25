@@ -1,3 +1,4 @@
+import {ReportExport,ExportScope} from "./ReportExport.jsx";
 import React,{useMemo,useState} from "react";
 import {Download} from "lucide-react";
 import {downloadTableCSV} from "./tableExport.js";
@@ -123,7 +124,8 @@ export default function ListTable({rows,columns:providedColumns,rowKey,onRowClic
        c.exportValue?c.exportValue(row):c.value(row))));
   };
   return <>
-    {showExport&&<div className="fm-table-toolbar">
+    <ReportExport kind="table" name={label} remote={serverPagination} disabled={loading||!filtered.length||!csvColumns.length} data={()=>[csvColumns.map(c=>c.exportLabel||c.label),...filtered.map(r=>csvColumns.map(c=>c.exportValue?c.exportValue(r):c.value(r)))]}/>
+    {React.useContext(ExportScope)&&showExport&&<div className="fm-table-toolbar">
       <span className="fm-table-export-scope">{externalPage?
        "Exportación de las filas de esta página":filtered.length+" resultados disponibles"}</span>
       <button type="button" className="btn btn-secondary btn-sm"

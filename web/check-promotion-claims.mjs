@@ -95,6 +95,14 @@ try {
  assert.equal(writes[2].meta.amountCents,350);
  assert.match(writes[2].meta.fileName,/promociones_aplicadas_laboratorio\.xlsx$/);
  assert.equal(records.length,2);
+ for(const [kind,format,extension] of [["table","Excel","xlsx"],["table","CSV","csv"],["page","PNG","png"]]){
+  await page.locator(".fm-export-"+kind).first().click({timeout:8000});
+  const download=page.waitForEvent("download",{timeout:20000});
+  await page.getByRole("dialog").getByRole("button",{name:format,exact:true}).click();
+  const file=await download;
+  assert.ok(file.suggestedFilename().endsWith("."+extension));
+  assert.equal(await file.failure(),null);
+ }
  assert.deepEqual(errors,[]);
  console.log("ABONOS_MOVIL_OK: manual con fichero obligatorio, pago parcial, promoción con datos y Excel generado");
 }catch(error){console.error("Pantalla:",(await page.locator("body").innerText()).slice(0,4000),"Errores:",errors);throw error;}finally{await browser.close();}

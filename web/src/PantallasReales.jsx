@@ -1,3 +1,4 @@
+import {ReportExport,reportPages} from "./ReportExport.jsx";
 import {numberFormatES} from "./localeES.js";
 import {isPharmacyColumn} from "./pharmacyPresentation.js";
 import {useSinglePharmacy} from "./PharmacyPresentationContext.jsx";
@@ -144,20 +145,22 @@ function Metrics({section,data,pharmacies}){
   <span>{label}</span><strong>{value}</strong>
  </article>)}</div>;
 }
-function GridTable({section,rows,sort,setSort,onOpenTicket,onOpenReceipt}){
+function GridTable({section,rows,loadRows,sort,setSort,onOpenTicket,onOpenReceipt}){
  const singlePharmacy=useSinglePharmacy();
  const cols=singlePharmacy?META[section].cols.filter(col=>!isPharmacyColumn({key:col[0],label:col[1]})):META[section].cols;
  const [filters,setFilters]=useState({});
  const cellText=(col,r)=>readableCell(col[2](r));
- const filtered=rows.filter(r=>cols.every(col=>{
+ const applyFilters=items=>items.filter(r=>cols.every(col=>{
   const v=filters[col[0]];
   if(!v||(Array.isArray(v)&&!v.length))return true;
   const value=cellText(col,r);
   return Array.isArray(v)?v.includes(value):searchText(value).includes(searchText(v).trim());
  }));
+ const filtered=applyFilters(rows);
  const multi=id=>["pharmacy","family","kind","supplier","laboratory","seller"].includes(id);
  const detail=["ventas-tickets","compras-recepciones"].includes(section);
  return <>
+  <ReportExport kind="table" name={section} data={async()=>[cols.map(c=>c[1]),...applyFilters(await loadRows()).map(r=>cols.map(c=>cellText(c,r)))]}/>
   <div className="fm-table-toolbar">
    <span className="fm-table-export-scope">Filtros y exportación de la página actual</span>
    <button className="btn btn-secondary btn-sm" type="button" disabled={!filtered.length}
@@ -306,7 +309,7 @@ export default function PantallasReales({section,pharmacies=[],clientSlug="amped
     <section className="card fm-preview-panel">
      <div className="fm-preview-panel-head"><h2>Resultados</h2>
       <span className="fm-real-count">{UNITS(count)} registros encontrados</span></div>
-     <GridTable section={section} rows={data?.rows||[]} sort={sort} setSort={setSort} onOpenTicket={openTicket} onOpenReceipt={openReceipt}/>
+     <GridTable loadRows={()=>reportPages("/api/analytics/pantallas/"+section,clientSlug,{desde:period.from,hasta:period.to,buscar:readySearch,tamano:String(size),orden:sort.key,direccion:sort.direction,...(ids.length?{farmacias:ids.join(",")}:{})})} section={section} rows={data?.rows||[]} sort={sort} setSort={setSort} onOpenTicket={openTicket} onOpenReceipt={openReceipt}/>
       {section==="ventas-tickets"&&ticketDetail&&<section className="fm-ticket-detail" aria-label="Desglose del ticket">
        <div className="fm-preview-panel-head"><h3>Ticket {TXT(ticketDetail.ticket.ticket)} · Líneas</h3>
         <button type="button" className="btn btn-secondary btn-sm" onClick={()=>setTicketDetail(null)}>Cerrar detalle</button></div>

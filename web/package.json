@@ -17,6 +17,8 @@
     "remark-gfm": "^4.0.1",
     "recharts": "^2.15.0",
     "@azure/msal-browser": "^4.11.0",
+    "html2canvas": "1.4.1",
+    "exceljs": "4.4.0",
     "jszip": "^3.10.1"
   },
   "devDependencies": {

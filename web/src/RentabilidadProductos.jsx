@@ -1,3 +1,4 @@
+import {ReportExport,ExportScope} from "./ReportExport.jsx";
 import {numberFormatES} from "./localeES.js";
 import React,{useEffect,useMemo,useRef,useState} from "react";
 import {BarChart3,Download,Search,RefreshCw,TrendingUp,PackageSearch,ReceiptText,AlertCircle} from "lucide-react";
@@ -318,7 +319,7 @@ export default function RentabilidadProductos({clientSlug="ampedia",pharmacies=[
     </div>
     <div className="fm-profit-dual">
      <section className="card fm-profit-panel">
-      <div className="fm-profit-panel-heading"><h2>Evolución mensual</h2><p>Importe neto y margen estimado (€)</p></div>
+      <ReportExport name="Evolución mensual" data={()=>[["Mes","Importe neto","Margen estimado"],...series.map(r=>[r.month,r.sales,r.margin])]}/><div className="fm-profit-panel-heading"><h2>Evolución mensual</h2><p>Importe neto y margen estimado (€)</p></div>
       {series.length?<div className="fm-profit-chart"><ResponsiveContainer width="100%" height="100%">
        <LineChart data={series} margin={{top:10,right:15,left:2,bottom:2}}>
         <CartesianGrid strokeDasharray="3 3" vertical={false}/>
@@ -330,7 +331,7 @@ export default function RentabilidadProductos({clientSlug="ampedia",pharmacies=[
       </ResponsiveContainer></div>:<p className="fm-profit-empty">Sin evolución para el período.</p>}
      </section>
      <section className="card fm-profit-panel">
-      <div className="fm-profit-panel-heading"><h2>Rentabilidad por farmacia</h2><p>Margen sobre el importe con coste conocido (%)</p></div>
+      <ReportExport name="Rentabilidad por farmacia" data={()=>[["Farmacia","Margen %"],...pharmacyChart.map(r=>[r.name,r.rentabilidad])]}/><div className="fm-profit-panel-heading"><h2>Rentabilidad por farmacia</h2><p>Margen sobre el importe con coste conocido (%)</p></div>
       {pharmacyChart.length?<div className="fm-profit-chart"><ResponsiveContainer width="100%" height="100%">
        <BarChart data={pharmacyChart} layout="vertical" margin={{top:8,right:24,left:6,bottom:0}}>
         <CartesianGrid strokeDasharray="3 3" horizontal={false}/><XAxis type="number" tick={{fontSize:11}} unit="%"/>
@@ -342,7 +343,7 @@ export default function RentabilidadProductos({clientSlug="ampedia",pharmacies=[
     </div>
     <div className="fm-profit-dual">
      <section className="card fm-profit-panel">
-      <div className="fm-profit-panel-heading"><h2>Familias con mayor rentabilidad</h2>
+      <ReportExport name="Familias con mayor rentabilidad" data={()=>[["Familia",rankingMetric==="margin"?"Margen estimado":"Margen %"],...ranked.map(r=>[r.family,rankingMetric==="margin"?r.margin:marginPct(r)])]}/><div className="fm-profit-panel-heading"><h2>Familias con mayor rentabilidad</h2>
        <div className="fm-profit-segment"><button type="button" className={rankingMetric==="margin"?"active":""} onClick={()=>setRankingMetric("margin")}>Margen €</button>
        <button type="button" className={rankingMetric==="pct"?"active":""} onClick={()=>setRankingMetric("pct")}>Margen %</button></div></div>
       {ranked.length?<div className="fm-profit-bars">

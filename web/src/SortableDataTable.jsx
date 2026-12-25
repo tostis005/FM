@@ -1,3 +1,4 @@
+import {ReportExport,ExportScope} from "./ReportExport.jsx";
 import React,{useMemo,useState} from "react";
 import HorizontalTableScroll from "./HorizontalTableScroll.jsx";
 import {ListPagination} from "./ListTable.jsx";
@@ -86,7 +87,8 @@ export default function SortableDataTable({
  const changeFilter=(index,value)=>{setFilters(old=>({...old,[index]:value}));setPage(0)};
  const toPage=value=>{setPage(value);if(typeof window!=="undefined")window.scrollTo({top:0,behavior:"instant"})};
  return <>
-  {showExport&&<div className="fm-table-toolbar">
+  <ReportExport kind="table" name={label} disabled={!sorted.length} data={()=>[visibleColumns.map(c=>c.header),...sorted.map(r=>visibleColumns.map(c=>readableCell(r[c.index])))]}/>
+  {React.useContext(ExportScope)&&showExport&&<div className="fm-table-toolbar">
    <span className="fm-table-export-scope">{sorted.length} resultados disponibles</span>
    <button className="btn btn-secondary btn-sm" type="button" disabled={!sorted.length}
     onClick={()=>downloadTableCSV("farmetrica-"+label.toLowerCase(),visibleColumns.map(c=>c.header),

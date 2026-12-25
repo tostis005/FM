@@ -1,3 +1,4 @@
+import {ReportExport,ExportScope} from "./ReportExport.jsx";
 import React,{useMemo,useState,useEffect} from "react";
 import {BarChart,Bar,XAxis,YAxis,Tooltip,ResponsiveContainer,CartesianGrid} from "recharts";
 import {ArrowDownToLine,ArrowRight,Search,X,RefreshCw,TrendingUp} from "lucide-react";
@@ -851,7 +852,7 @@ export default function ModuloDemo({module,pharmacies=[],clientSlug="ampedia",an
       <button type="button" className="btn btn-secondary btn-sm" onClick={()=>go("stock-sin-recepciones")}>Consultar stock sin recepciones</button>}
     </div>}
 
-  {!isAssistant&&(chart.length>0||chartLoading||salesModule)&&<section className={"card fm-demo-graph"+(module==="ventas"?" fm-sales-graph":"")} aria-busy={chartLoading}>
+  {!isAssistant&&(chart.length>0||chartLoading||salesModule)&&<section className={"card fm-demo-graph"+(module==="ventas"?" fm-sales-graph":"")} aria-busy={chartLoading}><ReportExport name={chartSeries[2]} disabled={chartLoading||!chart.length} data={()=>[["Período",...chartSeries.slice(0,2).filter(Boolean)],...chart.map(r=>[r.month,...chartSeries.slice(0,2).filter(Boolean).map(k=>r[k])])]}/>
     {module==="ventas"?<SalesCardHeading icon={TrendingUp} title={chartSeries[2]}/>:
      <div className="section-heading"><h2>{chartSeries[2]}</h2></div>}
     {module==="ventas"&&<div className="fm-so-controls fm-heat-controls">

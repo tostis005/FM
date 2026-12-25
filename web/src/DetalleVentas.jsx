@@ -1,3 +1,4 @@
+import {ReportExport,ExportScope} from "./ReportExport.jsx";
 import React,{useEffect,useState} from "react";
 import {Filter,Download} from "lucide-react";
 import {MultiSelectFilter} from "./MultiSelectFilter.jsx";
@@ -163,7 +164,7 @@ export default function DetalleVentas({promotions=[],pharmacies=[],warehouses=[]
     {exportError&&<div className="access-alert access-alert-error">{exportError}</div>}
     <div className={"fm-table-toolbar"+(simulator?" fm-sales-compact-toolbar":"")}>
      <div className="lab-detail-count">{result.status==="loading"?<LoadingStatus label="Consultando líneas de venta…"/> :result.status==="error"?"Extracción pendiente":num(result.total)+" líneas de venta"}</div>
-     <div className="fm-sales-export-actions">
+     <div className="fm-sales-export-actions"><ReportExport kind="table" name="Líneas de venta" disabled={result.status!=="ready"||!result.rows.length} remote={{page:page+1,pageSize,total:result.total,onPageChange:n=>setPage(n-1)}} data={()=>[visibleColumns.map(c=>c[1]),...result.rows.map(r=>visibleColumns.map(c=>c[2](r)))]}/>
       {simulator&&<button type="button" className="btn btn-secondary btn-sm"
        disabled={!eligible||result.status==="loading"||exporting}
        onClick={()=>void exportAllSimulation()}><Download size={15}/>

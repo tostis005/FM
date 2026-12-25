@@ -1,3 +1,4 @@
+import {ReportExport} from "./ReportExport.jsx";
 import React,{useMemo,useState} from "react";
 import {filterSortRows} from "./listLogic.js";
 import {MultiSelectFilter} from "./MultiSelectFilter.jsx";
@@ -18,12 +19,13 @@ export function useColumnTable(rows,columns,{scope="",onChange,defaultSort=null}
 }
 export function ColumnTableHead({table,grouped=false}){
  const {columns,source,filters,sort,toggleSort,changeFilter}=table;
+ const fields=columns.filter(c=>typeof c.value==="function"&&!c.disabled&&c.exportable!==false&&c.label);
  const groups=columns.reduce((out,col)=>{const group=col.group||"",last=out.at(-1);if(last?.group===group)last.cols.push(col);else out.push({group,cols:[col]});return out},[]);
  const label=c=>(c.group?c.group+" ":"")+c.label;
  const values=c=>(source||[]).flatMap(r=>c.filterValues?.(r)||[c.value(r)]);
  const options=c=>[...new Set(values(c))];
  const mode=c=>c.disabled||c.searchable===false||typeof c.value!=="function"?"none":filterModeForColumn({label:c.label,declared:c.filterMode,values:values(c)});
- return <thead className="fm-column-head">
+ return <thead className="fm-column-head"><tr className="fm-export-table-row"><th colSpan={columns.length}><ReportExport kind="table" name="Resultados" disabled={!table.rows?.length} data={()=>[fields.map(label),...table.rows.map(r=>fields.map(c=>c.exportValue?c.exportValue(r):c.value(r)))]}/></th></tr>
   {grouped&&<tr className="fm-smart-group-row">{groups.map((g,i)=><th key={i} colSpan={g.cols.length} scope="colgroup">{g.group||""}</th>)}</tr>}
   <tr>{columns.map(c=><th key={c.key} data-column={c.key} scope="col" title={c.title||label(c)} aria-sort={sort?.key===c.key?(sort.direction==="asc"?"ascending":"descending"):"none"}>
    {c.sortable===false||c.disabled||typeof c.value!=="function"?<span className="smart-th-label">{c.label}</span>:<button type="button" className="smart-sort" aria-label={"Ordenar "+label(c)} onClick={()=>toggleSort(c.key)}><span>{c.label}</span><span className="smart-sort-arrow" aria-hidden="true">{sort?.key===c.key?(sort.direction==="asc"?"▲":"▼"):"↕"}</span></button>}

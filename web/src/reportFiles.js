@@ -1,0 +1,86 @@
+const safe=v=>typeof v==="string"&&/^[\s]*[=+@-]/.test(v)?"'"+v:v;
+export const csv=rows=>"\uFEFF"+rows.map(row=>row.map(v=>'"'+String(safe(v)??"").replaceAll('"','""')+'"').join(";")).join("\r\n");
+function download(blob,name){
+ const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.click();
+ setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+}
+async function spreadsheet(rows,colors){
+ const {default:Excel}=await import("exceljs");
+ const book=new Excel.Workbook(),sheet=book.addWorksheet("Informe",{views:[{state:"frozen",ySplit:1,xSplit:1}]});
+ sheet.addRows(rows);
+ sheet.columns.forEach((col,i)=>{
+  const title=String(rows[0][i]);
+  col.width=Math.min(55,Math.max(16,...rows.slice(0,200).map(r=>String(r[i]??"").length+3)));
+  if(/importe|€|ventas netas|facturación|margen estimado|ahorro|precio|coste/i.test(title))col.numFmt='#,##0.00 "€"';
+  if(/%/.test(title))col.numFmt='0.00"%"';
+ });
+ sheet.getRow(1).eachCell(cell=>{cell.font={bold:true,color:{argb:"FFFFFFFF"}};cell.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF12664E"}}});
+ sheet.autoFilter={from:{row:1,column:1},to:{row:1,column:rows[0].length}};
+ colors?.forEach((line,i)=>line.forEach((color,j)=>{
+  if(/^#[a-f0-9]{6}$/i.test(color))sheet.getCell(i+2,j+2).fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF"+color.slice(1).toUpperCase()}};
+ }));
+ return new Blob([await book.xlsx.writeBuffer()],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+}
+async function visual({target,scope,name,page,format}){
+ const frame=document.createElement("iframe");
+ frame.style.cssText="position:fixed;left:-90000px;top:0;border:0;width:"+Math.max(1080,target.offsetWidth)+"px;height:1200px";
+ document.body.append(frame);
+ try{
+  const doc=frame.contentDocument,win=frame.contentWindow;
+  const styles=[...document.querySelectorAll('style,link[rel=stylesheet]')].map(node=>new Promise(resolve=>{
+   const copy=node.cloneNode(true);copy.onload=copy.onerror=resolve;doc.head.append(copy);if(node.tagName==="STYLE")resolve();
+  }));
+  const sheet=doc.createElement("style");
+  sheet.textContent=`@page{size:A4 landscape;margin:10mm}
+  html,body,main.main-content{display:block!important;margin:0!important;padding:0!important;width:auto!important;max-width:none!important;height:auto!important;overflow:visible!important;background:white!important;color:#183344;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  body{padding:15px!important;font-family:Arial,sans-serif}
+  .card,svg,.fm-heat-grid,tr{break-inside:avoid}thead{display:table-header-group}
+  .fm-heat-sticky,th{position:static!important}
+  .fm-so-rank-scroll,.fm-sl-ranking,.fm-heat-scroll,.table-scroll,.fm-seller-list,.card,[class*=scroll]{overflow:visible!important;max-height:none!important;height:auto}
+  *{animation:none!important;transition:none!important;box-shadow:none!important}
+  .fm-demo-chart,.fm-profit-chart,.fm-purchase-pie,.fm-generic-chart-inner,.fm-sl-pie{height:auto!important}
+  `;
+  const copy=target.cloneNode(true);
+  for(const key of getComputedStyle(target))if(key.startsWith("--"))copy.style.setProperty(key,getComputedStyle(target).getPropertyValue(key));
+  const main=document.querySelector("main.main-content");
+  const filters=[...main.querySelectorAll('.fm-unified-filter,.fm-unified-header-meta,.fm-so-segment [aria-pressed=true],.smart-filter-row input,.smart-filter-row select')].map(el=>{
+   const values=[...el.querySelectorAll("input,select")];if(el.matches("input,select"))values.push(el);
+   const val=values.map(x=>x.selectedOptions?.[0]?.text||x.value).filter(Boolean).join(", ");
+   return values.length?(val?(el.querySelector("span")?.textContent||el.getAttribute("aria-label")||"Filtro")+" "+val:""):el.innerText;
+  }).filter(Boolean);
+  const header=doc.createElement("div"),logo=document.querySelector(".fm-emblem");
+  if(logo){const img=logo.cloneNode();img.style.cssText="max-width:145px;height:38px;object-fit:contain";header.append(img)}
+  const title=doc.createElement("h2");title.textContent=scope.client+" · "+name;header.append(title);
+  const info=doc.createElement("p");info.textContent=[...new Set(filters)].join(" · ");header.append(info);
+  copy.querySelectorAll('nav,.fm-export-table-row,.fm-breadcrumbs,.section-tabs,.fm-export,.fm-table-toolbar,.list-pagination,.table-scroll-hint,.smart-filter-row,.fm-unified-filter,.fm-so-controls,.recharts-tooltip-wrapper,[role=tablist],.goal-accordion-actions,.list-options,script,iframe,input,select,textarea,[hidden]').forEach(x=>x.remove());
+  copy.querySelectorAll("button").forEach(x=>{
+   if(x.closest("th")||x.matches(".fm-profit-bar")||x.matches(".fm-sl-family-bar")||x.querySelector(".fm-so-track")||x.closest(".goal-campaign-list")){
+    const span=doc.createElement("div");span.className=x.className;span.append(...x.childNodes);x.replaceWith(span);
+   }else x.remove();
+  });
+  doc.body.append(header,copy);await Promise.all(styles);doc.head.append(sheet);
+  await Promise.all([...doc.images].map(img=>img.decode().catch(()=>{})));await doc.fonts.ready;
+  for(const el of copy.querySelectorAll("*")){
+   const style=win.getComputedStyle(el);
+   if(/auto|scroll/.test(style.overflowX+style.overflowY)){el.style.setProperty("overflow","visible","important");el.style.maxHeight="none";el.style.height="auto"}
+  }
+  const width=Math.max(doc.body.scrollWidth,doc.documentElement.scrollWidth)+10;
+  if(format!=="PNG"){
+   doc.body.style.zoom=String(Math.min(1,1010/width));
+   win.focus();win.print();return;
+  }
+  const height=doc.body.scrollHeight+20,scale=Math.min(2,16000/Math.max(width,height),Math.sqrt(32000000/(width*height)));
+  if(scale<.4)throw Error("Informe demasiado grande para PNG. Usa PDF o acota el período.");
+  const {default:capture}=await import("html2canvas");
+  const canvas=await capture(doc.body,{width,height,scale,backgroundColor:"#fff",useCORS:true,logging:false});
+  const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
+  if(!blob)throw Error("No se pudo generar la imagen.");return blob;
+ }finally{setTimeout(()=>frame.remove(),1000)}
+}
+export async function deliver(options){
+ const {format,rows,name,colors}=options;
+ const filename="Farmetrica-"+name.replace(/[^\p{L}\d-]+/gu,"-").slice(0,90);
+ if(format==="CSV")download(new Blob([csv(rows)],{type:"text/csv;charset=utf-8"}),filename+".csv");
+ else if(format==="Excel")download(await spreadsheet(rows,colors),filename+".xlsx");
+ else {const image=await visual(options);if(image)download(image,filename+".png")}
+}

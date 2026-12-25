@@ -1,3 +1,4 @@
+import {ReportExport,ExportScope} from "./ReportExport.jsx";
 import {numberFormatES} from "./localeES.js";
 import React,{useEffect,useMemo,useState} from "react";
 import {PieChart,Pie,Cell,ResponsiveContainer,Tooltip} from "recharts";
@@ -41,7 +42,7 @@ function Ranking({products=[],loading=false,error=""}){
  const list=useMemo(()=>products.filter(p=>Number(p[mode])>0).sort((a,b)=>Number(b[mode])-Number(a[mode])||String(a.cn).localeCompare(String(b.cn))).slice(0,20),[products,mode]);
  const max=list[0]?.[mode]||1;
  return <section className="card fm-so-family fm-sl-chart" aria-busy={loading}>
-  <SalesCardHeading icon={Package} title="Top 20 productos vendidos"/>
+  <ReportExport name="Top 20 productos" disabled={!list.length} data={()=>[["CN","Producto",mode==="units"?"Unidades":"Importe"],...list.map(r=>[r.cn,r.name,r[mode]])]}/><SalesCardHeading icon={Package} title="Top 20 productos vendidos"/>
   <p className="fm-sl-note">Desplaza el ranking para consultar las veinte referencias.</p>
   <div className="fm-so-controls fm-sl-rank-controls"><div className="fm-so-segment" role="group" aria-label="Orden del top de productos">
    <button type="button" className={mode==="units"?"is-active":""} aria-pressed={mode==="units"} onClick={()=>setMode("units")}>Unidades</button>
@@ -61,7 +62,7 @@ function FamilyRanking({families=[],selected=[],onSelect,loading=false,error=""}
  const list=useMemo(()=>[...families].sort((a,b)=>Number(b[mode])-Number(a[mode])||a.name.localeCompare(b.name,"es")),[families,mode]);
  const max=Math.max(1,...list.map(f=>Math.abs(Number(f[mode])||0)));
  return <section className="card fm-so-family fm-sl-chart" aria-busy={loading}>
-  <SalesCardHeading icon={BarChart3} title="Ventas por familia"/>
+  <ReportExport name="Ventas por familia" disabled={!list.length} data={()=>[["Familia",mode==="units"?"Unidades":"Importe"],...list.map(r=>[r.name,r[mode]])]}/><SalesCardHeading icon={BarChart3} title="Ventas por familia"/>
   <p className="fm-sl-note">Selecciona una barra para filtrar el informe por esa familia.</p>
   <div className="fm-so-controls fm-sl-rank-controls"><div className="fm-so-segment" role="group" aria-label="Indicador de ventas por familia">
    <button type="button" className={mode==="units"?"is-active":""} aria-pressed={mode==="units"} onClick={()=>setMode("units")}>Unidades</button>
@@ -89,7 +90,7 @@ function CatalogueMatches({matches=[],products=[],salesAvailable,purchasesAvaila
 }
 function SavingsPie({destinations,total,selected,onSelect,loading=false,error=""}){
  return <section className="card fm-so-pharmacies fm-sl-chart" aria-busy={loading}>
-  <SalesCardHeading icon={PieIcon} title="Ahorro por laboratorio alternativo"/>
+  <ReportExport name="Ahorro por laboratorio" disabled={!destinations.length} data={()=>[["Laboratorio","Ahorro"],...destinations.map(r=>[r.name,r.saving])]}/><SalesCardHeading icon={PieIcon} title="Ahorro por laboratorio alternativo"/>
   <p className="fm-sl-note">Selecciona un sector o una fila para filtrar los productos.</p>
   {loading?<LoadingPanel kind="chart" label="Calculando oportunidades de ahorro…"/>:error?<p className="fm-so-status fm-so-error" role="alert">{error}</p>:destinations.length>0?<><div className="fm-sl-pie"><ResponsiveContainer width="100%" height="100%"><PieChart>
    <Pie data={destinations} dataKey="saving" nameKey="name" innerRadius="59%" outerRadius="88%" paddingAngle={1} onClick={d=>{const key=d.key||d.payload?.key;if(key)onSelect(selected===key?"":key)}}>

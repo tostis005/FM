@@ -61,7 +61,7 @@ export function ReportExport({name,data,kind="chart",disabled=false,remote,color
  <strong>{name}</strong>
  {page&&<small>Contenido de la vista actual, con las filas visibles de cada tabla. Para todas las filas usa Exportar datos.</small>}
  {table&&<small>Resultados filtrados{remote?" · Se recorrerán las páginas y se restaurará la actual":""}</small>}
- {(page?["Imprimir","PDF","PNG"]:table?["CSV","Excel"]:["CSV","Excel","PNG","PDF"]).map(f=><button type="button" disabled={!!progress} key={f} onClick={()=>run(f)}>{f==="PDF"?"Guardar como PDF (impresión)":f}</button>)}
+ {(page?["Imprimir","PDF","PNG"]:table?["CSV","Excel"]:["CSV","Excel","PNG","PDF"]).map(f=><button type="button" disabled={!!progress} key={f} onClick={()=>run(f)}>{f}</button>)}
  {progress&&<span role="status">{progress}</span>}{progress.startsWith("Recuperando")&&<button type="button" onClick={()=>cancel.current=true}>Cancelar</button>}
  {error&&<span role="alert">{error}</span>}</div></div>,document.body)}</>;
 }

@@ -1505,9 +1505,9 @@ function App(){
        <span className="top-user" title={userRoleAndProfileLabel(sessionUser,tenantContext)}>{sessionUser?.name||sessionUser?.email||"Administrador"}<small>{userRoleAndProfileLabel(sessionUser,tenantContext)}</small></span>
        <button type="button" className="icon-btn" title="Cerrar sesión" aria-label="Cerrar sesión" onClick={signOut}><LogOut size={18}/></button></div>
    </header>
-   <main className="main-content"><ExportScope.Provider value={exportScope}><ReportExport key={page} kind="page" name={title}/>
+   <main className="main-content"><ExportScope.Provider value={exportScope}>
    <PharmacyPresentationProvider pharmacies={pharmacies}>
-   <AppBreadcrumbs items={breadcrumbs} onNavigate={nav}/>
+   <div className="fm-report-nav"><AppBreadcrumbs items={breadcrumbs} onNavigate={nav}/><ReportExport key={page} kind="page" name={title}/></div>
    <SectionTabs page={page} canNavigate={canAccessPage} navigate={nav}/>
    <SectionLoadBoundary key={tenantContext.client.slug+":"+page}>
    <React.Suspense fallback={<LoadingStatus label="Cargando sección…"/>}>

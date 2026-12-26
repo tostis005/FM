@@ -21,10 +21,31 @@ async function spreadsheet(rows,colors){
  }));
  return new Blob([await book.xlsx.writeBuffer()],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
 }
+// El navegador puede recortar la cuadrícula desplazable al paginar.
+function printHeatmaps(copy,doc){
+ for(const grid of copy.querySelectorAll(".fm-heat-grid")){
+  const table=doc.createElement("table");
+  table.style.cssText="width:100%;min-width:0;table-layout:fixed;border-spacing:2px;break-inside:avoid;print-color-adjust:exact;-webkit-print-color-adjust:exact";
+  const size=grid.firstElementChild.children.length>17?8:10;
+  for(const row of grid.children){
+   const tr=table.insertRow();
+   for(const cell of row.children){
+    const td=tr.insertCell();
+    td.textContent=cell.textContent;
+    td.style.cssText="white-space:normal;overflow-wrap:anywhere;text-align:center;padding:7px 1px;font:bold "+size+"pt Arial;color:"+(cell.classList.contains("fm-heat-cell-strong")?"white":"#183344");
+    td.style.backgroundColor=cell.style.backgroundColor||"#e3ece9";
+   }
+  }
+  grid.parentElement.replaceWith(table);
+  const panel=table.closest(".fm-insight-panel");
+  if(panel)panel.style.cssText="display:block!important;width:100%;grid-column:1/-1;overflow:visible!important;break-inside:avoid";
+ }
+}
 async function visual({target,scope,name,page,format}){
  const frame=document.createElement("iframe");
  frame.style.cssText="position:fixed;left:-90000px;top:0;border:0;width:"+Math.max(1080,target.offsetWidth)+"px;height:1200px";
  document.body.append(frame);
+ let printing=false;
  try{
   const doc=frame.contentDocument,win=frame.contentWindow;
   const styles=[...document.querySelectorAll('style,link[rel=stylesheet]')].map(node=>new Promise(resolve=>{
@@ -58,6 +79,7 @@ async function visual({target,scope,name,page,format}){
     const span=doc.createElement("div");span.className=x.className;span.append(...x.childNodes);x.replaceWith(span);
    }else x.remove();
   });
+  if(format!=="PNG")printHeatmaps(copy,doc);
   doc.body.append(header,copy);await Promise.all(styles);doc.head.append(sheet);
   await Promise.all([...doc.images].map(img=>img.decode().catch(()=>{})));await doc.fonts.ready;
   for(const el of copy.querySelectorAll("*")){
@@ -70,7 +92,8 @@ async function visual({target,scope,name,page,format}){
   const width=Math.max(doc.body.scrollWidth,doc.documentElement.scrollWidth)+10;
   if(format!=="PNG"){
    doc.body.style.zoom=String(Math.min(1,1010/width));
-   win.focus();win.print();return;
+   win.addEventListener("afterprint",()=>setTimeout(()=>frame.remove(),500),{once:true});
+   win.focus();win.print();printing=true;return;
   }
   const height=doc.body.scrollHeight+20,scale=Math.min(2,16000/Math.max(width,height),Math.sqrt(32000000/(width*height)));
   if(scale<.4)throw Error("Informe demasiado grande para PNG. Usa PDF o acota el período.");
@@ -78,7 +101,7 @@ async function visual({target,scope,name,page,format}){
   const canvas=await capture(doc.body,{width,height,scale,backgroundColor:"#fff",useCORS:true,logging:false});
   const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
   if(!blob)throw Error("No se pudo generar la imagen.");return blob;
- }finally{setTimeout(()=>frame.remove(),1000)}
+ }finally{if(!printing)frame.remove();else if(frame.isConnected)setTimeout(()=>frame.remove(),300000)}
 }
 export async function deliver(options){
  const {format,rows,name,colors}=options;

@@ -704,6 +704,13 @@ export default function ModuloDemo({module,pharmacies=[],clientSlug="ampedia",an
  const chartSeries=isDashboard?["ventas","compras","Ventas y compras"]:
   module==="ventas"&&salesChartMode==="tickets"?["tickets",null,"Evolución de ventas"]:chartConfig;
 
+ const salesMonths=isDashboard&&!chartLoading&&!fastFailed?
+  chart.filter(r=>r.ventas!=null&&Number.isFinite(Number(r.ventas))):[];
+ const bestMonth=salesMonths.reduce((best,r)=>!best||Number(r.ventas)>Number(best.ventas)?r:best,null);
+ const pairedMonths=commercialReady&&fastPurchase.amountCoveragePct!==0&&
+  (fastPurchase.amountCoveragePct==null||fastPurchase.amountCoveragePct>=100)?
+  salesMonths.filter(r=>r.compras!=null&&Number.isFinite(Number(r.compras))):[];
+
  return <div className="fm-demo fm-demo-v2">
   <ReportPageHeader title={TITLES[module]||"Dashboard"} period={period} updatedAt={lastUpdated}
    onRefresh={()=>{setAsOf(new Date());setReloadKey(x=>x+1)}}
@@ -782,6 +789,12 @@ export default function ModuloDemo({module,pharmacies=[],clientSlug="ampedia",an
   {(module==="reposicion"||module==="compras")&&canNavigate("compras-preparador")&&
    <section className="fm-module-links"><button type="button" className="card fm-module-link"
     onClick={()=>go("compras-preparador")}><strong>Preparar pedido con datos de ventas y stock</strong><ArrowRight size={17}/></button></section>}
+  {bestMonth&&<section className="card fm-business-summary">
+   <div><h2>Negocio de un vistazo</h2><small>{salesMonths.length} {salesMonths.length===1?"mes con datos":"meses con datos"} · Incluye períodos parciales</small></div>
+   <div>Venta media mensual<strong>{euro(salesMonths.reduce((sum,r)=>sum+Number(r.ventas),0)/salesMonths.length)}</strong></div>
+   {salesMonths.length>1&&<div>Mayor venta mensual · {bestMonth.month}<strong>{euro(bestMonth.ventas)}</strong></div>}
+   {pairedMonths.length===salesMonths.length&&<div>Meses con ventas superiores a compras<strong>{pairedMonths.filter(r=>Number(r.ventas)>Number(r.compras)).length} de {pairedMonths.length}</strong></div>}
+  </section>}
   {isDashboard&&<section className="fm-module-links" aria-label="Acciones principales">
    {[
     ["acciones","Gestionar oportunidades y ahorro"],

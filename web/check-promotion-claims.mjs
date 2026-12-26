@@ -1,3 +1,4 @@
+import {readFileSync} from "node:fs";
 import {chromium} from "playwright";
 import assert from "node:assert/strict";
 
@@ -104,5 +105,31 @@ try {
   assert.equal(await file.failure(),null);
  }
  assert.deepEqual(errors,[]);
+ // Verificar la copia imprimible sin abrir el diálogo nativo en CI.
+ const fixture=await browser.newPage();
+ await fixture.setContent('<main class="main-content"><section class="card fm-insight-panel"><div class="fm-heat-scroll"><div class="fm-heat-grid"></div></div></section></main>');
+ await fixture.addScriptTag({type:"module",content:readFileSync(new URL("./src/reportFiles.js",import.meta.url),"utf8")+"\nwindow.testDeliver=deliver;"});
+ await fixture.waitForFunction(()=>window.testDeliver!==undefined);
+ for(const whole of [false,true]){
+  const html=await fixture.evaluate(async whole=>{
+   const grid=document.querySelector(".fm-heat-grid");
+   grid.innerHTML=Array.from({length:8},(_,i)=>"<div>"+Array.from({length:25},(_,j)=>'<div style="background-color:green">'+i+"-"+j+"</div>").join("")+"</div>").join("");
+   const append=document.body.append.bind(document.body);
+   let html;
+   document.body.append=frame=>{append(frame);frame.contentWindow.print=()=>{html=frame.contentDocument.documentElement.outerHTML;};};
+   await window.testDeliver({target:document.querySelector(whole?"main":"section"),scope:{client:"Test"},name:"Mapa",format:"PDF",page:whole});
+   document.body.append=append;
+   return html;
+  },whole);
+  const preview=await browser.newPage();
+  await preview.setContent(html);
+  await preview.emulateMedia({media:"print"});
+  assert.equal(await preview.locator("td").count(),200);
+  assert.equal(await preview.locator("td").last().innerText(),"7-24");
+  assert.ok(await preview.locator("td").last().isVisible());
+  assert.ok((await preview.pdf({preferCSSPageSize:true})).length>1000);
+  await preview.close();
+ }
+ await fixture.close();
  console.log("ABONOS_MOVIL_OK: manual con fichero obligatorio, pago parcial, promoción con datos y Excel generado");
 }catch(error){console.error("Pantalla:",(await page.locator("body").innerText()).slice(0,4000),"Errores:",errors);throw error;}finally{await browser.close();}

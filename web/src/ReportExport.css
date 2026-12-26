@@ -1,6 +1,6 @@
 .fm-export{display:inline-flex;gap:6px;align-items:center;justify-content:center;border:1px solid #d5e2df;background:white;color:#12664e;border-radius:8px;padding:7px 10px;font:600 13px/1.25 inherit;cursor:pointer;white-space:nowrap}
 .fm-export:hover{background:#ecfaf5}.fm-export:disabled{opacity:.55;cursor:default}
-.fm-export-page{float:right;margin:0 0 8px 8px}.fm-export-table{margin:4px 0}
+.fm-report-nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%}.fm-export-page{margin:0 0 8px auto;flex:none}.fm-export-table{margin:4px 0}
 *:has(>.fm-export-chart){position:relative}
 .fm-export-chart{position:absolute;right:10px;top:10px;z-index:2;padding:7px}
 *:has(>.fm-export-chart) :is(h2,.fm-sales-card-heading){padding-right:30px}

@@ -461,3 +461,7 @@
 .fm-demo-v2 .fm-demo-graph.fm-sales-graph{padding:21px!important}
 .fm-demo-v2 .fm-demo-graph.fm-sales-graph .fm-demo-chart{margin-top:0}
 @media(max-width:650px){.fm-demo-v2 .fm-demo-graph.fm-sales-graph{padding:14px!important}}
+
+.main-content>.fm-demo-v2{width:100%;max-width:none;min-width:0}
+.fm-business-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));align-items:center;gap:18px;padding:20px;color:#46645e;font-size:14px}
+.fm-business-summary h2,.fm-business-summary strong{display:block;font-size:18px;color:#125d4b;margin:4px 0}

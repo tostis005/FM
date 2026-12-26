@@ -44,4 +44,32 @@ BEGIN
  EXCEPTION WHEN check_violation THEN NULL;
  END;
 END $$;
+-- Ejecutar sobre una instalación con migración 079. Comprobar que el alta
+-- automática es parte de la escritura de la promoción y no depende de la UI.
+DO $$
+DECLARE
+ p text := 'promocion-ci-auto-'||txid_current();
+ a uuid;
+BEGIN
+ INSERT INTO ampedia.fm_promociones(id,documento,creado_por,actualizado_por)
+ VALUES(p,jsonb_build_object('id',p,'name','Promoción borrador CI','status','Borrador',
+  'laboratory','Laboratorio prueba','laboratoryKey','P:1','start','2026-12-01','end','2026-12-31'),'ci','ci');
+ SELECT id INTO a FROM farmetrica.abonos_laboratorio WHERE cliente_slug='ampedia' AND promocion_id=p;
+ IF a IS NULL OR NOT EXISTS(SELECT 1 FROM farmetrica.abonos_laboratorio WHERE cliente_slug='ampedia' AND id=a
+   AND estado='pendiente' AND importe_centimos IS NULL AND archivo IS NULL AND NOT gestionado) THEN
+  RAISE EXCEPTION 'No se crea el abono pendiente automáticamente';
+ END IF;
+ UPDATE ampedia.fm_promociones SET documento=documento||'{"name":"Promoción actualizada CI"}'::jsonb WHERE id=p;
+ IF (SELECT count(*) FROM farmetrica.abonos_laboratorio WHERE cliente_slug='ampedia' AND promocion_id=p)<>1
+  OR NOT EXISTS(SELECT 1 FROM farmetrica.abonos_laboratorio WHERE id=a AND concepto='Promoción actualizada CI') THEN
+  RAISE EXCEPTION 'La promoción no sincroniza su abono o lo duplica';
+ END IF;
+ UPDATE farmetrica.abonos_laboratorio SET gestionado=true,importe_centimos=1000,estado='reclamado',
+  fecha_envio='2026-12-10',archivo_nombre='envio.pdf',archivo=convert_to('pdf','UTF8') WHERE cliente_slug='ampedia' AND id=a;
+ DELETE FROM ampedia.fm_promociones WHERE id=p;
+ IF NOT EXISTS(SELECT 1 FROM farmetrica.abonos_laboratorio WHERE id=a AND importe_centimos=1000 AND archivo IS NOT NULL) THEN
+  RAISE EXCEPTION 'Se ha perdido un expediente ya gestionado';
+ END IF;
+END $$;
 ROLLBACK;
+

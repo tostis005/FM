@@ -313,6 +313,8 @@ export function setupTenant(app,pool,{requireUser,requireSuperadmin,
       await db.query(`CREATE INDEX ON "${slug}".fm_promocion_revisiones (promocion_id,cambiado_en DESC)`);
       await db.query("INSERT INTO farmetrica.clientes(slug,nombre,esquema_datos) VALUES($1,$2,$1)",
         [slug,name]);
+      await db.query(`CREATE TRIGGER fm_abono_automatico AFTER INSERT OR UPDATE OF documento OR DELETE ON "${slug}".fm_promociones
+        FOR EACH ROW EXECUTE FUNCTION farmetrica.abono_desde_promocion()`);
       await db.query("INSERT INTO farmetrica.cliente_modulos(cliente_slug,modulo_clave,habilitado) SELECT $1,clave,false FROM farmetrica.modulos",[slug]);
       // Preparar tablas nuevas sin alterar ventas/compras heredadas.
       await db.query("SELECT farmetrica.preparar_modelo_documental($1)",[slug]);
@@ -1065,3 +1067,4 @@ function validatePharmacy(body){
     typeof body?.active!=="boolean")throw Error("Revisa los campos de la farmacia");
   return {name,city,sourceCode,sourceHost:sourceHost||null,sourceDatabase,active:body.active};
 }
+

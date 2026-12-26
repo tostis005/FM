@@ -11,6 +11,10 @@ const pharmacy={id:"1",name:"Farmacia de prueba",active:true,sourceCode:"TEST"};
 const campaign={id:"PROMO-1",name:"Campaña del catálogo",laboratoryKey:"P:21",laboratory:"Laboratorio maestro",
  start:"2026-12-01",end:"2026-12-31",status:"Activa",type:"descuento_porcentaje",discountPercent:20,
  cns:["123456"],targets:{"1":10},sales:{}};
+const autoId="6a2d178e-bcfb-4368-8ee8-d91bd9dab205";
+records.push({id:autoId,promotionId:campaign.id,concept:campaign.name,laboratoryKey:campaign.laboratoryKey,
+ laboratory:campaign.laboratory,from:campaign.start,to:campaign.end,status:"pendiente",
+ amountCents:null,paidCents:0,notes:"",fileName:null,sentOn:null,payments:[],revision:1,updatedAt:new Date().toISOString()});
 const ctx={user,role:user.role,client:{slug:"ampedia",name:"Ampedia",schema:"ampedia"},
  clients:[{slug:"ampedia",name:"Ampedia"}],pharmacies:[pharmacy],warehouses:[],
  sections:{dashboard:true,promociones:true,"seguimiento-global":true},
@@ -30,14 +34,16 @@ await page.route("**/api/**",async route=>{
   quantity:2,pvp:10,gross:20,lineDiscount:0,net:20}]};
  else if(path==="/api/tenant/abonos-laboratorio"&&method==="GET")data={items:records};
  else if(path==="/api/tenant/abonos-laboratorio"&&method==="POST"){
-  const meta=JSON.parse(decodeURIComponent(req.headers()["x-claim-metadata"]));
-  assert.ok(req.postDataBuffer()?.length>0);
+  const meta=req.headers()["x-claim-metadata"]?
+   JSON.parse(decodeURIComponent(req.headers()["x-claim-metadata"])):req.postDataJSON();
   writes.push({method,meta});
   const item={...meta,concept:meta.promotionId?campaign.name:meta.concept,laboratory:"Laboratorio maestro",
-   fileSize:req.postDataBuffer().length,revision:1,updatedAt:new Date().toISOString()};
+   fileSize:meta.fileName?req.postDataBuffer().length:null,revision:1,updatedAt:new Date().toISOString()};
   records.unshift(item);data={item};
  }else if(path.startsWith("/api/tenant/abonos-laboratorio/")&&method==="PUT"){
-  const meta=req.postDataJSON();writes.push({method,meta});
+  const meta=req.headers()["x-claim-metadata"]?
+   JSON.parse(decodeURIComponent(req.headers()["x-claim-metadata"])):req.postDataJSON();
+  writes.push({method,meta});
   const row=records.find(r=>r.id===meta.id);assert.ok(row);
   Object.assign(row,meta,{revision:row.revision+1});data={item:row};
  }
@@ -47,54 +53,51 @@ try {
  await page.goto(BASE+"/promociones/abonos",{waitUntil:"domcontentloaded"});
  await page.getByRole("heading",{name:"Seguimiento de abonos"}).waitFor({timeout:20000});
  await page.locator("tbody tr").filter({hasText:"Campaña del catálogo"}).first().waitFor({timeout:15000});
- await page.getByRole("button",{name:"Registrar envío"}).waitFor();
- await page.getByRole("button",{name:"Nueva reclamación manual"}).click();
+ await page.locator("tbody tr").filter({hasText:campaign.name}).getByRole("button",{name:"Editar"}).waitFor();
+ await page.getByRole("button",{name:"Nuevo abono manual"}).click();
  await page.getByLabel("Concepto",{exact:true}).fill("Promo manual");
  const laboratory=page.getByRole("combobox",{name:"Laboratorio de la reclamación"});
  await laboratory.fill("maestro");
  await page.getByRole("option",{name:"Laboratorio maestro"}).click();
+ // Una solicitud pendiente de enviar se puede registrar sin fichero ni importe.
+ await page.getByRole("button",{name:"Guardar abono"}).click();
+ const manual=page.locator("tbody tr").filter({hasText:"Promo manual"}).first();
+ await manual.waitFor({timeout:15000});
+ assert.equal(writes[0].meta.amountCents,null);
+ assert.equal(writes[0].meta.promotionId,null);
+ await manual.getByRole("button",{name:"Editar"}).click();
+ await page.getByRole("heading",{name:"Editar abono"}).waitFor({timeout:15000});
  await page.getByLabel("Importe a reclamar (€)",{exact:true}).fill("125,50");
- await page.getByRole("button",{name:"Guardar reclamación"}).click();
+ await page.getByLabel("Estado",{exact:true}).selectOption("parcial");
+ await page.getByLabel("Importe abonado (€)",{exact:true}).fill("50");
+ await page.getByRole("button",{name:"Guardar abono"}).click();
  await page.getByRole("alert").filter({hasText:"Adjunta un justificante"}).waitFor();
  await page.getByLabel("Adjuntar justificante").setInputFiles({
   name:"factura.pdf",mimeType:"application/pdf",buffer:Buffer.from("pdf")});
- await page.getByRole("button",{name:"Guardar reclamación"}).click();
- const manual=page.locator("tbody tr").filter({hasText:"Promo manual"}).first();
- await manual.waitFor({timeout:15000});
- assert.equal(writes[0].meta.amountCents,12550);
- assert.equal(writes[0].meta.promotionId,null);
- assert.equal(writes[0].meta.fileName,"factura.pdf");
- await manual.getByRole("button",{name:"Editar"}).click();
- await page.getByRole("heading",{name:"Editar reclamación"}).waitFor({timeout:15000});
  await page.getByLabel("Fecha de envío al laboratorio",{exact:true}).fill("2026-12-10");
- await page.getByLabel("Fecha de abono",{exact:true}).fill("2026-12-15");
- await page.getByLabel("Nuevo abono (€)",{exact:true}).fill("50");
- await page.getByRole("button",{name:"Añadir abono"}).click();
- await page.getByRole("button",{name:"Guardar reclamación"}).click();
+ await page.getByRole("button",{name:"Guardar abono"}).click();
  await manual.waitFor({timeout:15000});
  assert.equal(writes[1].meta.paidCents,5000);
  assert.equal(writes[1].method,"PUT");
  assert.equal(writes[1].meta.sentOn,"2026-12-10");
- assert.deepEqual(writes[1].meta.payments,[{date:"2026-12-15",method:"cuenta",amountCents:5000}]);
+ assert.equal(writes[1].meta.fileName,"factura.pdf");
 
- // Entrada desde una promoción. El maestro, período y concepto se
- // recuperan automáticamente y el Excel se usa como justificante.
+ // La promoción ya tiene un registro guardado: editar, no crear.
  await page.goto(BASE+"/promociones/abonos?promocion=PROMO-1",{waitUntil:"domcontentloaded"});
- await page.getByRole("heading",{name:"Nueva reclamación de abono"}).waitFor({timeout:20000});
+ await page.getByRole("heading",{name:"Editar abono"}).waitFor({timeout:20000});
  await page.waitForFunction(()=>document.querySelector('[aria-label="Laboratorio de la reclamación"]')?.value==="Laboratorio maestro");
- assert.equal(await page.getByLabel("Promoción",{exact:true}).inputValue(),"PROMO-1");
- assert.equal(await page.getByLabel("Período desde",{exact:true}).inputValue(),"2026-12-01");
- assert.equal(await page.getByLabel("Período hasta",{exact:true}).inputValue(),"2026-12-31");
- await page.getByRole("button",{name:"Generar Excel con promociones aplicadas"}).click();
- await page.getByText("Excel generado",{exact:false}).waitFor({timeout:20000});
- assert.equal(await page.getByLabel("Importe a reclamar (€)",{exact:true}).inputValue(),"4.00");
- // Se puede ajustar el importe al acuerdo comercial.
+ assert.equal(await page.getByLabel("Concepto",{exact:true}).inputValue(),campaign.name);
+ await page.getByLabel("Adjuntar justificante").setInputFiles({
+  name:"envio.xlsx",mimeType:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",buffer:Buffer.from("excel")});
+ assert.equal(await page.getByLabel("Estado",{exact:true}).inputValue(),"reclamado");
  await page.getByLabel("Importe a reclamar (€)",{exact:true}).fill("3,50");
- await page.getByRole("button",{name:"Guardar reclamación"}).click();
- await page.locator("tbody tr").filter({hasText:"Campaña del catálogo"}).getByRole("button",{name:"Editar"}).waitFor({timeout:15000});
+ await page.getByRole("button",{name:"Guardar abono"}).click();
+ await page.locator("tbody tr").filter({hasText:campaign.name}).getByRole("button",{name:"Editar"}).waitFor({timeout:15000});
+ assert.equal(writes[2].method,"PUT");
+ assert.equal(writes[2].meta.id,autoId);
  assert.equal(writes[2].meta.promotionId,"PROMO-1");
  assert.equal(writes[2].meta.amountCents,350);
- assert.match(writes[2].meta.fileName,/promociones_aplicadas_laboratorio\.xlsx$/);
+ assert.equal(writes[2].meta.fileName,"envio.xlsx");
  assert.equal(records.length,2);
  for(const [kind,format,extension] of [["table","Excel","xlsx"],["table","CSV","csv"],["page","PNG","png"]]){
   await page.locator(".fm-export-"+kind).first().click({timeout:8000});
@@ -131,5 +134,6 @@ try {
   await preview.close();
  }
  await fixture.close();
- console.log("ABONOS_MOVIL_OK: manual con fichero obligatorio, pago parcial, promoción con datos y Excel generado");
+ console.log("ABONOS_MOVIL_OK: manual pendiente, pago parcial, promoción automática con justificante");
 }catch(error){console.error("Pantalla:",(await page.locator("body").innerText()).slice(0,4000),"Errores:",errors);throw error;}finally{await browser.close();}
+

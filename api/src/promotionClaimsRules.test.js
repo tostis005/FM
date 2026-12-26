@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {normalizeClaimBody,parseClaimUpload,claimFileName,claimPaymentsValid} from "./promotionClaimsRules.js";
+import {normalizeClaimBody,parseClaimUpload,claimFileName,claimPaymentsValid,claimDocumentValid} from "./promotionClaimsRules.js";
 const body={id:"4a2d178e-bcfb-4368-8ee8-d91bd9dab205",concept:"Promoción externa",
  laboratoryKey:"P:21",amountCents:12345,paidCents:0,status:"pendiente",notes:"Factura diciembre",
  from:"2026-12-01",to:"2026-12-31"};
 const upload=(metadata,bytes=Buffer.from("pdf"))=>({body:bytes,get:()=>encodeURIComponent(JSON.stringify(metadata))});
-test("manual con maestro, importe exacto y justificante obligatorio en alta",()=>{
+test("manual con maestro, importe exacto y justificante cuando se envía",()=>{
  assert.ok(normalizeClaimBody(body));
- assert.equal(parseClaimUpload({body}),null);
+ assert.ok(parseClaimUpload({body}));
  const parsed=parseClaimUpload(upload({...body,fileName:"Liquidación.pdf"}));
  assert.equal(parsed.data.promotionId,null);
  assert.equal(parsed.data.amountCents,12345);
@@ -50,4 +50,20 @@ test("abonos nuevos requieren fecha, método, importe y preservan el histórico"
  assert.equal(claimPaymentsValid({...normalized,status:"abonado",paidCents:12345,payments:[{...a,method:"otro"},b]},stored),false);
  assert.equal(normalizeClaimBody({...body,payments:[{...a,method:"invalid"}]}),null);
  assert.ok(claimPaymentsValid({...normalized,status:"parcial",paidCents:5000,payments:[],sentOn:null},{paidCents:5000,payments:[]}));
+});
+
+
+test("registro pendiente sin importe, envío con justificante y actualización simple de saldo",()=>{
+ const auto={...body,promotionId:"promo1",laboratoryKey:null,amountCents:null};
+ assert.ok(normalizeClaimBody(auto));
+ assert.ok(normalizeClaimBody({...body,amountCents:null}));
+ const sent=normalizeClaimBody({...body,status:"reclamado",amountCents:null,sentOn:"2026-12-10"});
+ assert.ok(sent);
+ assert.equal(claimDocumentValid(sent,null),false);
+ assert.ok(claimDocumentValid(sent,{name:"prueba.pdf"}));
+ const paid=normalizeClaimBody({...body,status:"abonado",paidCents:12345,sentOn:"2026-12-10"});
+ assert.ok(claimPaymentsValid(paid,{payments:[{date:"2026-12-15",method:"cuenta",amountCents:5000}],paidCents:5000}));
+ assert.ok(claimDocumentValid(paid,null,{fileName:"prueba.pdf",sentOn:"2026-12-10"}));
+ assert.equal(claimPaymentsValid({...paid,paidCents:4000},{payments:[{date:"2026-12-15",method:"cuenta",amountCents:5000}]}),false);
+ assert.equal(normalizeClaimBody({...paid,amountCents:null}),null);
 });

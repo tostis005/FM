@@ -25,3 +25,8 @@
 @media(max-width:650px){.fm-claim-totals,.fm-claim-fields{grid-template-columns:1fr}.fm-claim-form{padding:14px}.fm-claim-actions>.btn{flex:1}}
 
 .fm-claim-payment-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--border,#d9e3e7)}
+
+
+.fm-claim-document{padding:14px;border:1px solid var(--border,#d9e3e7);border-radius:8px}
+.fm-claim-details{margin-top:16px;color:var(--muted,#61747b)}
+.fm-claim-details summary{cursor:pointer;font-weight:600;margin-bottom:12px}

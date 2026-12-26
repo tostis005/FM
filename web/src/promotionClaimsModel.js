@@ -2,19 +2,6 @@ export const CLAIM_STATE_LABELS={
  pendiente:"Pendiente de envío",reclamado:"Pendiente de abono",parcial:"Abonado parcialmente",abonado:"Abonado",rechazado:"Rechazado"
 };
 export const CLAIM_METHOD_LABELS={cuenta:"Abono en cuenta",producto:"Abono en producto",factura:"Descuento en factura",otro:"Otro"};
-// La promoción ya es un registro persistente. Mostrar su seguimiento antes de
-// materializar el expediente evita altas masivas y duplicar importes históricos.
-export function claimTrackingRows(rows,promotions){
- const existing=new Set(rows.filter(r=>r.promotionId).map(r=>String(r.promotionId)));
- const automatic=promotions.filter(p=>p.id!=null&&!existing.has(String(p.id))).map(p=>({
-  id:"promotion:"+p.id,promotionId:String(p.id),concept:p.name,
-  laboratory:p.laboratory||p.subtitle||"",from:p.start||"",to:p.end||"",
-  status:"pendiente",amountCents:null,paidCents:0,automatic:true,
-  canRegister:p.managerCanEdit!==false&&["Activa","Finalizada"].includes(p.status),
-  updatedAt:p.updatedAt||p.start||""
- }));
- return [...rows,...automatic];
-}
 export const paymentCents=payments=>(payments||[]).reduce((sum,p)=>sum+p.amountCents,0);
 export const CLAIM_MAX_BYTES=15*1024*1024;
 export const CLAIM_FILE_ACCEPT=".pdf,.xlsx,.xls,.csv,.zip,.png,.jpg,.jpeg,.docx,.txt";
@@ -28,30 +15,32 @@ export function claimAmountCents(value){
 export function claimAmountInput(cents){
  return Number.isInteger(cents)?(cents/100).toFixed(2):"";
 }
-export const outstandingCents=row=>row.status==="rechazado"?0:row.amountCents-row.paidCents;
+export const outstandingCents=row=>row.status==="rechazado"?0:row.amountCents==null?null:Math.max(0,row.amountCents-row.paidCents);
 export function claimTotals(rows){
- return rows.reduce((a,r)=>({claimed:a.claimed+r.amountCents,paid:a.paid+r.paidCents,
-  pending:a.pending+outstandingCents(r)}),{claimed:0,paid:0,pending:0});
+ return rows.reduce((a,r)=>({claimed:a.claimed+(r.amountCents??0),paid:a.paid+r.paidCents,
+  pending:a.pending+(outstandingCents(r)??0)}),{claimed:0,paid:0,pending:0});
 }
 export function claimMoney(cents){
  return new Intl.NumberFormat("es-ES",{style:"currency",currency:"EUR"}).format(cents/100);
 }
 export function validateClaimForm(form,file,editing=false){
- const amount=claimAmountCents(form.amount),paid=claimAmountCents(form.paid);
- if(!form.laboratoryKey)return "Selecciona un laboratorio del maestro.";
- if(form.origin==="manual"&&!form.concept.trim())return "Indica el concepto de la reclamación.";
- if(form.origin==="promotion"&&!form.promotionId)return "Selecciona la promoción.";
+ const amount=claimAmountCents(form.amount),paid=form.status==="abonado"?amount:claimAmountCents(form.paid);
+ if(!form.laboratoryKey&&(form.origin==="manual"||!form.laboratory&&form.status!=="pendiente"))return "Selecciona un laboratorio del maestro.";
+ if(form.origin==="manual"&&!form.concept.trim())return "Indica el concepto del abono.";
+ if(form.origin==="promotion"&&!form.promotionId)return "No se encontró la promoción.";
  if(form.from&&form.to&&form.from>form.to)return "La fecha de fin no puede ser anterior a la de inicio.";
- if(amount===null||amount<=0)return "Indica un importe a reclamar mayor que cero.";
- if(paid===null||paid>amount)return "El importe abonado no puede superar el importe reclamado.";
- if(form.status==="abonado"?paid!==amount:form.status==="parcial"?paid<=0||paid>=amount:paid!==0)
+ if(String(form.amount??"").trim()&&(amount===null||amount<=0))return "Indica un importe válido mayor que cero.";
+ if(paid===null||paid>(amount??0))return "El importe abonado no puede superar el importe reclamado.";
+ if(form.status==="abonado"?amount===null||paid!==amount:form.status==="parcial"?paid<=0||paid>=amount:paid!==0)
   return "Revisa el estado y el importe abonado.";
- if(!editing&&!file)return "Adjunta un justificante de la reclamación.";
- if(form.payments){
-  if(form.status==="reclamado"&&!form.sentOn&&!form.legacySent)return "Indica la fecha de envío al laboratorio.";
-  if(form.status==="pendiente"&&form.sentOn)return "Cambia el estado a pendiente de abono para registrar el envío.";
-  if(form.payments.slice(form.savedPaymentCount||0).some(p=>!form.sentOn||p.date<form.sentOn))return "Indica una fecha de envío anterior o igual a los abonos.";
- }
+ if(paid<paymentCents(form.payments))return "El importe abonado no puede ser inferior a los pagos del historial.";
+ const hasFile=Boolean(file||form.fileName);
+ const hasSent=Boolean(form.sentOn||form.originalSentOn||(editing&&form.originalStatus&&form.originalStatus!=="pendiente"&&form.fileName));
+ if(["reclamado","parcial","abonado"].includes(form.status)&&(!hasFile||!hasSent))
+  return "Adjunta un justificante e indica la fecha de envío al laboratorio.";
+ if(form.status==="rechazado"&&form.sentOn&&!hasFile)return "Adjunta el justificante del envío al laboratorio.";
+ if(form.status==="pendiente"&&(form.sentOn||form.originalSentOn))return "El abono ya tiene fecha de envío.";
+ if(form.sentOn&&(form.payments||[]).some(p=>p.date<form.sentOn))return "La fecha de envío no puede ser posterior a un abono del historial.";
  if(file&&(!file.size||file.size>CLAIM_MAX_BYTES||
     !/\.(pdf|xlsx|xls|csv|zip|png|jpe?g|docx|txt)$/i.test(file.name)))
   return "Selecciona un archivo permitido de hasta 15 MB.";
@@ -72,3 +61,4 @@ export function suggestedClaimCents(lines){
  }
  return cents>0?cents:null;
 }
+

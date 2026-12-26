@@ -1,13 +1,11 @@
 import express from "express";
-import {createHash} from "node:crypto";
 import {recordAudit} from "./activityAudit.js";
 import {profileAllows} from "./profilePolicy.js";
 import {laboratoryAllowedSites} from "./laboratoryOptionCache.js";
-import {CLAIM_ID,parseClaimUpload,claimPaymentsValid} from "./promotionClaimsRules.js";
+import {CLAIM_ID,parseClaimUpload,claimPaymentsValid,claimDocumentValid} from "./promotionClaimsRules.js";
 
 const ROOT="/api/tenant/abonos-laboratorio";
 const ROLE=new Set(["gestor","administrador","superadministrador"]);
-const SCHEMA=/^[a-z][a-z0-9_]{1,62}$/;
 const FIELDS=`id::text,promocion_id AS "promotionId",concepto AS concept,
  laboratorio_clave AS "laboratoryKey",laboratorio_nombre AS "laboratory",
  periodo_desde::text AS "from",periodo_hasta::text AS "to",
@@ -37,7 +35,8 @@ export function setupPromotionClaims(app,pool,{requireTenantModule,readLaborator
  async function resolveLab(req,key,stored){
   // Conservar un nombre histórico en una reclamación ya registrada, incluso si
   // luego se fusiona el laboratorio. Las nuevas altas usan el maestro vigente.
-  if(stored?.laboratoryKey===key)return stored.laboratory;
+  if(stored?.laboratoryKey===key&&stored?.laboratory)return stored.laboratory;
+  if(!key)return null;
   const items=await readLaboratoryOptions(pool,req.context,laboratoryAllowedSites(req.context));
   return items.find(item=>item.key===key)?.name||null;
  }
@@ -50,25 +49,12 @@ export function setupPromotionClaims(app,pool,{requireTenantModule,readLaborator
   const parsed=parseClaimUpload(req);
   if(!parsed)return fail(res,"Revisa laboratorio, importe, estado, fechas y justificante (máximo 15 MB)");
   const {data:d,file}=parsed,slug=req.context.client.slug;
-  if(!claimPaymentsValid(d))return fail(res,"Revisa fecha de envío y desglose de abonos");
-  let concept=d.concept;
-  if(d.promotionId){
-   const schema=req.context.client.schema;
-   if(!SCHEMA.test(schema))return fail(res,"Cliente no válido");
-   const {rows}=await pool.query(`SELECT documento FROM "${schema}".fm_promociones WHERE id=$1`,[d.promotionId]);
-   const p=rows[0]?.documento;
-   if(!p||(!["Activa","Finalizada"].includes(p.status)&&!p.closedAt&&!p.closedOn))return fail(res,"Selecciona una promoción publicada del cliente");
-   if(Object.keys(p.targets||{}).some(id=>!req.context.allowedPharmacyIds.map(String).includes(id)))
-    return fail(res,"La promoción incluye farmacias fuera de tu ámbito",403);
-   // Las reclamaciones antiguas se mantienen. Una nueva promoción se materializa
-   // una sola vez; la clave estable evita duplicados ante altas simultáneas.
-   const existing=await pool.query("SELECT id FROM farmetrica.abonos_laboratorio WHERE cliente_slug=$1 AND promocion_id=$2 LIMIT 1",[slug,d.promotionId]);
-   if(existing.rows.length)return fail(res,"Esta promoción ya tiene seguimiento. Actualiza el listado.",409);
-   const hex=createHash("sha256").update(JSON.stringify([slug,d.promotionId])).digest("hex").slice(0,32);
-   d.id=[hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join("-");
-   concept=String(p.name||"").trim();
-   if(!concept||concept.length>250)return fail(res,"La promoción no tiene un nombre válido");
-  }
+  if(!claimPaymentsValid(d))return fail(res,"Revisa fecha de envío e importes de abono");
+  if(!claimDocumentValid(d,file))return fail(res,"Adjunta el justificante e indica la fecha de envío al laboratorio");
+  // Las promociones ya crean su registro dentro de la misma transacción.
+  // No hay una segunda vía de alta que pueda duplicarlo (clientes antiguos).
+  if(d.promotionId)return fail(res,"La promoción ya tiene seguimiento automático. Actualiza el listado.",409);
+  const concept=d.concept;
   const lab=await resolveLab(req,d.laboratoryKey);
   if(!lab)return fail(res,"Selecciona un laboratorio válido del maestro");
   const {rows}=await pool.query(`INSERT INTO farmetrica.abonos_laboratorio
@@ -76,7 +62,7 @@ export function setupPromotionClaims(app,pool,{requireTenantModule,readLaborator
     importe_centimos,abonado_centimos,estado,notas,archivo_nombre,archivo,creado_por,actualizado_por,fecha_envio,pagos)
    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$15,$16,$17::jsonb)
    ON CONFLICT(cliente_slug,id) DO NOTHING RETURNING ${FIELDS}`,
-   [slug,d.id,d.promotionId,concept,d.laboratoryKey,lab,d.from,d.to,d.amountCents,d.paidCents,d.status,d.notes,file.name,file.bytes,req.user.email,d.sentOn,JSON.stringify(d.payments||[])]);
+   [slug,d.id,d.promotionId,concept,d.laboratoryKey,lab,d.from,d.to,d.amountCents,d.paidCents,d.status,d.notes,file?.name??null,file?.bytes??null,req.user.email,d.sentOn,JSON.stringify(d.payments||[])]);
   if(!rows.length)return fail(res,"El abono ya se guardó. Actualiza el listado antes de volver a intentarlo",409);
   res.status(201).json({item:rows[0]});
  }));
@@ -89,16 +75,17 @@ export function setupPromotionClaims(app,pool,{requireTenantModule,readLaborator
   if(!stored)return fail(res,"Abono no encontrado",404);
   if(stored.revision!==d.revision)return fail(res,"Otra persona ha modificado este abono. Actualiza el listado y vuelve a intentarlo",409);
   if(stored.promotionId!==d.promotionId)return fail(res,"No se puede cambiar el origen de un abono");
+  if(!claimDocumentValid(d,file,stored))return fail(res,"Adjunta el justificante e indica la fecha de envío al laboratorio");
   if(!claimPaymentsValid(d,stored))return fail(res,"Revisa fecha de envío y desglose de abonos; no se pueden alterar pagos registrados");
   const concept=stored.promotionId?stored.concept:d.concept;
   if(!concept)return fail(res,"Indica el concepto");
-  const lab=await resolveLab(req,d.laboratoryKey,stored);
-  if(!lab)return fail(res,"Selecciona un laboratorio válido del maestro");
+  const lab=await resolveLab(req,d.laboratoryKey,stored)??(!d.laboratoryKey&&stored.promotionId?stored.laboratory:null);
+  if(!lab&&(!stored.promotionId||d.laboratoryKey||d.status!=="pendiente"))return fail(res,"Selecciona un laboratorio válido del maestro");
   const {rows}=await pool.query(`UPDATE farmetrica.abonos_laboratorio SET
    concepto=$3,laboratorio_clave=$4,laboratorio_nombre=$5,periodo_desde=$6,periodo_hasta=$7,
    importe_centimos=$8,abonado_centimos=$9,estado=$10,notas=$11,
    archivo_nombre=COALESCE($12,archivo_nombre),archivo=COALESCE($13,archivo),
-   actualizado_por=$14,actualizado_en=now(),revision=revision+1,fecha_envio=COALESCE($16,fecha_envio),pagos=COALESCE($17::jsonb,pagos)
+   actualizado_por=$14,actualizado_en=now(),revision=revision+1,gestionado=true,fecha_envio=COALESCE($16,fecha_envio),pagos=COALESCE($17::jsonb,pagos)
    WHERE cliente_slug=$1 AND id=$2 AND revision=$15 RETURNING ${FIELDS}`,
    [slug,d.id,concept,d.laboratoryKey,lab,d.from,d.to,d.amountCents,d.paidCents,d.status,d.notes,file?.name??null,file?.bytes??null,req.user.email,d.revision,d.sentOn,d.payments===undefined?null:JSON.stringify(d.payments)]);
   if(!rows.length)return fail(res,"Otra persona ha modificado este abono. Actualiza el listado y vuelve a intentarlo",409);
@@ -108,7 +95,7 @@ export function setupPromotionClaims(app,pool,{requireTenantModule,readLaborator
   if(!CLAIM_ID.test(req.params.id))return fail(res,"Abono no válido");
   const {rows}=await pool.query("SELECT archivo_nombre,archivo FROM farmetrica.abonos_laboratorio WHERE cliente_slug=$1 AND id=$2",
    [req.context.client.slug,req.params.id]);
-  if(!rows.length)return fail(res,"Justificante no encontrado",404);
+  if(!rows.length||!rows[0].archivo||!rows[0].archivo_nombre)return fail(res,"Justificante no encontrado",404);
   const file=rows[0];
   await recordAudit(pool,req,{action:"document_download",section:"promociones-abonos",severity:"high",detail:"Justificante de abono "+req.params.id,bytes:file.archivo.length});
   res.set("Content-Type","application/octet-stream");
@@ -118,3 +105,4 @@ export function setupPromotionClaims(app,pool,{requireTenantModule,readLaborator
   res.end(file.archivo);
  }));
 }
+

@@ -1644,8 +1644,7 @@ function App(){
 </>}
 {page==="promociones-abonos"&&<PromotionClaims key={tenantContext.client.slug+":"+window.location.search}
   clientSlug={tenantContext.client.slug} promotions={promotionStoreStatus==="connected"?promos:[]}
-  promotionsReady={promotionStoreStatus==="connected"} promotionError={promotionStoreStatus==="error"}
-  refreshPromotions={()=>void retryPromotions()} pharmacies={pharmacies}
+  pharmacies={pharmacies}
   warehouses={promotionWarehouses(role,tenantContext.warehouses||[])} timeZone={reportTimeZone}
   initialPromotionId={new URLSearchParams(window.location.search).get("promocion")||""}
   canCreate={canCreatePromotions} canEdit={canEditPromotions} canExport={canExportPromotions}/> }
@@ -1654,8 +1653,8 @@ function App(){
   period={from&&to&&from<=to?{valid:true,from,to}:null}
   onRefresh={()=>void retryPromotions()} refreshing={promotionStoreStatus==="checking"||salesStatus==="cargando"}
   actions={<div className="campaign-header-actions">
-   {canCreatePromotions&&canAccessPage("promociones-abonos")&&reportSelected.length===1&&reportSelected[0].status!=="Borrador"&&
-     <button className="btn btn-secondary" type="button" onClick={()=>nav("promociones-abonos",reportSelected[0].id)}><Plus size={17}/> Registrar abono</button>}
+   {canEditPromotions&&canAccessPage("promociones-abonos")&&reportSelected.length===1&&
+     <button className="btn btn-secondary" type="button" onClick={()=>nav("promociones-abonos",reportSelected[0].id)}><ClipboardList size={17}/> Ver abono</button>}
    <button className="btn btn-secondary" onClick={openReportFilters}><Filter size={17}/>
     Filtrar campañas <span className="report-button-count">{reportSelected.length}</span></button>
    {canExportPromotions&&<label className="fm-lab-seller-option">

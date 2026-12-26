@@ -484,6 +484,12 @@ try {
   // Migración pequeña e independiente de las tablas de ventas.
   const claimsTable=await pool.query("SELECT to_regclass('farmetrica.abonos_laboratorio') IS NOT NULL AS ready");
   if(!claimsTable.rows[0]?.ready)await pool.query(await readFile(new URL("./migrations/077_abonos_laboratorio.sql",import.meta.url),"utf8"));
+  // Aplicar las fechas/pagos incluso en instalaciones inicializadas antes de 078.
+  const automaticClaims=await pool.query("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='farmetrica' AND table_name='abonos_laboratorio' AND column_name='gestionado') AS ready");
+  if(!automaticClaims.rows[0]?.ready){
+    await pool.query(await readFile(new URL("./migrations/078_abonos_fechas_pagos.sql",import.meta.url),"utf8"));
+    await pool.query(await readFile(new URL("./migrations/079_abonos_automaticos.sql",import.meta.url),"utf8"));
+  }
   // Cambio pequeño en el maestro: columna separada de codigo_origen.
   // Solo ejecutar DDL cuando todavía no existe, sin repetir las migraciones
   // pesadas de ventas en cada arranque.
@@ -545,4 +551,5 @@ try {
   await pool.end();
   process.exit(1);
 }
+
 

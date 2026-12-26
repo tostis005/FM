@@ -20,6 +20,15 @@ export function normalizeClaimPayments(value){
 export function claimPaymentsValid(d,stored=null){
  const old=stored?.payments||[],next=d.payments??old;
  const previous=stored?.paidCents||0;
+ // El formulario sencillo registra el total recibido, sin inventar fechas ni
+ // modalidades. Los pagos desglosados históricos siguen siendo inmutables.
+ if(d.payments===undefined){
+  const sent=d.sentOn??stored?.sentOn??null;
+  if(d.paidCents<old.reduce((sum,p)=>sum+p.amountCents,0))return false;
+  if(d.status==="pendiente"&&(sent||d.paidCents))return false;
+  if(d.sentOn&&old.some(p=>p.date<d.sentOn))return false;
+  return true;
+ }
  const legacy=previous-old.reduce((sum,p)=>sum+p.amountCents,0);
  if(legacy<0||next.length<old.length||old.some((p,i)=>p.date!==next[i].date||p.method!==next[i].method||p.amountCents!==next[i].amountCents))return false;
  const added=next.slice(old.length);
@@ -43,12 +52,12 @@ export function normalizeClaimBody(body,{editing=false}={}){
  const sentOn=trim(body.sentOn),payments=body.payments===undefined?undefined:normalizeClaimPayments(body.payments);
  if(!validDay(sentOn)||payments===null)return null;
  if(!CLAIM_ID.test(id)||promotionId.length>120||(!editing&&!promotionId&&!concept)||
-  concept.length>250||!LAB_KEY.test(laboratoryKey)||
+  concept.length>250||(!LAB_KEY.test(laboratoryKey)&&(!promotionId||laboratoryKey))||
   !validDay(from)||!validDay(to)||(from&&to&&from>to)||notes.length>1000||
-  !cents(amount)||amount===0||!cents(paid)||paid>amount||!CLAIM_STATES.includes(status)||
+  (amount!==null&&(!cents(amount)||amount===0))||!cents(paid)||paid>(amount??0)||!CLAIM_STATES.includes(status)||
   (editing&&(!Number.isSafeInteger(body.revision)||body.revision<1)))return null;
- if(status==="abonado"?paid!==amount:status==="parcial"?paid<=0||paid>=amount:paid!==0)return null;
- return {id,promotionId:promotionId||null,concept,laboratoryKey,from:from||null,to:to||null,
+ if(status==="abonado"?amount===null||paid!==amount:status==="parcial"?paid<=0||paid>=amount:paid!==0)return null;
+ return {id,promotionId:promotionId||null,concept,laboratoryKey:laboratoryKey||null,from:from||null,to:to||null,
   notes,status,sentOn:sentOn||null,payments,amountCents:amount,paidCents:paid,revision:editing?body.revision:null};
 }
 export function parseClaimUpload(req,{editing=false}={}){
@@ -62,5 +71,16 @@ export function parseClaimUpload(req,{editing=false}={}){
   file={name,bytes:raw};raw=metadata;
  }
  const data=normalizeClaimBody(raw,{editing});
- return data&&(editing||file)?{data,file}:null;
+ return data?{data,file}:null;
+}
+
+
+export function claimDocumentValid(d,file,stored=null){
+ // Pending drafts can exist without a document, including manual ones.
+ // Any new send or payment must retain or attach proof of what was sent.
+ const hasFile=Boolean(file||stored?.fileName);
+ if(d.status==="pendiente")return !d.sentOn;
+ if(d.status==="rechazado")return !d.sentOn||hasFile;
+ return hasFile&&Boolean(d.sentOn||stored?.sentOn||
+  (stored&&stored.status!=="pendiente"&&stored.fileName));
 }

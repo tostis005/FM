@@ -22,21 +22,7 @@ const units=x=>x==null?"—":numberFormatES({maximumFractionDigits:0}).format(Nu
 const pct=x=>x==null?"—":numberFormatES({maximumFractionDigits:1}).format(Number(x))+" %";
 const fold=s=>String(s??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
 const colors=["#187857","#408eac","#bc833d","#7566a7","#6ba65d","#bd667a","#4f8c87","#998c46"];
-function useLabQuery(clientSlug,path,enabled=true,reload=0){
- const key=clientSlug+"|"+path+"|"+reload,[state,setState]=useState(null);
- useEffect(()=>{
-  if(!enabled)return;
-  const controller=new AbortController();
-  const timer=setTimeout(()=>{controller.abort();setState({key,error:"La consulta ha superado el tiempo máximo. Prueba otro período o actualiza."})},95000);
-  fetch(path,{credentials:"same-origin",cache:"no-store",headers:{"X-Farmetrica-Cliente":clientSlug},signal:controller.signal})
-   .then(async r=>{const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||"No se pudo consultar el laboratorio");return data})
-   .then(data=>{if(!controller.signal.aborted)setState({key,data})})
-   .catch(e=>{if(!controller.signal.aborted)setState({key,error:e.message})})
-   .finally(()=>clearTimeout(timer));
-  return()=>{clearTimeout(timer);controller.abort()};
- },[key,enabled]);
- return !enabled?{}:state?.key===key?state:{loading:true};
-}
+import {useLabQuery,useLaboratoryOptions} from "./useLabQuery.js";
 function Ranking({products=[],loading=false,error=""}){
  const [mode,setMode]=useState("units");
  const list=useMemo(()=>products.filter(p=>Number(p[mode])>0).sort((a,b)=>Number(b[mode])-Number(a[mode])||String(a.cn).localeCompare(String(b.cn))).slice(0,20),[products,mode]);
@@ -158,7 +144,7 @@ function LaboratoryAnalysis({clientSlug,pharmacies,warehouses=[]}){
  const selectedSites=ids.length?sites.filter(p=>ids.includes(String(p.id))):sites;
  const period=resolveSalesPeriod(filters.period,new Date(),{from:filters.customFrom,to:filters.customTo},clientSlug==="ampedia"?"Europe/Madrid":Intl.DateTimeFormat().resolvedOptions().timeZone);
  const params=new URLSearchParams();if(ids.length)params.set("farmacias",ids.join(","));if(reload)params.set("refrescar",String(reload));
- const options=useLabQuery(clientSlug,"/api/analytics/ventas/laboratorios?"+params,true,reload);
+ const options=useLaboratoryOptions(clientSlug,ids,reload);
  const selected=options.data?.items?.find(x=>x.key===lab);
  const q=new URLSearchParams(params);q.set("laboratorio",lab);if(commercial)q.set("alcance","proveedor");q.set("desde",period.from||"");q.set("hasta",period.to||"");
  const enabled=Boolean(lab)&&period.valid;

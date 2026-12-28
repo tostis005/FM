@@ -26,10 +26,36 @@ try{
  stage="sellOut";
  const {rows:online}=await pool.query("SELECT id FROM farmetrica.farmacias WHERE cliente_slug='ampedia' AND activo AND tipo_establecimiento='almacen' AND upper(btrim(codigo_origen))='ALMACEN'");
  context.warehouses=online;
+ const fields=await pool.query(`SELECT table_schema,table_name,column_name FROM information_schema.columns
+ WHERE table_schema IN ($1,'farmetrica') AND (column_name ~* 'marca|brand|linea_comercial|gama_comercial' OR table_name ~* 'marca|brand'
+ OR (table_name IN ('articulos','productos','nomenclator_presentaciones') AND data_type IN ('json','jsonb')))
+ ORDER BY 1,2,3 LIMIT 80`,[tenant.schema]);
+ console.log("SO_BRAND_FIELDS",JSON.stringify(fields.rows.map(x=>x.table_name+"."+x.column_name)));
+ for(const field of fields.rows.filter(x=>["articulos","productos","nomenclator_presentaciones"].includes(x.table_name))){
+  const quote=k=>'"'+k.replaceAll('"','""')+'"';
+  const source=quote(field.table_schema)+"."+quote(field.table_name);
+  const col=quote(field.column_name);
+  const direct=/marca|brand|linea_comercial|gama_comercial/i.test(field.column_name);
+  const stats=await pool.query(direct?
+   "SELECT count(DISTINCT nullif(trim("+col+"::text),'')) AS n FROM "+source:
+   "SELECT DISTINCT k FROM (SELECT "+col+"::jsonb AS j FROM "+source+" WHERE "+col+" IS NOT NULL LIMIT 5000) t CROSS JOIN LATERAL jsonb_object_keys(CASE WHEN jsonb_typeof(j)='object' THEN j ELSE '{}'::jsonb END) k WHERE k ~* 'marca|brand|gama' LIMIT 15");
+  console.log("SO_BRAND_SOURCE",field.table_name,field.column_name,JSON.stringify(stats.rows));
+ }
+ stage="labPicker";
+ const picker=await call("/api/analytics/ventas/laboratorios");
+ console.log("SO_LAB_COUNT",picker.items.length);
+ const chosen=picker.items.find(x=>/arkopharma|arkofarma/i.test(x.name))||picker.items[0];
  const iso=d=>d.toISOString().slice(0,10);
  const recent=new Date(Date.now()-86400000),previous=new Date(recent);
  previous.setUTCFullYear(previous.getUTCFullYear()-1);
  const samplePeriod={desde:iso(new Date(recent-26*86400000)),hasta:iso(recent),base:iso(new Date(previous-26*86400000)),end:iso(previous)};
+ if(chosen){
+  stage="chosenLab";
+  try{
+   const scoped=await call("/api/analytics/ventas/sell-out",{...samplePeriod,lab:chosen.key});
+   console.log("SO_LAB_TEST",output.chosenLab.http,scoped.some(x=>x.mon),scoped.some(x=>x.brand&&x.brand!=="Sin marca"));
+  }catch{console.log("SO_LAB_ERROR",output.chosenLab?.http)}
+ }
  const annual={...samplePeriod,parte:"resumen",desde:iso(new Date(Date.UTC(recent.getUTCFullYear(),recent.getUTCMonth()-11,1))),base:iso(new Date(Date.UTC(previous.getUTCFullYear(),previous.getUTCMonth()-11,1)))};
  stage="preview";
  const preview=await call("/api/analytics/ventas/sell-out",{...annual,parte:"cierres"});

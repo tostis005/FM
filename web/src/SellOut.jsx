@@ -8,6 +8,8 @@ import {readSharedReportFilters,updateSharedReportFilters} from "./sharedReportF
 import {reconcilePharmacyIds} from "./reportFilterScopes.js";
 import {LoadingPanel,KpiValue} from "./LoadingState.jsx";
 import {TrendingUp,PieChart as PieIcon,Package,BarChart3,Search} from "lucide-react";
+import LaboratoryPicker from "./LaboratoryPicker.jsx";
+import {useLaboratoryOptions} from "./useLabQuery.js";
 import ListTable from "./ListTable.jsx";
 import {searchText} from "./listLogic.js";
 import SalesCardHeading from "./SalesCardHeading.jsx";
@@ -106,10 +108,19 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
  const [options,setOptions]=useState([]);
  const [rows,save]=useState(null),[error,fail]=useState("");
  const [allMetrics,showAll]=useState(true);
- const [metric,choose]=useState("net"),[mode,view]=useState("mon"),[bySite,split]=useState(false);
+ const [metric,choose]=useState("net"),[preferredMode,view]=useState("mon"),[bySite,split]=useState(false);
  const [search,find]=useState(""),[limit,more]=useState(10);
  const [detailStatus,detail]=useState(""),[detailError,detailFail]=useState("");
  const [refreshKey,force]=useState("");
+ const labs=useLaboratoryOptions(clientSlug,form.pharmacyIds,refreshKey);
+ const items=labs.data?.items||[];
+ const brandOptions=distinct([...form.brand,...options.map(r=>r.brand).filter(b=>b&&b!=="Sin marca")]);
+ const availableBrands=brandOptions.length>0;
+ const mode=availableBrands?preferredMode:"mon";
+ const selectLabs=lab=>{
+  set(f=>({...f,lab,brand:[]}));
+  setOptions([]);view("mon");
+ };
  useEffect(()=>{
   if(invalid)return;
   const ctrl=new AbortController();
@@ -199,16 +210,27 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
   refreshing={!invalid&&!error&&!rows} onRefresh={()=>{force(String(Date.now()));refresh(new Date())}}/>
  <ReportFilterBar periodKey={form.period} periodOptions={periods} onPeriodChange={pickPeriod}
   pharmacies={locations} pharmacyIds={form.pharmacyIds}
-  onPharmacyChange={v=>shared({pharmacyIds:reconcilePharmacyIds(v,locations)})}
+  onPharmacyChange={v=>{shared({pharmacyIds:reconcilePharmacyIds(v,locations)});selectLabs([])}}
   alwaysShowDates customFrom={form.period==="custom"?form.customFrom:period.from}
   customTo={form.period==="custom"?form.customTo:period.to}
   onCustomFromChange={v=>dates(v,form.period==="custom"?form.customTo:period.to)}
   onCustomToChange={v=>dates(form.period==="custom"?form.customFrom:period.from,v)}/>
  <ReportFilterBar showPeriod={false} showPharmacies={false}>
   <div className="fm-unified-filter"><span>Laboratorio</span>
-   <MultiSelectFilter label="Laboratorio" placeholder="Todos los laboratorios" options={distinct([...form.lab,...options.map(r=>r.lab)])} value={form.lab} onChange={v=>change("lab",v)}/></div>
-  <div className="fm-unified-filter"><span>Marca</span>
-   <MultiSelectFilter label="Marca" placeholder="Todas las marcas" options={distinct([...form.brand,...options.filter(r=>!form.lab.length||form.lab.includes(r.lab)).map(r=>r.brand)])} value={form.brand} onChange={v=>change("brand",v)}/></div>
+   <LaboratoryPicker laboratories={items.filter(item=>!form.lab.includes(item.key))}
+    loading={labs.loading} selected="" showAllOnFocus emptySelectionAsPlaceholder
+    placeholder={form.lab.length?"Añadir laboratorio…":"Buscar laboratorio…"}
+    ariaLabel="Seleccionar laboratorio de Sell out"
+    onSelect={key=>selectLabs([...new Set([...form.lab,key])])}/>
+   {labs.error&&<small role="alert">{labs.error}</small>}
+   {form.lab.length>0&&<div className="sell-lab-tags">{form.lab.map(key=>{
+    const name=items.find(item=>item.key===key)?.name||"Laboratorio seleccionado";
+    return <button type="button" key={key} className="btn btn-secondary btn-sm" aria-label={"Quitar "+name}
+     onClick={()=>selectLabs(form.lab.filter(k=>k!==key))}>{name} ×</button>;
+   })}</div>}
+  </div>
+  {availableBrands&&<div className="fm-unified-filter"><span>Marca</span>
+   <MultiSelectFilter label="Marca" placeholder="Todas las marcas" options={brandOptions} value={form.brand} onChange={v=>change("brand",v)}/></div>}
   <label className="fm-unified-filter"><span>Comparar con</span>
    <select value={form.compare} onChange={e=>set({...form,compare:e.target.value,base,end})}>
     <option value="prior">Mismo período del año anterior</option><option value="full">Año anterior completo</option><option value="custom">Personalizado</option>
@@ -259,7 +281,7 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
  <section className="card fm-so-family">
   <SalesCardHeading icon={BarChart3} title="Desglose por punto de venta"/>
   <div className="fm-so-controls">
-   <Segments label="Desglose" options={[["mon","Por mes"],["brand","Por marca"]]} value={mode} onChange={view}/>
+   {availableBrands?<Segments label="Desglose" options={[["mon","Por mes"],["brand","Por marca"]]} value={mode} onChange={view}/>:<strong>Por mes</strong>}
    <Segments label="Indicadores de la tabla" options={[[true,"Todos los indicadores"],[false,"Solo "+metrics[metric]]]} value={allMetrics} onChange={showAll}/>
   </div>
   {mode==="mon"&&<div className="fm-so-list-meta">

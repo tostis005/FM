@@ -22,3 +22,5 @@
 .fm-sell-out .sell-matrix h3{margin:0 0 12px;color:#23493a;font-size:15px}
 .fm-sell-out .sell-preview .fm-so-site-name strong{margin-left:0}
 .fm-sell-out .sell-preview .fm-so-site-name{border-bottom:1px solid #edf2ee;padding:8px 0}
+.fm-sell-out .sell-lab-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.fm-sell-out .sell-lab-tags button{max-width:100%;white-space:normal;overflow-wrap:anywhere}

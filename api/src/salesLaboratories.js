@@ -273,7 +273,6 @@ export function summarizeDirectLaboratory(rows,keys=null){
 }
 export function setupSalesLaboratories(app,pool,{requireTenantModule,plannerList=listUnifiedSuppliers,plannerCatalogue=readUnifiedSupplierCN,nativeCN=hasNativeNormalizedCN}){
  const guard=requireTenantModule("ventas");
- setupSellOut(app,pool,guard);
  const keysCache=shortCache(180000),catalogueCache=shortCache(180000,48),namesCache=shortCache(120000),salesCache=shortCache(120000,48),purchaseCache=shortCache(120000,48),directCache=shortCache(120000,48),sitesCache=shortCache(120000,48);
  const plannerOptions=s=>readUnifiedLaboratoryOptions(pool,s.context,s.ids,plannerList);
  const periodKey=(s,lab)=>JSON.stringify([scopeKey(s),lab,s.from,s.to]);
@@ -291,6 +290,7 @@ export function setupSalesLaboratories(app,pool,{requireTenantModule,plannerList
   const selected=options.find(p=>p.key===lab);
   return (await pool.query({text:laboratoryMetadataSQL(s,plannerLaboratoryKeysSQL(s,native)),values:[s.tenant,s.ids,JSON.stringify(refs),JSON.stringify(directRefs),normalizeLabName(selected?.name)],query_timeout:18000})).rows;
  });
+ setupSellOut(app,pool,guard,plannerOptions,sharedKeys);
  const readKeys=(s,lab)=>plannerKey(lab)?sharedKeys(s,lab):s.commercial?keysCache(periodKey(s,lab)+"|proveedor",async()=>{
   const direct=await directFor(s,lab),refs=direct.rows.filter(r=>r.code&&String(r.article??"").trim()).map(({code,article})=>({code,article}));
   if(!refs.length)return [];
@@ -378,7 +378,7 @@ export function setupSalesLaboratories(app,pool,{requireTenantModule,plannerList
 }
 
 // Aggregate before joining the article master. Preserve unmatched ticket lines.
-function setupSellOut(app,pool,guard){
+function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
  const summaries=shortCache(180000,60),details=shortCache(120000,6),catalogues=shortCache(300000,12);
  app.get("/api/analytics/ventas/sell-out",...guard,async(req,res,next)=>{
   const s=scope(req,res,true);
@@ -428,7 +428,26 @@ function setupSellOut(app,pool,guard){
    if(s.ids.length&&(await pool.query("SELECT to_regclass($1) IS NOT NULL ok",[meta])).rows[0].ok){
     coverage=(await pool.query("SELECT lo::text,hi::text FROM "+meta+" WHERE tenant=$1 AND codes @> $2::text[] AND built>now()-interval '36 hours'",[s.tenant,codes])).rows[0];
    }
+   // Match the same pharmacy/article pairs as Análisis por laboratorio, including
+   // direct receipts from either interval. Deduplicate before joining to sales.
+   const selectedLabs=[...new Set(filters[0].filter(plannerKey))];
    const values=[s.tenant,s.ids,s.from,s.to,base,end,...filters,codes];
+   let scopedSales="sales";
+   if(selectedLabs.length){
+    const allowed=new Set((await plannerOptions(s)).map(x=>x.key));
+    if(selectedLabs.some(key=>!allowed.has(key))||selectedLabs.length!==new Set(filters[0]).size)
+     return res.status(400).json({error:"El laboratorio no está disponible para las farmacias seleccionadas."});
+    const pairs=new Map();
+    for(const key of selectedLabs){
+     for(const interval of [s,{...s,from:base,to:end}]){
+      const refs=await sharedKeys(interval,key);
+      for(const {code,article} of refs)if(code&&article!=null)
+       pairs.set(JSON.stringify([code,String(article)]),{site:code,sku:String(article)});
+     }
+    }
+    const param="$"+values.push(JSON.stringify([...pairs.values()]));
+    scopedSales="(SELECT m.* FROM sales m JOIN jsonb_to_recordset("+param+"::jsonb) AS x(site text,sku text) USING(site,sku))";
+   }
    const scans=(p,from,to)=>sellOutSegments(from,to,coverage).map(part=>{
     const lo="$"+values.push(part.from),hi="$"+values.push(part.to);
     if(!part.cached)return movement(p,lo,hi);
@@ -443,10 +462,10 @@ function setupSellOut(app,pool,guard){
     SELECT p,site,mon,sum(units)::float8 units,sum(net)::float8 net,
      CASE WHEN NOT bool_or(missing) THEN sum(gross)::float8 END gross,sum(cost)::float8 cost
     FROM sales WHERE cardinality($7::text[])=0 AND cardinality($8::text[])=0 GROUP BY p,site,mon`:
-   prefix+`, local_articles AS MATERIALIZED (
+   prefix+`, scoped_sales AS NOT MATERIALIZED (SELECT * FROM ${scopedSales} AS scoped), local_articles AS MATERIALIZED (
     SELECT DISTINCT ON (k.site,k.sku) k.site,k.sku,${cnExpression()} cn,a.nombre name,
      nullif(btrim(a.laboratorio),'') erp_lab,coalesce(${[...brand,"NULL::text"].join(",")}) brand
-    FROM (SELECT DISTINCT site,sku FROM sales WHERE sku IS NOT NULL) k
+    FROM (SELECT DISTINCT site,sku FROM scoped_sales WHERE sku IS NOT NULL) k
     JOIN ${s.schema}.articulos a ON upper(btrim(a.farmacia_codigo))=k.site AND a.origen_id::text=k.sku
     ORDER BY k.site,k.sku,a.sincronizado_en DESC NULLS LAST
    ), products AS MATERIALIZED (
@@ -455,9 +474,9 @@ function setupSellOut(app,pool,guard){
   ), detail AS MATERIALIZED (
    SELECT p,site,mon,coalesce(lab,'Sin laboratorio') lab,coalesce(brand,'Sin marca') brand,
     coalesce(cn,site||' · '||sku,'Sin código') product,name,units,net,gross,missing,cost
-   FROM sales LEFT JOIN products USING(site,sku)
+   FROM scoped_sales LEFT JOIN products USING(site,sku)
   ), selected AS (
-   SELECT * FROM detail WHERE (cardinality($7::text[])=0 OR lab=ANY($7))
+   SELECT * FROM detail WHERE (cardinality($7::text[])=0 OR ${selectedLabs.length?"true":"lab=ANY($7)"})
     AND (cardinality($8::text[])=0 OR brand=ANY($8))
   )
   SELECT p,site,mon,brand,product,max(name) name,sum(units)::float8 units,sum(net)::float8 net,

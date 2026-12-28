@@ -6,7 +6,7 @@ import {chromium} from "playwright";
 import {mkdir} from "node:fs/promises";
 const BASE=process.env.RESPONSIVE_BASE_URL||"http://127.0.0.1:4175";
 const routes=[
- "promociones","promociones/seguimiento","promociones/nueva","dashboard","ventas","compras",
+ "promociones","promociones/seguimiento","promociones/nueva","dashboard","ventas","ventas-sell-out","compras",
  "proveedores","stock","stock-sin-recepciones","reposicion","genericos","rentabilidad","rentabilidad-categorias","rentabilidad-detalle-ventas","acciones",
  "informes","asistente","farmacias","usuarios","clientes","accesos","ajustes"
 ];
@@ -46,6 +46,16 @@ async function mockApi(route){
  else if(path==="/api/tenant/usuarios")payload=[{email:user.email,name:user.name,role:"administrador",pharmacies:[],active:true}];
  else if(path==="/api/admin/domains"||path==="/api/admin/accounts")payload=[];
  else if(path==="/api/auth/config")payload={googleClientId:"",emailCodesAvailable:false,configured:true};
+ else if(path==="/api/analytics/ventas/sell-out"){
+  const month=url.searchParams.get("desde").slice(0,7);
+  const data={p:0,site:"ABA",units:5,net:40,gross:50,cost:25};
+  const choice={lab:"Laboratorio de prueba",brand:"Marca de prueba"};
+  const part=url.searchParams.get("parte");
+  payload=part==="catalogo"?[choice]:part==="cierres"?[]:[
+   {...data,mon:month},{...data,p:1,mon:url.searchParams.get("base").slice(0,7)},
+   ...(part==="resumen"?[]:[choice,{...data,brand:choice.brand},{...data,product:"123456",name:"Producto de prueba"}])
+  ];
+ }
  else if(path==="/api/analytics/ventas"){
   const filter=url.searchParams.get("farmacias");
   const count=filter?filter.split(",").length:pharmacies.length;
@@ -183,6 +193,18 @@ try{
        await page.goto(BASE+"/"+path,{waitUntil:"domcontentloaded",timeout:20000});
        await page.locator(".workspace .topbar").waitFor({state:"visible",timeout:12000});
        await page.waitForTimeout(100);
+       if(path==="ventas-sell-out"){
+         const tables=page.locator(".fm-sell-out table.sell-breakdown");
+         await tables.nth(3).locator("tfoot").waitFor({state:"attached",timeout:10000});
+         const first=tables.first();
+         if(await first.locator("tbody tr").first().locator("td").nth(1).innerText()!=="5")
+          throw Error("La primera columna mensual no contiene las unidades");
+         const toggle=page.getByRole("group",{name:"Desglose",exact:true});
+         await toggle.getByRole("button",{name:"Por marca",exact:true}).click();
+         await first.getByText("Marca de prueba",{exact:true}).first().waitFor({state:"attached",timeout:5000});
+         await toggle.getByRole("button",{name:"Por mes",exact:true}).click();
+         await first.locator("tfoot").waitFor({state:"attached",timeout:5000});
+       }
        if(path==="stock-sin-recepciones")
          await page.getByRole("heading",{name:"Artículos encontrados"}).waitFor({state:"visible",timeout:12000});
        if(path==="stock")

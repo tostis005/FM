@@ -54,6 +54,7 @@ function breakdown(labels,metric){
   {key:"value"+i,label,filterMode:"text",value:r=>r[i],filterText:r=>format(r,i),
    exportValue:r=>i===4?format(r,i):r[i],
    render:r=><span className="td-number">{format(r,i)}</span>});
+ return [columns[0],...columns.slice(5),...columns.slice(1,5)];
 }
 function totals(rows){
  const result=rows[0].map((_,i)=>i===0?"Total":sum(rows,i));

@@ -13,6 +13,7 @@ import "./moduleDemo.css";
 import "./salesOverview.css";
 const periods=SALES_PERIODS.filter(([id])=>!["all","60"].includes(id));
 import "./sellOut.css";
+import {loadSellOut} from "./sellOutPeriods.js";
 
 const metrics={net:"PVP con descuento",units:"Unidades",gross:"PVP sin descuento",cost:"Compras externas"};
 const fmt=(n,k)=>n==null?"—":n.toLocaleString("es-ES",k==="units"?{maximumFractionDigits:2}:{style:"currency",currency:"EUR"});
@@ -61,17 +62,26 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
   if(key==="custom")dates(form.customFrom||period.from,form.customTo||period.to);
   else shared({period:key});
  }
+ const [progress,showProgress]=useState("");
  const [options,setOptions]=useState([]);
  const [rows,save]=useState(null),[error,fail]=useState("");
  const [metric,choose]=useState("net"),[mode,view]=useState("mon"),[bySite,split]=useState(false);
  const [search,find]=useState(""),[limit,more]=useState(10);
  useEffect(()=>{
   if(invalid)return;
-  const ctrl=new AbortController(),params=new URLSearchParams();
-  Object.entries(query).forEach(([k,v])=>[v].flat().forEach(x=>params.append(k,x)));
-  save(null);fail("");
-  const timer=setTimeout(()=>fetch("/api/analytics/ventas/sell-out?"+params,{headers:{"X-Farmetrica-Cliente":clientSlug},cache:"no-store",signal:ctrl.signal})
-   .then(async r=>{const data=await r.json().catch(()=>null);if(!r.ok||!Array.isArray(data))throw Error(data?.error||"No se pudo cargar el informe. Prueba con un período más corto.");return data})
+  const ctrl=new AbortController();
+  save(null);fail("");showProgress("");
+  const request=async part=>{
+   const params=new URLSearchParams();
+   Object.entries(part).forEach(([k,v])=>[v].flat().forEach(x=>params.append(k,x)));
+   const r=await fetch("/api/analytics/ventas/sell-out?"+params,{headers:{"X-Farmetrica-Cliente":clientSlug},cache:"no-store",signal:ctrl.signal});
+   const data=await r.json().catch(()=>null);
+   if(!r.ok||!Array.isArray(data))throw Error(data?.error||"No se pudo cargar el informe. Prueba con un período más corto.");
+   return data;
+  };
+  const timer=setTimeout(()=>loadSellOut(query,request,(i,n)=>{
+   if(!ctrl.signal.aborted&&n>1)showProgress(" · Tramo "+i+" de "+n);
+  })
    .then(data=>{if(!ctrl.signal.aborted){save(data);setOptions(data.filter(r=>r.p==null));stamp(new Date());more(10)}}).catch(e=>{if(!ctrl.signal.aborted)fail(e.message)}),250);
   return ()=>{clearTimeout(timer);ctrl.abort()};
  },[clientSlug,query,invalid]);
@@ -128,7 +138,7 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
    <label className="fm-unified-filter"><span>Comparar hasta</span><input type="date" value={end} onChange={e=>change("end",e.target.value)}/></label>
   </>}
  </ReportFilterBar>
- {invalid||error?<p className="fm-inline-status" role="alert">{invalid||error}</p>:!rows?<LoadingPanel kind="chart" label="Consultando ventas y compras…"/>:!series.length?<p className="fm-inline-status">Sin movimientos en los períodos seleccionados.</p>:<>
+ {invalid||error?<p className="fm-inline-status" role="alert">{invalid||error}</p>:!rows?<LoadingPanel kind="chart" label={"Consultando ventas y compras…"+progress}/>:!series.length?<p className="fm-inline-status">Sin movimientos en los períodos seleccionados.</p>:<>
  <div className="fm-demo-kpis">{Object.entries(metrics).map(([k,title])=>{
   const a=sum(current,k),b=sum(previous,k);
   return <button key={k} type="button" className={"card fm-demo-kpi fm-kpi-link "+(metric===k?"fm-kpi-active":"")} aria-pressed={metric===k} onClick={()=>choose(k)}>

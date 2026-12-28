@@ -24,3 +24,21 @@ test("Sell out no entrega un total parcial si falla un tramo",async()=>{
   return [{p:0,units:1}];
  },()=>{}),/fallo/);
 });
+
+test("Resumen anual en una sola petición y recuperación sin duplicar la referencia",async()=>{
+ const range={desde:"2026-01-01",hasta:"2026-12-28",base:"2025-01-01",end:"2025-01-01"};
+ let calls=0;
+ const read=async q=>{
+  calls++;
+  const days=(Date.parse(q.hasta)-Date.parse(q.desde))/86400000+1;
+  return [{p:0,site:"A",mon:"2026-01",units:days,net:1,gross:1,cost:0},{p:1,site:"A",mon:"2025-01",units:1,net:1,gross:1,cost:0}];
+ };
+ const first=await loadSellOut(range,read,()=>{},null,366);
+ assert.equal(calls,1);
+ const fallback=await loadSellOut(range,async q=>{
+  if(Date.parse(q.hasta)-Date.parse(q.desde)>27*86400000)throw Object.assign(Error("timeout"),{status:504});
+  return read(q);
+ },()=>{},null,366);
+ assert.equal(fallback[0].units,first[0].units);
+ assert.equal(fallback[1].units,1);
+});

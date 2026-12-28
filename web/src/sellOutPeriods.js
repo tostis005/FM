@@ -1,22 +1,28 @@
 const DAY=86400000;
-function windows(from,to){
+function windows(from,to,size){
  const start=Date.parse(from),end=Date.parse(to);
  const iso=t=>new Date(t).toISOString().slice(0,10);
  const list=[];
- for(let t=start;t<=end;t+=28*DAY)list.push([iso(t),iso(Math.min(t+27*DAY,end))]);
+ for(let t=start;t<=end;t+=size*DAY)list.push([iso(t),iso(Math.min(t+(size-1)*DAY,end))]);
  return list;
 }
 
 // Never count a repeated boundary day when one comparison period is shorter.
-export async function loadSellOut(query,request,progress,preview){
- const a=windows(query.desde,query.hasta),b=windows(query.base,query.end);
+export async function loadSellOut(query,request,progress,preview,size=28){
+ const a=windows(query.desde,query.hasta,size),b=windows(query.base,query.end,size);
  if([["desde","hasta"],["base","end"]].some(([lo,hi])=>Date.parse(query[hi])-Date.parse(query[lo])>1096*DAY))throw Error("Selecciona hasta tres años por período.");
  const totals=new Map(),length=Math.max(a.length,b.length);
  for(let i=0;i<length;i++){
   progress(i+1,length);
   const [desde,hasta]=a[i]||[query.hasta,query.hasta];
   const [base,end]=b[i]||[query.end,query.end];
-  const rows=await request({...query,desde,hasta,base,end});
+  const part={...query,desde,hasta,base,end};
+  let rows;
+  try{rows=await request(part)}
+  catch(e){
+   if(size<=28||![502,504].includes(e.status))throw e;
+   rows=await loadSellOut(part,request,()=>{},null,size>100?84:28);
+  }
   for(const row of rows){
    if(row.p===0&&!a[i]||row.p===1&&!b[i])continue;
    const key=JSON.stringify([row.p,row.site,row.mon,row.brand,row.product,row.lab]);

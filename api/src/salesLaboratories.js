@@ -379,7 +379,7 @@ export function setupSalesLaboratories(app,pool,{requireTenantModule,plannerList
 
 // Aggregate before joining the article master. Preserve unmatched ticket lines.
 function setupSellOut(app,pool,guard){
- const summaries=shortCache(180000,60),details=shortCache(120000,6);
+ const summaries=shortCache(180000,60),details=shortCache(120000,6),catalogues=shortCache(300000,12);
  app.get("/api/analytics/ventas/sell-out",...guard,async(req,res,next)=>{
   const s=scope(req,res,true);
   if(!s)return;
@@ -392,10 +392,34 @@ function setupSellOut(app,pool,guard){
    const {rows:locations}=await pool.query(pharmacies+" SELECT DISTINCT code FROM pharmacies WHERE NOT is_warehouse OR code='ALMACEN'",[s.tenant,s.ids]);
    const codes=locations.map(x=>x.code).filter(Boolean);
    if(!codes.length)return res.set("Cache-Control","no-store").json([]);
+   if(req.query.parte==="cierres"&&filters.every(f=>!f.length)){
+    const {rows}=await pool.query(pharmacies+`, allowed AS (
+     SELECT id,code FROM pharmacies WHERE NOT is_warehouse OR code='ALMACEN'
+    )
+    SELECT 0::int p,to_char(c.mes,'YYYY-MM') mon,sum(c.importe)::float8 net,sum(c.unidades)::float8 units
+    FROM farmetrica.dashboard_consolidados_mensuales c JOIN allowed a ON a.id=c.farmacia_id
+    WHERE c.cliente_slug=$1 AND c.fuente='ventas' AND c.mes >= $3::date
+     AND c.mes+interval '1 month' <= $4::date+1
+    GROUP BY c.mes HAVING count(DISTINCT a.id)=(SELECT count(*) FROM allowed)
+    ORDER BY c.mes`,[s.tenant,s.ids,s.from,s.to]);
+    return res.set("Cache-Control","no-store").json(rows);
+   }
    const summary=req.query.parte==="resumen"&&filters.every(f=>!f.length);
    const {rows:columns}=summary?{rows:[]}:await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema=$1 AND table_name='articulos' AND column_name IN ('marca','marca_comercial')",[s.context.client.schema]);
    const brand=["marca","marca_comercial"].filter(k=>columns.some(c=>c.column_name===k))
     .map(k=>"nullif(btrim(a."+k+"::text),'')");
+   if(req.query.parte==="catalogo"){
+    const rows=await catalogues(JSON.stringify([scopeKey(s),codes]),async()=>{
+     const result=await pool.query({text:`
+      SELECT DISTINCT coalesce(${official("n")},nullif(btrim(a.laboratorio),''),'Sin laboratorio') lab,
+       coalesce(${[...brand,"'Sin marca'"].join(",")}) brand
+      FROM ${s.schema}.articulos a
+      LEFT JOIN farmetrica.nomenclator_presentaciones n ON n.cn=${cnExpression()}
+      WHERE upper(btrim(a.farmacia_codigo))=ANY($1::text[])`,values:[codes],query_timeout:30000});
+     return result.rows;
+    });
+    return res.set("Cache-Control","no-store").json(rows);
+   }
    // Bound each scan with its own constants. A join to a two-row calendar
    // can otherwise force a scan of all years before filtering the dates.
    const sku=summary?"NULL::text":"btrim(v.articulo_id::text)";
@@ -458,7 +482,20 @@ function setupSellOut(app,pool,guard){
    const values=[s.tenant,s.ids,s.from,s.to,base,end,...filters,codes];
    const cache=summary?summaries:details;
    const key=JSON.stringify([scopeKey(s),...values]);
-   const rows=await cache(key,async()=> (await pool.query({text:sql,values,query_timeout:90000})).rows);
+   const rows=await cache(key,async()=>{
+    const conn=await pool.connect();
+    try{
+     await conn.query("BEGIN READ ONLY");
+     await conn.query("SET LOCAL jit=off");
+     await conn.query("SET LOCAL work_mem='24MB'");
+     const result=await conn.query({text:sql,values,query_timeout:35000});
+     await conn.query("COMMIT");
+     return result.rows;
+    }catch(error){
+     await conn.query("ROLLBACK").catch(()=>{});
+     throw error;
+    }finally{conn.release()}
+   });
    res.set("Cache-Control","no-store").json(rows);
   }catch(e){
    console.error("sell-out",e.code,e.position,e.message?.slice(0,180));

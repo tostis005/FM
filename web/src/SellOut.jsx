@@ -64,7 +64,7 @@ function totals(rows){
 function MonthlyPreview({rows}){
  return <section className="card fm-so-family sell-preview" aria-live="polite">
   <SalesCardHeading icon={BarChart3} title="Meses consultados"/>
-  <p className="fm-so-list-meta">Vista previa del período actual. El desglose por farmacia y los totales aparecerán al terminar.</p>
+  <p className="fm-so-list-meta">Vista previa de ventas del período seleccionado. El desglose por farmacia y los totales aparecerán al terminar.</p>
   {distinct(rows.map(r=>r.mon)).map(mon=>{
    const month=rows.filter(r=>r.mon===mon);
    return <div key={mon} className="fm-so-site-name">
@@ -107,27 +107,64 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
  const [allMetrics,showAll]=useState(true);
  const [metric,choose]=useState("net"),[mode,view]=useState("mon"),[bySite,split]=useState(false);
  const [search,find]=useState(""),[limit,more]=useState(10);
+ const [detailStatus,detail]=useState(""),[detailError,detailFail]=useState("");
+ const [refreshKey,force]=useState("");
  useEffect(()=>{
   if(invalid)return;
   const ctrl=new AbortController();
-  save(null);setPreview([]);fail("");showProgress("");
+  const filtered=query.lab.length>0||query.brand.length>0;
+  save(null);setPreview([]);fail("");showProgress("");detail("");detailFail("");
   const request=async part=>{
+   ctrl.signal.throwIfAborted();
    const params=new URLSearchParams();
    Object.entries(part).forEach(([k,v])=>[v].flat().forEach(x=>params.append(k,x)));
+   if(refreshKey)params.set("refrescar",refreshKey);
    const r=await fetch("/api/analytics/ventas/sell-out?"+params,{headers:{"X-Farmetrica-Cliente":clientSlug},cache:"no-store",signal:ctrl.signal});
    const data=await r.json().catch(()=>null);
-   if(!r.ok||!Array.isArray(data))throw Error(data?.error||"No se pudo cargar el informe. Prueba con un período más corto.");
+   if(!r.ok||!Array.isArray(data))throw Object.assign(Error(data?.error||"No se pudo cargar el informe. Prueba con un período más corto."),{status:r.status});
    return data;
   };
-  const timer=setTimeout(()=>loadSellOut(query,request,(i,n)=>{
-   if(!ctrl.signal.aborted&&n>1)showProgress(" · Tramo "+i+" de "+n);
-  },(monthRows,through)=>{
-   if(!ctrl.signal.aborted)setPreview(monthRows.filter(r=>r.mon<through.slice(0,7)));
-  })
-   .then(data=>{if(!ctrl.signal.aborted){save(data);setOptions(data.filter(r=>r.p==null));stamp(new Date());more(10)}}).catch(e=>{if(!ctrl.signal.aborted)fail(e.message)}),250);
+  const load=async()=>{
+   let ready=false;
+   const update=(i,n)=>{
+    if(!ctrl.signal.aborted){
+     const label=n>1?" · Tramo "+i+" de "+n:"";
+     if(ready)detail("Consultando marcas y productos…"+label);
+     else showProgress(label);
+    }
+   };
+   const preview=(monthRows,through)=>{
+    if(!ctrl.signal.aborted&&!ready)setPreview(prev=>{const done=monthRows.filter(r=>r.mon<through.slice(0,7));return distinct(done.map(r=>r.mon)).length>=distinct(prev.map(r=>r.mon)).length?done:prev});
+   };
+   try{
+    if(!filtered){
+     const summary=await loadSellOut({...query,parte:"resumen"},request,update,preview,366);
+     ctrl.signal.throwIfAborted();
+     save(summary);stamp(new Date());ready=true;
+     if(!summary.length)return;
+    }
+    const data=await loadSellOut(query,request,update,preview,84);
+    ctrl.signal.throwIfAborted();
+    save(data);setOptions(data.filter(r=>r.p==null));stamp(new Date());more(10);detail("");
+   }catch(e){
+    if(ctrl.signal.aborted)return;
+    if(ready){detail("");detailFail("No se pudo cargar el detalle por marca y producto. Pulsa Actualizar para reintentar.")}
+    else fail(e.message);
+   }
+  };
+  const timer=setTimeout(()=>{
+   if(!filtered){
+    request({...query,parte:"cierres"}).then(data=>{
+     if(!ctrl.signal.aborted&&data.length)setPreview(prev=>prev.length>=data.length?prev:data);
+    }).catch(()=>{});
+    request({...query,parte:"catalogo"}).then(data=>{
+     if(!ctrl.signal.aborted)setOptions(data);
+    }).catch(()=>{}); // The full result also supplies the options.
+   }
+   load();
+  },250);
   return ()=>{clearTimeout(timer);ctrl.abort()};
- },[clientSlug,query,invalid]);
-
+ },[clientSlug,query,invalid,refreshKey]);
  const series=(rows||[]).filter(r=>r.mon),current=series.filter(r=>!r.p),previous=series.filter(r=>r.p);
  const sites=distinct(series.map(r=>r.site));
  const group=r=>bySite?point(r.site):["ALMACEN","WAO"].includes(r.site)?"Online · WAO":"Farmacias";
@@ -153,12 +190,12 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
   }
   return [point(site)||"Total",a,b,diff(a,b),a!=null&&b>0?diff(a,b)/b:null,...keys.map(k=>sum(buckets.get(k)||[],metric))];
  })]}
- const ranked=(rows||[]).filter(r=>r.product&&!r.p&&r[metric]!=null&&(r.units||r.net||r.gross||metric==="cost")&&
-  searchText(r.product+" "+r.name).includes(searchText(search).trim())).sort((a,b)=>b[metric]-a[metric]);
+ const ranked=useMemo(()=>(rows||[]).filter(r=>r.product&&!r.p&&r[metric]!=null&&(r.units||r.net||r.gross||metric==="cost")&&
+  searchText(r.product+" "+r.name).includes(searchText(search).trim())).sort((a,b)=>b[metric]-a[metric]),[rows,metric,search]);
  const change=(k,v)=>set({...form,[k]:v,...(k==="lab"?{brand:[]}:{})});
  return <div className="fm-demo fm-demo-v2 fm-sell-out">
  <ReportPageHeader title="Sell out" period={period} updatedAt={updated}
-  refreshing={!invalid&&!error&&!rows} onRefresh={()=>refresh(new Date())}/>
+  refreshing={!invalid&&!error&&!rows} onRefresh={()=>{force(String(Date.now()));refresh(new Date())}}/>
  <ReportFilterBar periodKey={form.period} periodOptions={periods} onPeriodChange={pickPeriod}
   pharmacies={locations} pharmacyIds={form.pharmacyIds}
   onPharmacyChange={v=>shared({pharmacyIds:reconcilePharmacyIds(v,locations)})}
@@ -229,7 +266,7 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
    <div className="fm-period-shortcuts">{[["12","Últimos 12 meses"],["last_year","Año pasado"],["this_year","Este año"]].map(([key,title])=>
     <button type="button" className={"fm-period-shortcut "+(form.period===key?"is-selected":"")} key={key} onClick={()=>pickPeriod(key)}>{title}</button>)}</div>
   </div>}
-  {(allMetrics?["units","net","gross","cost"]:[metric]).map(k=>{
+  {mode==="brand"&&(detailStatus||detailError)?<p className="fm-inline-status" role="status">{detailStatus||detailError}</p>:(allMetrics?["units","net","gross","cost"]:[metric]).map(k=>{
    const table=matrix(k);
    return <div key={mode+k} className="sell-matrix">
     <h3>{metrics[k]}</h3>
@@ -241,6 +278,7 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
  </section>
  <section className="card fm-so-family">
   <SalesCardHeading icon={Package} title={"Productos · "+metrics[metric]}/>
+  {detailStatus||detailError?<p className="fm-inline-status" role="status">{detailStatus||detailError}</p>:<>
   <ReportExport name="Productos Sell out" data={()=>[["CN","Producto",...Object.values(metrics)],...ranked.map(r=>[r.product,r.name,...Object.keys(metrics).map(k=>r[k])])]}/>
   <div className="fm-so-controls">
    <label className="fm-so-search"><Search size={16}/><input type="search" aria-label="Buscar producto por CN o nombre" placeholder="Buscar por CN o nombre…" value={search} onChange={e=>{find(e.target.value);more(10)}}/></label>
@@ -257,6 +295,7 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
    {!ranked.length&&<p className="fm-so-status">No hay productos que coincidan con la búsqueda.</p>}
   </div>
   {ranked.length>limit&&<button type="button" className="btn btn-secondary btn-sm" onClick={()=>more(limit+50)}>Ver más productos</button>}
+  </>}
  </section>
  </div>
  </>}

@@ -13,21 +13,7 @@ try{
  const {rows:sites}=await pool.query("SELECT id FROM farmetrica.farmacias WHERE cliente_slug='ampedia' AND activo AND tipo_establecimiento='farmacia'");
  const context={client:{slug:"ampedia",schema:tenant.schema},role:"gestor",modules:{genericos:true,ventas:true,compras:true},allowedPharmacyIds:sites.map(x=>Number(x.id))};
  setupGenericosOfertas(app,pool,{requireTenantModule:()=>[]});
- setupSalesLaboratories(app,{async query(q,...args){
-  if(typeof q==="string"||!q.text.includes("excluded_suppliers"))return pool.query(q,...args);
-  try{return await pool.query(q,...args)}
-  catch(e){
-   if(e.code==="57014"){
-    const plan=await pool.query("EXPLAIN (FORMAT JSON) "+q.text,q.values);
-    const visit=(node,depth=0)=>{
-     if(node["Total Cost"]>1000)console.log("SO_PLAN",depth,node["Node Type"],node["Relation Name"]||"",node["Plan Rows"],node["Total Cost"]);
-     for(const child of node.Plans||[])visit(child,depth+1);
-    };
-    visit(plan.rows[0]["QUERY PLAN"][0].Plan);
-   }
-   throw e;
-  }
- }},{requireTenantModule:()=>[]});
+ setupSalesLaboratories(app,pool,{requireTenantModule:()=>[]});
  const call=async(path,query={},body={})=>{
   const res={code:200,set(){return this},sendStatus(c){this.code=c;return this},status(c){this.code=c;return this},json(data){this.data=data;return this}};
   const start=Date.now();
@@ -44,6 +30,19 @@ try{
  const recent=new Date(Date.now()-86400000),previous=new Date(recent);
  previous.setUTCFullYear(previous.getUTCFullYear()-1);
  const samplePeriod={desde:iso(new Date(recent-26*86400000)),hasta:iso(recent),base:iso(new Date(previous-26*86400000)),end:iso(previous)};
+ const annual={...samplePeriod,parte:"resumen",desde:iso(new Date(Date.UTC(recent.getUTCFullYear(),recent.getUTCMonth()-11,1))),base:iso(new Date(Date.UTC(previous.getUTCFullYear(),previous.getUTCMonth()-11,1)))};
+ stage="preview";
+ const preview=await call("/api/analytics/ventas/sell-out",{...annual,parte:"cierres"});
+ console.log("SO_CLOSED",output.preview.ms,preview.length);
+ stage="annual";
+ try{
+  const yearRows=await call("/api/analytics/ventas/sell-out",annual);
+  console.log("SO_YEAR",output.annual.ms,new Set(yearRows.filter(x=>x.p===0).map(x=>x.mon)).size);
+  stage="repeat";
+  await call("/api/analytics/ventas/sell-out",annual);
+  console.log("SO_REPEAT",output.repeat.ms);
+ }catch{console.log("SO_YEAR_TIMEOUT",output.annual?.ms)}
+ stage="sellOut";
  const report=await call("/api/analytics/ventas/sell-out",samplePeriod);
  const measured=report.filter(r=>r.mon&&r.p===0);
  const product=report.find(r=>r.product&&r.p===0);
@@ -58,15 +57,6 @@ try{
  const measures=rows=>JSON.stringify(rows.filter(r=>r.mon).map(r=>[r.p,r.site,r.mon,r.units,r.net,r.gross,r.cost]).sort());
  if(measures(summary)!==measures(report))throw Error("Importes distintos");
  console.log("SO_SUMMARY_MATCH",output.summary.ms);
- const annual={...samplePeriod,parte:"resumen",desde:iso(new Date(Date.UTC(recent.getUTCFullYear(),recent.getUTCMonth()-11,1))),base:iso(new Date(Date.UTC(previous.getUTCFullYear(),previous.getUTCMonth()-11,1)))};
- stage="annual";
- try{
-  const yearRows=await call("/api/analytics/ventas/sell-out",annual);
-  console.log("SO_YEAR",output.annual.ms,new Set(yearRows.filter(x=>x.p===0).map(x=>x.mon)).size);
-  stage="repeat";
-  await call("/api/analytics/ventas/sell-out",annual);
-  console.log("SO_REPEAT",output.repeat.ms);
- }catch{console.log("SO_YEAR_TIMEOUT",output.annual?.ms)}
  delete context.warehouses;
  setupSalesLaboratories(app,pool,{requireTenantModule:()=>[]});
  stage="molecules";

@@ -4,7 +4,8 @@ import {NAVIGATION_GROUPS,groupForPage,availableGroups,availableTabs,defaultGrou
 test("each page belongs to exactly one top-level module; ventas is flat",()=>{
  const ids=NAVIGATION_GROUPS.flatMap(g=>g.tabs.map(([id])=>id));
  assert.equal(new Set(ids).size,ids.length);
- assert.deepEqual(groupForPage("ventas-laboratorios").tabs.map(([id])=>id),["ventas","ventas-tickets","ventas-devoluciones","ventas-laboratorios"]);
+ assert.equal(groupForPage("ventas-laboratorios").id,"ventas-laboratorios");
+ assert.deepEqual(groupForPage("ventas-sell-out").tabs.map(([id])=>id),["ventas","ventas-tickets","ventas-devoluciones","ventas-sell-out"]);
  assert.equal(groupForPage("stock-inmovilizado").id,"stock");
  assert.equal(groupForPage("alertas-inteligentes").id,"acciones");
  assert.equal(groupForPage("seguimiento-global").id,"promociones");
@@ -56,4 +57,10 @@ test("configuración de clientes reproduce el menú real sin perder claves de pl
 test("Auditoría está inmediatamente encima de Configuración",()=>{
  const ids=NAVIGATION_GROUPS.map(g=>g.id);
  assert.equal(ids.indexOf("auditoria")+1,ids.indexOf("configuracion"));
+});
+
+test("Laboratorios y Sell out conservan el módulo de ventas",()=>{
+ const groups=clientMenuSettings({modules:{ventas:true}});
+ for(const id of ["ventas-laboratorios","ventas-sell-out"])
+  assert.ok(groups.flatMap(g=>g.tabs).some(t=>t.id===id&&t.module==="ventas"&&t.enabled));
 });

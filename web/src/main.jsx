@@ -36,6 +36,7 @@ const FuentesMaestras=React.lazy(()=>import("./FuentesMaestras.jsx"));
 const EquipoCliente=React.lazy(()=>import("./EquipoPerfiles.jsx"));
 const PerfilesGlobales=React.lazy(()=>import("./Perfiles.jsx"));
 const DetalleVentas=React.lazy(()=>import("./DetalleVentas.jsx"));
+const SellOut=React.lazy(()=>import("./SellOut.jsx"));
 const SalesLaboratoryWorkspace=React.lazy(()=>import("./SalesLaboratoryWorkspace.jsx"));
 const SolicitudesDemo=React.lazy(()=>import("./SolicitudesDemo.jsx"));
 const AsistenteDemo=React.lazy(()=>import("./AsistenteDemo.jsx"));
@@ -226,8 +227,9 @@ const NAV=[
  // Acceso directo durante la fase de validación, únicamente superadministrador.
  {id:"alertas-inteligentes",label:"Alertas inteligentes",icon:Bell,module:"acciones",super:true,childOf:"acciones"},
  {id:"stock-inmovilizado",label:"Stock inmovilizado",icon:PackageSearch,module:"stock",super:true,childOf:"stock"},
- {id:"ventas",label:"Ventas",icon:TrendingUp,module:"ventas"},
- {id:"ventas-laboratorios",label:"Análisis por laboratorio",icon:BarChart3,module:"ventas",childOf:"ventas"},
+ {id:"ventas",label:"Facturación global",icon:TrendingUp,module:"ventas"},
+ {id:"ventas-laboratorios",label:"Análisis por laboratorio",icon:BarChart3,module:"ventas"},
+ {id:"ventas-sell-out",label:"Sell out",icon:TrendingUp,module:"ventas",childOf:"ventas"},
  {id:"ventas-tickets",label:"Tickets",icon:ClipboardList,module:"ventas",childOf:"ventas"},
  {id:"ventas-devoluciones",label:"Devoluciones y anulaciones",icon:RefreshCcw,module:"ventas",childOf:"ventas"},
  {id:"compras",label:"Compras",icon:BarChart3,module:"compras"},
@@ -1409,13 +1411,14 @@ function App(){
   }
  },[tenantContext?.client?.slug,role]);
  const canOpenSection=id=>{
-   const permission=id==="ventas-laboratorios"?"ventas":Object.hasOwn(PROFIT_VIEWS,id)?"rentabilidad":id==="stock-consulta"?"stock":id;
+   const permission=(id==="ventas-laboratorios"||id==="ventas-sell-out")?"ventas":Object.hasOwn(PROFIT_VIEWS,id)?"rentabilidad":id==="stock-consulta"?"stock":id;
    return topologyAllows(id)&&(sessionUser?.role==="superadministrador"||tenantContext?.sections?.[permission]===true||
     (id==="compras-historial"&&tenantContext?.sections?.["compras-preparador"]===true));
  };
  const canAccessPage=id=>{
    if(!topologyAllows(id))return false;
    const item=NAV.find(item=>item.id===id);
+   if(id==="ventas-sell-out"&&tenantContext?.client?.demo)return false;
    if(id==="seguimiento-global")return canOpenSection(id);
    if(id==="promociones-abonos")return canManagePromotions&&!tenantContext?.client?.demo&&canOpenSection("seguimiento-global");
    if(!item)return false;
@@ -1815,6 +1818,7 @@ function App(){
       pharmacies={tenantContext.pharmacies} userEmail={sessionUser?.email} tenantRole={tenantContext.role}
       canOpenSection={canOpenSection} activeView={WORK_VIEWS[page]} hideNavigation/>}
     {page==="ventas"&&<ModuloDemo key={tenantContext.client.slug+":ventas"} module="ventas" pharmacies={tenantContext.pharmacies} clientSlug={tenantContext.client.slug} analysisMonths={tenantContext.client.analysisMonths} tenantRole={tenantContext.role} onNavigate={nav} canNavigate={canAccessPage}/>}
+    {page==="ventas-sell-out"&&<SellOut key={tenantContext.client.slug} clientSlug={tenantContext.client.slug}/>}
     {page==="ventas-laboratorios"&&<SalesLaboratoryWorkspace key={tenantContext.client.slug} clientSlug={tenantContext.client.slug} pharmacies={tenantContext.pharmacies} warehouses={["gestor","administrador","superadministrador"].includes(tenantContext.role)?tenantContext.warehouses||[]:[]}/> }
     {DEMO_MODULES.has(page)&&page!=="ventas"&&page!=="genericos"&&page!=="rentabilidad"&&<ModuloDemo key={tenantContext.client.slug+":"+page} module={page}
       pharmacies={tenantContext.pharmacies} clientSlug={tenantContext.client.slug}

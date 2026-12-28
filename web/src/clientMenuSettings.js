@@ -7,7 +7,7 @@ const fixed=new Set(["configuracion","administracion"]);
 export function clientMenuSettings(client){
  const flags=client?.modules||{};
  return NAVIGATION_GROUPS.map(group=>{
-  const id=group.id;
+  const id=group.id==="ventas-laboratorios"?"ventas":group.id;
   if(fixed.has(id))return {...group,kind:"role",controls:[],tabs:group.tabs.map(([id,label])=>({id,label,roleOnly:true}))};
   if(id==="auditoria")return {...group,kind:"audit",controls:[{id,label:group.label,enabled:!client?.demoSourceSlug&&client?.auditEnabled===true,disabled:Boolean(client?.demoSourceSlug)}],tabs:[]};
   const controls=[{id,label:group.label,enabled:flags[id]===true}];

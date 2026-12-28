@@ -273,6 +273,7 @@ export function summarizeDirectLaboratory(rows,keys=null){
 }
 export function setupSalesLaboratories(app,pool,{requireTenantModule,plannerList=listUnifiedSuppliers,plannerCatalogue=readUnifiedSupplierCN,nativeCN=hasNativeNormalizedCN}){
  const guard=requireTenantModule("ventas");
+ setupSellOut(app,pool,guard);
  const keysCache=shortCache(180000),catalogueCache=shortCache(180000,48),namesCache=shortCache(120000),salesCache=shortCache(120000,48),purchaseCache=shortCache(120000,48),directCache=shortCache(120000,48),sitesCache=shortCache(120000,48);
  const plannerOptions=s=>readUnifiedLaboratoryOptions(pool,s.context,s.ids,plannerList);
  const periodKey=(s,lab)=>JSON.stringify([scopeKey(s),lab,s.from,s.to]);
@@ -372,6 +373,66 @@ export function setupSalesLaboratories(app,pool,{requireTenantModule,plannerList
     }
     const result=laboratorySavings({products:[...rows(sales),...rows(buy)],tariffs,references,laboratory:selected?.name||lab,supplierId:selected?lab.slice(2):null,salesAvailable:available(sales),purchasesAvailable:available(buy),tariffsAvailable:available(tariff),direct:directSummary});
    res.json({...result,families:sales.value?.families??null,siteSales:available(sales)?sales.value.siteTotals:null,sitePurchases:available(buy)?buy.value.siteTotals:null,siteDirect:directSites,familySales:sales.value?.familySales??null,catalogueMatches:sales.value?.catalogueMatches??null,plannerCatalogue:Boolean(selected),catalogReferences:sales.value?.catalogReferences??buy.value?.catalogReferences??null,from:s.from,to:s.to,laboratory:lab,purchaseAccess:s.canBuy,directAvailable:available(direct)&&directSummary!==null,directStatus:!s.canBuy?"forbidden":!directPart?"not_requested":!available(direct)?"error":directSummary===null?"unmapped":"available",tariffAccess:s.canTariff&&!s.commercial,commercial:s.commercial,warnings:[historyWarning,!selected&&!s.commercial&&directSummary?.unattributedReferences>0?(selected?"Hay referencias de compras directas fuera del catálogo del preparador. Se mantienen solo en compras directas al laboratorio.":"Hay referencias de compras directas sin pertenencia verificada al laboratorio. Se mantienen solo en compras directas al laboratorio."):null,available(direct)&&rows(direct).length&&directKeys===null?"No se pudo contrastar la identidad de los artículos comprados directamente.":null,sale&&!available(sales)?"No se pudieron consultar las ventas.":null,buyPart&&s.canBuy&&!available(buy)?"No se pudieron consultar las compras de productos.":null,directPart&&s.canBuy&&!available(direct)?"No se pudieron consultar las compras directas.":null,savingPart&&s.canTariff&&!s.commercial&&!available(tariff)?"No se pudieron consultar las tarifas vigentes.":null].filter(Boolean)});
+  }catch(e){next(e)}
+ });
+}
+
+// Aggregate before joining the article master. Preserve unmatched ticket lines.
+function setupSellOut(app,pool,guard){
+ app.get("/api/analytics/ventas/sell-out",...guard,async(req,res,next)=>{
+  const s=scope(req,res,true);
+  if(!s)return;
+  if(!s.canBuy||s.commercial||s.context.client.demo)return res.sendStatus(403);
+  const {base,end}=req.query;
+  if(!validSalesDateRange(base,end)||[ [s.from,s.to],[base,end] ].some(([a,b])=>Date.parse(b)-Date.parse(a)>1096*86400000))
+   return res.status(400).json({error:"Selecciona hasta tres años por período."});
+  const filters=["lab","brand"].map(k=>[req.query[k]??[]].flat().map(String));
+  const sql=pharmacies+`, sites AS MATERIALIZED (
+   SELECT DISTINCT code FROM pharmacies WHERE NOT is_warehouse OR code='ALMACEN'
+  ), periods(p,lo,hi) AS (VALUES (0,$3::date,$4::date),(1,$5::date,$6::date)),
+  products AS MATERIALIZED (
+   SELECT DISTINCT ON (upper(btrim(a.farmacia_codigo)),a.origen_id)
+    upper(btrim(a.farmacia_codigo)) site,a.origen_id::text sku,
+    ${cnExpression()} cn,a.nombre name,${official("a")} lab,
+    coalesce(nullif(trim(to_jsonb(a)->>'marca'),''),nullif(trim(to_jsonb(a)->>'marca_comercial'),'')) brand
+   FROM ${s.schema}.articulos a JOIN sites ON code=upper(btrim(a.farmacia_codigo))
+   ORDER BY 1,a.origen_id,a.sincronizado_en DESC NULLS LAST
+  ), sales AS (
+   SELECT p,code site,to_char(h.fecha,'YYYY-MM') mon,btrim(l.articulo_origen_id::text) sku,
+    sum(CASE WHEN l.devuelta THEN -abs(l.cantidad) ELSE l.cantidad END) units,
+    sum(CASE WHEN l.devuelta THEN -abs(l.importe_neto) ELSE l.importe_neto END) net,
+    sum(g.amount) gross,bool_or(g.amount IS NULL) missing,0 cost
+   FROM periods JOIN ${s.schema}.fm_ventas_cabeceras h ON h.fecha>=lo AND h.fecha<hi+1
+   JOIN sites ON code=upper(btrim(h.farmacia_codigo))
+   JOIN ${s.schema}.fm_ventas_lineas l USING(farmacia_codigo,sistema_origen,documento_id)
+   CROSS JOIN LATERAL (SELECT (CASE WHEN l.devuelta OR l.cantidad<0 OR l.importe_neto<0 THEN -1 ELSE 1 END)*
+     coalesce(abs(l.importe_neto)+abs(l.descuento_linea),abs(l.precio_unitario*l.cantidad)) amount) g
+   WHERE h.lineas_completas AND NOT h.eliminado_logicamente
+    AND lower(btrim(h.estado)) NOT IN ('anulado','anulada','cancelado','cancelada','void')
+    AND NOT l.eliminada_logicamente AND NOT coalesce(l.anulada,false)
+   GROUP BY 1,2,3,4
+   UNION ALL
+   SELECT p,code,to_char(v.fecha,'YYYY-MM'),v.articulo_id::text,0,0,0,false,sum(v.importe)
+   FROM periods JOIN ${s.schema}.fm_recepciones_analitica v ON v.fecha>=lo AND v.fecha<hi+1
+   JOIN sites f ON f.code=v.farmacia_codigo
+   WHERE ${externalLaboratoryReceiptSQL("$1","f.code","v.proveedor_id")}
+   GROUP BY 1,2,3,4
+  ), detail AS MATERIALIZED (
+   SELECT p,site,mon,coalesce(lab,'Sin laboratorio') lab,coalesce(brand,'Sin marca') brand,
+    coalesce(cn,site||' · '||sku,'Sin código') product,name,units,net,gross,missing,cost
+   FROM sales LEFT JOIN products USING(site,sku)
+  ), selected AS (
+   SELECT * FROM detail WHERE (cardinality($7::text[])=0 OR lab=ANY($7))
+    AND (cardinality($8::text[])=0 OR brand=ANY($8))
+  )
+  SELECT p,site,mon,brand,product,max(name) name,sum(units)::float8 units,sum(net)::float8 net,
+    CASE WHEN NOT bool_or(missing) THEN sum(gross)::float8 END gross,sum(cost)::float8 cost,
+    NULL::text lab
+  FROM selected GROUP BY GROUPING SETS ((p,site,mon),(p,site,brand),(p,product))
+  UNION ALL SELECT DISTINCT NULL,NULL,NULL,brand,NULL,NULL,NULL,NULL,NULL,NULL,lab FROM detail`;
+  try{
+   const {rows}=await pool.query({text:sql,values:[s.tenant,s.ids,s.from,s.to,base,end,...filters],query_timeout:90000});
+   res.set("Cache-Control","no-store").json(rows);
   }catch(e){next(e)}
  });
 }

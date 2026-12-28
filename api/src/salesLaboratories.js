@@ -379,6 +379,7 @@ export function setupSalesLaboratories(app,pool,{requireTenantModule,plannerList
 
 // Aggregate before joining the article master. Preserve unmatched ticket lines.
 function setupSellOut(app,pool,guard){
+ const summaries=shortCache(180000,60),details=shortCache(120000,6);
  app.get("/api/analytics/ventas/sell-out",...guard,async(req,res,next)=>{
   const s=scope(req,res,true);
   if(!s)return;
@@ -391,28 +392,31 @@ function setupSellOut(app,pool,guard){
    const {rows:locations}=await pool.query(pharmacies+" SELECT DISTINCT code FROM pharmacies WHERE NOT is_warehouse OR code='ALMACEN'",[s.tenant,s.ids]);
    const codes=locations.map(x=>x.code).filter(Boolean);
    if(!codes.length)return res.set("Cache-Control","no-store").json([]);
-   const {rows:columns}=await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema=$1 AND table_name='articulos' AND column_name IN ('marca','marca_comercial')",[s.context.client.schema]);
+   const summary=req.query.parte==="resumen"&&filters.every(f=>!f.length);
+   const {rows:columns}=summary?{rows:[]}:await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema=$1 AND table_name='articulos' AND column_name IN ('marca','marca_comercial')",[s.context.client.schema]);
    const brand=["marca","marca_comercial"].filter(k=>columns.some(c=>c.column_name===k))
     .map(k=>"nullif(btrim(a."+k+"::text),'')");
    // Bound each scan with its own constants. A join to a two-row calendar
    // can otherwise force a scan of all years before filtering the dates.
+   const sku=summary?"NULL::text":"btrim(v.articulo_id::text)";
+   const skuGroup=summary?"":",v.articulo_id";
    const movement=(index,lo,hi)=>`
     SELECT ${index} AS p,v.farmacia_codigo site,to_char(date_trunc('month',v.fecha),'YYYY-MM') mon,
-     btrim(v.articulo_id::text) sku,sum(v.unidades) units,sum(v.importe) net,
+     ${sku} sku,sum(v.unidades) units,sum(v.importe) net,
      sum((CASE WHEN v.unidades<0 OR v.importe<0 THEN -1 ELSE 1 END)*
        coalesce(abs(v.importe)+abs(v.descuento_linea),abs(v.precio_unitario*v.unidades))) gross,
      bool_or((v.importe IS NULL OR v.descuento_linea IS NULL) AND (v.precio_unitario IS NULL OR v.unidades IS NULL)) missing,0 cost
     FROM ${s.schema}.fm_ventas_analitica v
     WHERE v.farmacia_codigo=ANY($9::text[]) AND v.fecha>=${lo}::date AND v.fecha<${hi}::date+interval '1 day'
-    GROUP BY v.farmacia_codigo,date_trunc('month',v.fecha),v.articulo_id
+    GROUP BY v.farmacia_codigo,date_trunc('month',v.fecha)${skuGroup}
     UNION ALL
-    SELECT ${index},v.farmacia_codigo,to_char(date_trunc('month',v.fecha),'YYYY-MM'),btrim(v.articulo_id::text),
+    SELECT ${index},v.farmacia_codigo,to_char(date_trunc('month',v.fecha),'YYYY-MM'),${sku},
      0,0,0,false,sum(v.importe)
     FROM ${s.schema}.fm_recepciones_analitica v
     WHERE v.farmacia_codigo=ANY($9::text[]) AND v.fecha>=${lo}::date AND v.fecha<${hi}::date+interval '1 day'
      AND NOT EXISTS (SELECT 1 FROM excluded_suppliers e WHERE e.site=v.farmacia_codigo AND e.supplier=${supplierCodeSQL("v.proveedor_id")})
-    GROUP BY v.farmacia_codigo,date_trunc('month',v.fecha),v.articulo_id`;
-   const sql=pharmacies+`, excluded_suppliers AS MATERIALIZED (
+    GROUP BY v.farmacia_codigo,date_trunc('month',v.fecha)${skuGroup}`;
+   const prefix=pharmacies+`, excluded_suppliers AS MATERIALIZED (
     SELECT upper(btrim(ia.farmacia_codigo)) site,${supplierCodeSQL("ia.codigo_origen")} supplier
     FROM farmetrica.proveedores_unificados_alias ia
     JOIN farmetrica.proveedores_unificados ip ON ip.cliente_slug=ia.cliente_slug AND ip.id=ia.proveedor_id
@@ -421,7 +425,12 @@ function setupSellOut(app,pool,guard){
     GROUP BY 1,2 HAVING bool_and(ip.clase='INTERNO')
    ), sales AS MATERIALIZED (
     ${movement(0,"$3","$4")} UNION ALL ${movement(1,"$5","$6")}
-   ), local_articles AS MATERIALIZED (
+   )`;
+   const sql=summary?prefix+`
+    SELECT p,site,mon,sum(units)::float8 units,sum(net)::float8 net,
+     CASE WHEN NOT bool_or(missing) THEN sum(gross)::float8 END gross,sum(cost)::float8 cost
+    FROM sales WHERE cardinality($7::text[])=0 AND cardinality($8::text[])=0 GROUP BY p,site,mon`:
+   prefix+`, local_articles AS MATERIALIZED (
     SELECT DISTINCT ON (k.site,k.sku) k.site,k.sku,${cnExpression()} cn,a.nombre name,
      nullif(btrim(a.laboratorio),'') erp_lab,coalesce(${[...brand,"NULL::text"].join(",")}) brand
     FROM (SELECT DISTINCT site,sku FROM sales WHERE sku IS NOT NULL) k
@@ -446,7 +455,10 @@ function setupSellOut(app,pool,guard){
   SELECT NULL::integer,NULL::text,NULL::text,d.brand,NULL::text,NULL::text,
     NULL::float8,NULL::float8,NULL::float8,NULL::float8,d.lab
   FROM detail d GROUP BY d.brand,d.lab`;
-   const {rows}=await pool.query({text:sql,values:[s.tenant,s.ids,s.from,s.to,base,end,...filters,codes],query_timeout:90000});
+   const values=[s.tenant,s.ids,s.from,s.to,base,end,...filters,codes];
+   const cache=summary?summaries:details;
+   const key=JSON.stringify([scopeKey(s),...values]);
+   const rows=await cache(key,async()=> (await pool.query({text:sql,values,query_timeout:90000})).rows);
    res.set("Cache-Control","no-store").json(rows);
   }catch(e){
    console.error("sell-out",e.code,e.position,e.message?.slice(0,180));

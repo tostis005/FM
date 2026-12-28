@@ -53,6 +53,20 @@ try{
  output.sellOut.products=Boolean(product);
  console.log("FM_SELL_OUT_CHECK",JSON.stringify(output.sellOut));
  if(!output.sellOut.hasSales||!product)throw Error("Informe sin ventas");
+ stage="summary";
+ const summary=await call("/api/analytics/ventas/sell-out",{...samplePeriod,parte:"resumen"});
+ const measures=rows=>JSON.stringify(rows.filter(r=>r.mon).map(r=>[r.p,r.site,r.mon,r.units,r.net,r.gross,r.cost]).sort());
+ if(measures(summary)!==measures(report))throw Error("Importes distintos");
+ console.log("SO_SUMMARY_MATCH",output.summary.ms);
+ const annual={...samplePeriod,parte:"resumen",desde:iso(new Date(Date.UTC(recent.getUTCFullYear(),recent.getUTCMonth()-11,1))),base:iso(new Date(Date.UTC(previous.getUTCFullYear(),previous.getUTCMonth()-11,1)))};
+ stage="annual";
+ try{
+  const yearRows=await call("/api/analytics/ventas/sell-out",annual);
+  console.log("SO_YEAR",output.annual.ms,new Set(yearRows.filter(x=>x.p===0).map(x=>x.mon)).size);
+  stage="repeat";
+  await call("/api/analytics/ventas/sell-out",annual);
+  console.log("SO_REPEAT",output.repeat.ms);
+ }catch{console.log("SO_YEAR_TIMEOUT",output.annual?.ms)}
  delete context.warehouses;
  setupSalesLaboratories(app,pool,{requireTenantModule:()=>[]});
  stage="molecules";

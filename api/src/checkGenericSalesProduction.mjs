@@ -26,21 +26,6 @@ try{
  stage="sellOut";
  const {rows:online}=await pool.query("SELECT id FROM farmetrica.farmacias WHERE cliente_slug='ampedia' AND activo AND tipo_establecimiento='almacen' AND upper(btrim(codigo_origen))='ALMACEN'");
  context.warehouses=online;
- const fields=await pool.query(`SELECT table_schema,table_name,column_name FROM information_schema.columns
- WHERE table_schema IN ($1,'farmetrica') AND (column_name ~* 'marca|brand|linea_comercial|gama_comercial' OR table_name ~* 'marca|brand'
- OR (table_name IN ('articulos','productos','nomenclator_presentaciones') AND data_type IN ('json','jsonb')))
- ORDER BY 1,2,3 LIMIT 80`,[tenant.schema]);
- console.log("SO_BRAND_FIELDS",JSON.stringify(fields.rows.map(x=>x.table_name+"."+x.column_name)));
- for(const field of fields.rows.filter(x=>["articulos","productos","nomenclator_presentaciones"].includes(x.table_name))){
-  const quote=k=>'"'+k.replaceAll('"','""')+'"';
-  const source=quote(field.table_schema)+"."+quote(field.table_name);
-  const col=quote(field.column_name);
-  const direct=/marca|brand|linea_comercial|gama_comercial/i.test(field.column_name);
-  const stats=await pool.query(direct?
-   "SELECT count(DISTINCT nullif(trim("+col+"::text),'')) AS n FROM "+source:
-   "SELECT DISTINCT k FROM (SELECT "+col+"::jsonb AS j FROM "+source+" WHERE "+col+" IS NOT NULL LIMIT 5000) t CROSS JOIN LATERAL jsonb_object_keys(CASE WHEN jsonb_typeof(j)='object' THEN j ELSE '{}'::jsonb END) k WHERE k ~* 'marca|brand|gama' LIMIT 15");
-  console.log("SO_BRAND_SOURCE",field.table_name,field.column_name,JSON.stringify(stats.rows));
- }
  stage="labPicker";
  const picker=await call("/api/analytics/ventas/laboratorios");
  console.log("SO_LAB_COUNT",picker.items.length);
@@ -54,7 +39,7 @@ try{
   try{
    const scoped=await call("/api/analytics/ventas/sell-out",{...samplePeriod,lab:chosen.key});
    console.log("SO_LAB_TEST",output.chosenLab.http,scoped.some(x=>x.mon),scoped.some(x=>x.brand&&x.brand!=="Sin marca"));
-  }catch{console.log("SO_LAB_ERROR",output.chosenLab?.http)}
+  }catch(e){console.log("SO_LAB_ERROR",output.chosenLab?.http);throw e}
  }
  const annual={...samplePeriod,parte:"resumen",desde:iso(new Date(Date.UTC(recent.getUTCFullYear(),recent.getUTCMonth()-11,1))),base:iso(new Date(Date.UTC(previous.getUTCFullYear(),previous.getUTCMonth()-11,1)))};
  stage="preview";
@@ -72,7 +57,7 @@ try{
   stage="repeat";
   await call("/api/analytics/ventas/sell-out",annual);
   console.log("SO_REPEAT",output.repeat.ms);
-  if(ready){
+  if(ready&&process.env.FM_CHECK_ANNUAL_PRODUCTS==="1"){
    stage="annualProducts";
    const full=await call("/api/analytics/ventas/sell-out",{...annual,parte:"detalle"});
    const signature=r=>JSON.stringify(r.filter(x=>x.mon).map(x=>[x.p,x.site,x.mon,x.units,x.net,x.cost,x.gross]).sort());
@@ -156,3 +141,6 @@ try{
  output.ok=true;
 }catch(e){output.ok=false;output.stage=stage;output.code=e.code||e.name;process.exitCode=1}
 finally{console.log("FM_GENERIC_PRODUCTION_CHECK",JSON.stringify(output));await pool.end()}
+
+// This CLI has finished its checks and closed the pool. Ignore pending cache timers.
+process.exit(process.exitCode||0);

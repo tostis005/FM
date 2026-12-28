@@ -409,6 +409,7 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
    const brand=["marca","marca_comercial"].filter(k=>columns.some(c=>c.column_name===k))
     .map(k=>"nullif(btrim(a."+k+"::text),'')");
    if(req.query.parte==="catalogo"){
+    if(!brand.length)return res.set("Cache-Control","no-store").json([]);
     const rows=await catalogues(JSON.stringify([scopeKey(s),codes]),async()=>{
      const result=await pool.query({text:`
       SELECT DISTINCT coalesce(${official("n")},nullif(btrim(a.laboratorio),''),'Sin laboratorio') lab,

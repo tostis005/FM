@@ -13,7 +13,21 @@ try{
  const {rows:sites}=await pool.query("SELECT id FROM farmetrica.farmacias WHERE cliente_slug='ampedia' AND activo AND tipo_establecimiento='farmacia'");
  const context={client:{slug:"ampedia",schema:tenant.schema},role:"gestor",modules:{genericos:true,ventas:true,compras:true},allowedPharmacyIds:sites.map(x=>Number(x.id))};
  setupGenericosOfertas(app,pool,{requireTenantModule:()=>[]});
- setupSalesLaboratories(app,pool,{requireTenantModule:()=>[]});
+ setupSalesLaboratories(app,{async query(q,...args){
+  if(typeof q==="string"||!q.text.includes("excluded_suppliers"))return pool.query(q,...args);
+  try{return await pool.query(q,...args)}
+  catch(e){
+   if(e.code==="57014"){
+    const plan=await pool.query("EXPLAIN (FORMAT JSON) "+q.text,q.values);
+    const visit=(node,depth=0)=>{
+     if(node["Total Cost"]>1000)console.log("SO_PLAN",depth,node["Node Type"],node["Relation Name"]||"",node["Plan Rows"],node["Total Cost"]);
+     for(const child of node.Plans||[])visit(child,depth+1);
+    };
+    visit(plan.rows[0]["QUERY PLAN"][0].Plan);
+   }
+   throw e;
+  }
+ }},{requireTenantModule:()=>[]});
  const call=async(path,query={},body={})=>{
   const res={code:200,set(){return this},sendStatus(c){this.code=c;return this},status(c){this.code=c;return this},json(data){this.data=data;return this}};
   const start=Date.now();
@@ -40,6 +54,7 @@ try{
  console.log("FM_SELL_OUT_CHECK",JSON.stringify(output.sellOut));
  if(!output.sellOut.hasSales||!product)throw Error("Informe sin ventas");
  delete context.warehouses;
+ setupSalesLaboratories(app,pool,{requireTenantModule:()=>[]});
  stage="molecules";
  const molecules=await call("/api/genericos/ofertas/moleculas");
  output.molecules.count=molecules.items.length;

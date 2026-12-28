@@ -387,49 +387,49 @@ function setupSellOut(app,pool,guard){
   if(!validSalesDateRange(base,end)||[ [s.from,s.to],[base,end] ].some(([a,b])=>Date.parse(b)-Date.parse(a)>1096*86400000))
    return res.status(400).json({error:"Selecciona hasta tres años por período."});
   const filters=["lab","brand"].map(k=>[req.query[k]??[]].flat().map(String));
-  const sql=pharmacies+`, sites AS MATERIALIZED (
-   SELECT DISTINCT code FROM pharmacies WHERE NOT is_warehouse OR code='ALMACEN'
-  ), periods(p,lo,hi) AS (VALUES (0,$3::date,$4::date),(1,$5::date,$6::date)),
-  local_articles AS MATERIALIZED (
-   SELECT DISTINCT ON (upper(btrim(a.farmacia_codigo)),a.origen_id)
-    upper(btrim(a.farmacia_codigo)) site,a.origen_id::text sku,
-    ${cnExpression()} cn,a.nombre name,nullif(btrim(a.laboratorio),'') erp_lab,
-    coalesce(nullif(trim(to_jsonb(a)->>'marca'),''),nullif(trim(to_jsonb(a)->>'marca_comercial'),'')) brand
-   FROM ${s.schema}.articulos a JOIN sites st ON st.code=upper(btrim(a.farmacia_codigo))
-   ORDER BY 1,a.origen_id,a.sincronizado_en DESC NULLS LAST
-  ), products AS MATERIALIZED (
-   SELECT a.site,a.sku,a.cn,a.name,a.brand,coalesce(${official("n")},a.erp_lab) lab
-   FROM local_articles a LEFT JOIN farmetrica.nomenclator_presentaciones n ON n.cn=a.cn
-  ), receipts AS MATERIALIZED (
-   SELECT f.code AS site,array_agg(internal.supplier) FILTER (WHERE internal.supplier IS NOT NULL) excluded
-   FROM sites f LEFT JOIN LATERAL (
-    SELECT ${supplierCodeSQL("ia.codigo_origen")} supplier
+  try{
+   const {rows:locations}=await pool.query(pharmacies+" SELECT DISTINCT code FROM pharmacies WHERE NOT is_warehouse OR code='ALMACEN'",[s.tenant,s.ids]);
+   const codes=locations.map(x=>x.code).filter(Boolean);
+   if(!codes.length)return res.set("Cache-Control","no-store").json([]);
+   const {rows:columns}=await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema=$1 AND table_name='articulos' AND column_name IN ('marca','marca_comercial')",[s.context.client.schema]);
+   const brand=["marca","marca_comercial"].filter(k=>columns.some(c=>c.column_name===k))
+    .map(k=>"nullif(btrim(a."+k+"::text),'')");
+   // Bound each scan with its own constants. A join to a two-row calendar
+   // can otherwise force a scan of all years before filtering the dates.
+   const movement=(index,lo,hi)=>`
+    SELECT ${index} AS p,v.farmacia_codigo site,to_char(date_trunc('month',v.fecha),'YYYY-MM') mon,
+     btrim(v.articulo_id::text) sku,sum(v.unidades) units,sum(v.importe) net,
+     sum((CASE WHEN v.unidades<0 OR v.importe<0 THEN -1 ELSE 1 END)*
+       coalesce(abs(v.importe)+abs(v.descuento_linea),abs(v.precio_unitario*v.unidades))) gross,
+     bool_or((v.importe IS NULL OR v.descuento_linea IS NULL) AND (v.precio_unitario IS NULL OR v.unidades IS NULL)) missing,0 cost
+    FROM ${s.schema}.fm_ventas_analitica v
+    WHERE v.farmacia_codigo=ANY($9::text[]) AND v.fecha>=${lo}::date AND v.fecha<${hi}::date+interval '1 day'
+    GROUP BY v.farmacia_codigo,date_trunc('month',v.fecha),v.articulo_id
+    UNION ALL
+    SELECT ${index},v.farmacia_codigo,to_char(date_trunc('month',v.fecha),'YYYY-MM'),btrim(v.articulo_id::text),
+     0,0,0,false,sum(v.importe)
+    FROM ${s.schema}.fm_recepciones_analitica v
+    WHERE v.farmacia_codigo=ANY($9::text[]) AND v.fecha>=${lo}::date AND v.fecha<${hi}::date+interval '1 day'
+     AND NOT EXISTS (SELECT 1 FROM excluded_suppliers e WHERE e.site=v.farmacia_codigo AND e.supplier=${supplierCodeSQL("v.proveedor_id")})
+    GROUP BY v.farmacia_codigo,date_trunc('month',v.fecha),v.articulo_id`;
+   const sql=pharmacies+`, excluded_suppliers AS MATERIALIZED (
+    SELECT upper(btrim(ia.farmacia_codigo)) site,${supplierCodeSQL("ia.codigo_origen")} supplier
     FROM farmetrica.proveedores_unificados_alias ia
     JOIN farmetrica.proveedores_unificados ip ON ip.cliente_slug=ia.cliente_slug AND ip.id=ia.proveedor_id
-    WHERE ia.cliente_slug=$1 AND upper(btrim(ia.farmacia_codigo))=f.code
-     AND ${supplierCodeSQL("ia.codigo_origen")}<>''
-    GROUP BY 1 HAVING bool_and(ip.clase='INTERNO')
-   ) internal ON true GROUP BY f.code
-  ), sales AS (
-   SELECT periods.p,st.code site,to_char(h.fecha,'YYYY-MM') mon,btrim(l.articulo_origen_id::text) sku,
-    sum(CASE WHEN l.devuelta THEN -abs(l.cantidad) ELSE l.cantidad END) units,
-    sum(CASE WHEN l.devuelta THEN -abs(l.importe_neto) ELSE l.importe_neto END) net,
-    sum(g.amount) gross,bool_or(g.amount IS NULL) missing,0 cost
-   FROM periods JOIN ${s.schema}.fm_ventas_cabeceras h ON h.fecha>=lo AND h.fecha<hi+1
-   JOIN sites st ON st.code=upper(btrim(h.farmacia_codigo))
-   JOIN ${s.schema}.fm_ventas_lineas l ON l.farmacia_codigo=h.farmacia_codigo AND l.sistema_origen=h.sistema_origen AND l.documento_id=h.documento_id
-   CROSS JOIN LATERAL (SELECT (CASE WHEN l.devuelta OR l.cantidad<0 OR l.importe_neto<0 THEN -1 ELSE 1 END)*
-     coalesce(abs(l.importe_neto)+abs(l.descuento_linea),abs(l.precio_unitario*l.cantidad)) amount) g
-   WHERE h.lineas_completas AND NOT h.eliminado_logicamente
-    AND lower(btrim(h.estado)) NOT IN ('anulado','anulada','cancelado','cancelada','void')
-    AND NOT l.eliminada_logicamente AND NOT coalesce(l.anulada,false)
-   GROUP BY 1,2,3,4
-   UNION ALL
-   SELECT periods.p,f.site,to_char(v.fecha,'YYYY-MM'),v.articulo_id::text,0,0,0,false,sum(v.importe)
-   FROM periods JOIN ${s.schema}.fm_recepciones_analitica v ON v.fecha>=lo AND v.fecha<hi+1
-   JOIN receipts f ON f.site=v.farmacia_codigo
-   WHERE f.excluded IS NULL OR NOT (${supplierCodeSQL("v.proveedor_id")}=ANY(f.excluded))
-   GROUP BY 1,2,3,4
+    WHERE ia.cliente_slug=$1 AND upper(btrim(ia.farmacia_codigo))=ANY($9::text[])
+      AND ${supplierCodeSQL("ia.codigo_origen")}<>''
+    GROUP BY 1,2 HAVING bool_and(ip.clase='INTERNO')
+   ), sales AS MATERIALIZED (
+    ${movement(0,"$3","$4")} UNION ALL ${movement(1,"$5","$6")}
+   ), local_articles AS MATERIALIZED (
+    SELECT DISTINCT ON (k.site,k.sku) k.site,k.sku,${cnExpression()} cn,a.nombre name,
+     nullif(btrim(a.laboratorio),'') erp_lab,coalesce(${[...brand,"NULL::text"].join(",")}) brand
+    FROM (SELECT DISTINCT site,sku FROM sales WHERE sku IS NOT NULL) k
+    JOIN ${s.schema}.articulos a ON upper(btrim(a.farmacia_codigo))=k.site AND a.origen_id::text=k.sku
+    ORDER BY k.site,k.sku,a.sincronizado_en DESC NULLS LAST
+   ), products AS MATERIALIZED (
+    SELECT a.site,a.sku,a.cn,a.name,a.brand,coalesce(${official("n")},a.erp_lab) lab
+    FROM local_articles a LEFT JOIN farmetrica.nomenclator_presentaciones n ON n.cn=a.cn
   ), detail AS MATERIALIZED (
    SELECT p,site,mon,coalesce(lab,'Sin laboratorio') lab,coalesce(brand,'Sin marca') brand,
     coalesce(cn,site||' · '||sku,'Sin código') product,name,units,net,gross,missing,cost
@@ -446,8 +446,7 @@ function setupSellOut(app,pool,guard){
   SELECT NULL::integer,NULL::text,NULL::text,d.brand,NULL::text,NULL::text,
     NULL::float8,NULL::float8,NULL::float8,NULL::float8,d.lab
   FROM detail d GROUP BY d.brand,d.lab`;
-  try{
-   const {rows}=await pool.query({text:sql,values:[s.tenant,s.ids,s.from,s.to,base,end,...filters],query_timeout:90000});
+   const {rows}=await pool.query({text:sql,values:[s.tenant,s.ids,s.from,s.to,base,end,...filters,codes],query_timeout:90000});
    res.set("Cache-Control","no-store").json(rows);
   }catch(e){
    console.error("sell-out",e.code,e.position,e.message?.slice(0,180));

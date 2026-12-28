@@ -3,7 +3,13 @@ function windows(from,to,size){
  const start=Date.parse(from),end=Date.parse(to);
  const iso=t=>new Date(t).toISOString().slice(0,10);
  const list=[];
- for(let t=start;t<=end;t+=size*DAY)list.push([iso(t),iso(Math.min(t+(size-1)*DAY,end))]);
+ // Keep historical months intact on retries so the API can reuse their aggregates.
+ for(let t=start;t<=end;){
+  const first=new Date(t);
+  const stop=size===84?Date.UTC(first.getUTCFullYear(),first.getUTCMonth()+3,1):t+size*DAY;
+  list.push([iso(t),iso(Math.min(stop-DAY,end))]);
+  t=stop;
+ }
  return list;
 }
 

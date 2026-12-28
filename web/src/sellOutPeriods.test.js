@@ -42,3 +42,10 @@ test("Resumen anual en una sola petición y recuperación sin duplicar la refere
  assert.equal(fallback[0].units,first[0].units);
  assert.equal(fallback[1].units,1);
 });
+test("Los reintentos trimestrales preservan los cierres de cada mes",async()=>{
+ const parts=[];
+ await loadSellOut({desde:"2026-01-01",hasta:"2026-12-28",base:"2025-01-01",end:"2025-12-28"},async q=>{
+  parts.push(q);return [];
+ },()=>{},null,84);
+ assert.deepEqual(parts.map(p=>p.hasta),["2026-03-31","2026-06-30","2026-09-30","2026-12-28"]);
+});

@@ -143,7 +143,7 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
      save(summary);stamp(new Date());ready=true;
      if(!summary.length)return;
     }
-    const data=await loadSellOut(query,request,update,preview,84);
+    const data=await loadSellOut(query,request,update,preview,366);
     ctrl.signal.throwIfAborted();
     save(data);setOptions(data.filter(r=>r.p==null));stamp(new Date());more(10);detail("");
    }catch(e){

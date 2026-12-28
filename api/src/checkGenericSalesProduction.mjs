@@ -37,7 +37,8 @@ try{
  const coverage='"'+tenant.schema+'".fm_sellout_coverage_v1';
  const hasHistory=async()=>Boolean((await pool.query("SELECT to_regclass($1) IS NOT NULL ok",[coverage])).rows[0].ok);
  for(let i=0;i<8&&!await hasHistory();i++)await new Promise(resolve=>setTimeout(resolve,4000));
- console.log("SO_HISTORY_READY",await hasHistory());
+ const ready=await hasHistory()&&Boolean((await pool.query("SELECT 1 FROM "+coverage+" WHERE tenant=$1 AND built>now()-interval '36 hours'",[context.client.slug])).rowCount);
+ console.log("SO_HISTORY_READY",ready);
  stage="annual";
  try{
   const yearRows=await call("/api/analytics/ventas/sell-out",annual);
@@ -45,7 +46,13 @@ try{
   stage="repeat";
   await call("/api/analytics/ventas/sell-out",annual);
   console.log("SO_REPEAT",output.repeat.ms);
- }catch{console.log("SO_YEAR_TIMEOUT",output.annual?.ms)}
+  if(ready){
+   stage="annualProducts";
+   const full=await call("/api/analytics/ventas/sell-out",{...annual,parte:"detalle"});
+   const signature=r=>JSON.stringify(r.filter(x=>x.mon).map(x=>[x.p,x.site,x.mon,x.units,x.net,x.cost,x.gross]).sort());
+   console.log("SO_YEAR_DETAIL",output.annualProducts.ms,signature(full)===signature(yearRows),full.some(x=>x.product));
+  }
+ }catch{console.log("SO_YEAR_ERROR",stage,output[stage]?.ms)}
  stage="sellOut";
  const report=await call("/api/analytics/ventas/sell-out",samplePeriod);
  const measured=report.filter(r=>r.mon&&r.p===0);

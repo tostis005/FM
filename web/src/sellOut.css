@@ -1,22 +1,12 @@
-.so-report{display:grid;gap:16px;min-width:0;grid-template-columns:minmax(0,1fr);color:var(--text,#183a35);font-size:14px}
-.so-report :is(section,form){background:white;border:1px solid #dbe6e2;padding:18px;border-radius:16px;min-width:0}
-.so-report :is(h2,h3,p){margin:0}
-.so-report h3{font-size:16px;margin-bottom:12px}
-.so-report .so-row{display:flex;align-items:end;gap:10px;flex-wrap:wrap}
-.so-report form .so-row+.so-row{margin-top:14px}
-.so-report :is(button,input:not([type=checkbox]),select){border:1px solid #d3e3dd;border-radius:9px;padding:10px;background:white;color:inherit;font:inherit;max-width:100%}
-.so-report button{cursor:pointer}
-.so-report button:hover{border-color:#087960}
-.so-report>.so-row button{flex:1 1 190px;text-align:left;line-height:1.6;padding:16px}
-.so-report button.so-active{background:#086852;color:white}
-.so-report strong{display:block;font-size:23px}
-.so-report label input{display:block;margin-top:5px}
-.so-grid{display:grid;grid-template-columns:2fr 1fr;gap:16px}
+.fm-sell-out .so-row{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.fm-sell-out .fm-demo-kpi[aria-pressed=true]{outline:2px solid var(--primary,#087960);outline-offset:-2px}
+.fm-sell-out .so-grid>section{min-width:0}
+.fm-sell-out .so-grid{display:grid;grid-template-columns:2fr 1fr;gap:16px}
 .so-scroll{overflow:auto;max-height:480px;margin-top:12px}
-.so-report table{border-collapse:separate;border-spacing:0;width:100%;white-space:nowrap;font-size:13px}
-.so-report :is(td,th){padding:10px;text-align:right;border-bottom:1px solid #e2ebe8}
-.so-report th:first-child{position:sticky;left:0;text-align:left;background:white}
-.so-report thead th,.so-report thead th:first-child,.so-report tbody tr:last-child>*{background:#edf6f2;font-weight:700}
+.fm-sell-out table{border-collapse:separate;border-spacing:0;width:100%;white-space:nowrap;font-size:13px}
+.fm-sell-out :is(td,th){padding:10px;text-align:right;border-bottom:1px solid #e2ebe8}
+.fm-sell-out th:first-child{position:sticky;left:0;text-align:left;background:white}
+.fm-sell-out thead th,.fm-sell-out thead th:first-child,.fm-sell-out tbody tr:last-child>*{background:#edf6f2;font-weight:700}
 .so-rank{display:grid;grid-template-columns:1fr auto;gap:5px;padding:10px 0}
 .so-rank i{grid-column:1/-1;background:#159375;height:6px;border-radius:6px}
-@media(max-width:900px){.so-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:900px){.fm-sell-out .so-grid{grid-template-columns:minmax(0,1fr)}}

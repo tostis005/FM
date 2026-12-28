@@ -1818,7 +1818,7 @@ function App(){
       pharmacies={tenantContext.pharmacies} userEmail={sessionUser?.email} tenantRole={tenantContext.role}
       canOpenSection={canOpenSection} activeView={WORK_VIEWS[page]} hideNavigation/>}
     {page==="ventas"&&<ModuloDemo key={tenantContext.client.slug+":ventas"} module="ventas" pharmacies={tenantContext.pharmacies} clientSlug={tenantContext.client.slug} analysisMonths={tenantContext.client.analysisMonths} tenantRole={tenantContext.role} onNavigate={nav} canNavigate={canAccessPage}/>}
-    {page==="ventas-sell-out"&&<SellOut key={tenantContext.client.slug} clientSlug={tenantContext.client.slug}/>}
+    {page==="ventas-sell-out"&&<SellOut key={tenantContext.client.slug} clientSlug={tenantContext.client.slug} pharmacies={tenantContext.pharmacies} warehouses={["gestor","administrador","superadministrador"].includes(tenantContext.role)?tenantContext.warehouses||[]:[]}/>}
     {page==="ventas-laboratorios"&&<SalesLaboratoryWorkspace key={tenantContext.client.slug} clientSlug={tenantContext.client.slug} pharmacies={tenantContext.pharmacies} warehouses={["gestor","administrador","superadministrador"].includes(tenantContext.role)?tenantContext.warehouses||[]:[]}/> }
     {DEMO_MODULES.has(page)&&page!=="ventas"&&page!=="genericos"&&page!=="rentabilidad"&&<ModuloDemo key={tenantContext.client.slug+":"+page} module={page}
       pharmacies={tenantContext.pharmacies} clientSlug={tenantContext.client.slug}

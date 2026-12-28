@@ -390,13 +390,26 @@ function setupSellOut(app,pool,guard){
   const sql=pharmacies+`, sites AS MATERIALIZED (
    SELECT DISTINCT code FROM pharmacies WHERE NOT is_warehouse OR code='ALMACEN'
   ), periods(p,lo,hi) AS (VALUES (0,$3::date,$4::date),(1,$5::date,$6::date)),
-  products AS MATERIALIZED (
+  local_articles AS MATERIALIZED (
    SELECT DISTINCT ON (upper(btrim(a.farmacia_codigo)),a.origen_id)
     upper(btrim(a.farmacia_codigo)) site,a.origen_id::text sku,
-    ${cnExpression()} cn,a.nombre name,${official("a")} lab,
+    ${cnExpression()} cn,a.nombre name,nullif(btrim(a.laboratorio),'') erp_lab,
     coalesce(nullif(trim(to_jsonb(a)->>'marca'),''),nullif(trim(to_jsonb(a)->>'marca_comercial'),'')) brand
    FROM ${s.schema}.articulos a JOIN sites ON code=upper(btrim(a.farmacia_codigo))
    ORDER BY 1,a.origen_id,a.sincronizado_en DESC NULLS LAST
+  ), products AS MATERIALIZED (
+   SELECT a.site,a.sku,a.cn,a.name,a.brand,coalesce(${official("n")},a.erp_lab) lab
+   FROM local_articles a LEFT JOIN farmetrica.nomenclator_presentaciones n ON n.cn=a.cn
+  ), receipts AS MATERIALIZED (
+   SELECT f.code AS site,array_agg(internal.supplier) FILTER (WHERE internal.supplier IS NOT NULL) excluded
+   FROM sites f LEFT JOIN LATERAL (
+    SELECT ${supplierCodeSQL("ia.codigo_origen")} supplier
+    FROM farmetrica.proveedores_unificados_alias ia
+    JOIN farmetrica.proveedores_unificados ip ON ip.cliente_slug=ia.cliente_slug AND ip.id=ia.proveedor_id
+    WHERE ia.cliente_slug=$1 AND upper(btrim(ia.farmacia_codigo))=f.code
+     AND ${supplierCodeSQL("ia.codigo_origen")}<>''
+    GROUP BY 1 HAVING bool_and(ip.clase='INTERNO')
+   ) internal ON true GROUP BY f.code
   ), sales AS (
    SELECT p,code site,to_char(h.fecha,'YYYY-MM') mon,btrim(l.articulo_origen_id::text) sku,
     sum(CASE WHEN l.devuelta THEN -abs(l.cantidad) ELSE l.cantidad END) units,
@@ -412,10 +425,10 @@ function setupSellOut(app,pool,guard){
     AND NOT l.eliminada_logicamente AND NOT coalesce(l.anulada,false)
    GROUP BY 1,2,3,4
    UNION ALL
-   SELECT p,code,to_char(v.fecha,'YYYY-MM'),v.articulo_id::text,0,0,0,false,sum(v.importe)
+   SELECT p,f.site,to_char(v.fecha,'YYYY-MM'),v.articulo_id::text,0,0,0,false,sum(v.importe)
    FROM periods JOIN ${s.schema}.fm_recepciones_analitica v ON v.fecha>=lo AND v.fecha<hi+1
-   JOIN sites f ON f.code=v.farmacia_codigo
-   WHERE ${externalLaboratoryReceiptSQL("$1","f.code","v.proveedor_id")}
+   JOIN receipts f ON f.site=v.farmacia_codigo
+   WHERE f.excluded IS NULL OR NOT (${supplierCodeSQL("v.proveedor_id")}=ANY(f.excluded))
    GROUP BY 1,2,3,4
   ), detail AS MATERIALIZED (
    SELECT p,site,mon,coalesce(lab,'Sin laboratorio') lab,coalesce(brand,'Sin marca') brand,
@@ -433,6 +446,10 @@ function setupSellOut(app,pool,guard){
   try{
    const {rows}=await pool.query({text:sql,values:[s.tenant,s.ids,s.from,s.to,base,end,...filters],query_timeout:90000});
    res.set("Cache-Control","no-store").json(rows);
-  }catch(e){next(e)}
+  }catch(e){
+   console.error("sell-out",e.code,e.message?.slice(0,180));
+   const timeout=e.code==="57014"||/timeout/i.test(e.message);
+   res.status(timeout?504:500).json({error:timeout?"La consulta ha tardado demasiado. Acorta el período o selecciona una farmacia.":"No se han podido consultar las ventas y compras de Sell out. Pulsa Actualizar para reintentar."});
+  }
  });
 }

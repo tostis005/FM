@@ -395,7 +395,7 @@ function setupSellOut(app,pool,guard){
     upper(btrim(a.farmacia_codigo)) site,a.origen_id::text sku,
     ${cnExpression()} cn,a.nombre name,nullif(btrim(a.laboratorio),'') erp_lab,
     coalesce(nullif(trim(to_jsonb(a)->>'marca'),''),nullif(trim(to_jsonb(a)->>'marca_comercial'),'')) brand
-   FROM ${s.schema}.articulos a JOIN sites ON code=upper(btrim(a.farmacia_codigo))
+   FROM ${s.schema}.articulos a JOIN sites st ON st.code=upper(btrim(a.farmacia_codigo))
    ORDER BY 1,a.origen_id,a.sincronizado_en DESC NULLS LAST
   ), products AS MATERIALIZED (
    SELECT a.site,a.sku,a.cn,a.name,a.brand,coalesce(${official("n")},a.erp_lab) lab
@@ -411,13 +411,13 @@ function setupSellOut(app,pool,guard){
     GROUP BY 1 HAVING bool_and(ip.clase='INTERNO')
    ) internal ON true GROUP BY f.code
   ), sales AS (
-   SELECT p,code site,to_char(h.fecha,'YYYY-MM') mon,btrim(l.articulo_origen_id::text) sku,
+   SELECT periods.p,st.code site,to_char(h.fecha,'YYYY-MM') mon,btrim(l.articulo_origen_id::text) sku,
     sum(CASE WHEN l.devuelta THEN -abs(l.cantidad) ELSE l.cantidad END) units,
     sum(CASE WHEN l.devuelta THEN -abs(l.importe_neto) ELSE l.importe_neto END) net,
     sum(g.amount) gross,bool_or(g.amount IS NULL) missing,0 cost
    FROM periods JOIN ${s.schema}.fm_ventas_cabeceras h ON h.fecha>=lo AND h.fecha<hi+1
-   JOIN sites ON code=upper(btrim(h.farmacia_codigo))
-   JOIN ${s.schema}.fm_ventas_lineas l USING(farmacia_codigo,sistema_origen,documento_id)
+   JOIN sites st ON st.code=upper(btrim(h.farmacia_codigo))
+   JOIN ${s.schema}.fm_ventas_lineas l ON l.farmacia_codigo=h.farmacia_codigo AND l.sistema_origen=h.sistema_origen AND l.documento_id=h.documento_id
    CROSS JOIN LATERAL (SELECT (CASE WHEN l.devuelta OR l.cantidad<0 OR l.importe_neto<0 THEN -1 ELSE 1 END)*
      coalesce(abs(l.importe_neto)+abs(l.descuento_linea),abs(l.precio_unitario*l.cantidad)) amount) g
    WHERE h.lineas_completas AND NOT h.eliminado_logicamente
@@ -425,7 +425,7 @@ function setupSellOut(app,pool,guard){
     AND NOT l.eliminada_logicamente AND NOT coalesce(l.anulada,false)
    GROUP BY 1,2,3,4
    UNION ALL
-   SELECT p,f.site,to_char(v.fecha,'YYYY-MM'),v.articulo_id::text,0,0,0,false,sum(v.importe)
+   SELECT periods.p,f.site,to_char(v.fecha,'YYYY-MM'),v.articulo_id::text,0,0,0,false,sum(v.importe)
    FROM periods JOIN ${s.schema}.fm_recepciones_analitica v ON v.fecha>=lo AND v.fecha<hi+1
    JOIN receipts f ON f.site=v.farmacia_codigo
    WHERE f.excluded IS NULL OR NOT (${supplierCodeSQL("v.proveedor_id")}=ANY(f.excluded))
@@ -442,12 +442,15 @@ function setupSellOut(app,pool,guard){
     CASE WHEN NOT bool_or(missing) THEN sum(gross)::float8 END gross,sum(cost)::float8 cost,
     NULL::text lab
   FROM selected GROUP BY GROUPING SETS ((p,site,mon),(p,site,brand),(p,product))
-  UNION ALL SELECT DISTINCT NULL,NULL,NULL,brand,NULL,NULL,NULL,NULL,NULL,NULL,lab FROM detail`;
+  UNION ALL
+  SELECT NULL::integer,NULL::text,NULL::text,d.brand,NULL::text,NULL::text,
+    NULL::float8,NULL::float8,NULL::float8,NULL::float8,d.lab
+  FROM detail d GROUP BY d.brand,d.lab`;
   try{
    const {rows}=await pool.query({text:sql,values:[s.tenant,s.ids,s.from,s.to,base,end,...filters],query_timeout:90000});
    res.set("Cache-Control","no-store").json(rows);
   }catch(e){
-   console.error("sell-out",e.code,e.message?.slice(0,180));
+   console.error("sell-out",e.code,e.position,e.message?.slice(0,180));
    const timeout=e.code==="57014"||/timeout/i.test(e.message);
    res.status(timeout?504:500).json({error:timeout?"La consulta ha tardado demasiado. Acorta el período o selecciona una farmacia.":"No se han podido consultar las ventas y compras de Sell out. Pulsa Actualizar para reintentar."});
   }

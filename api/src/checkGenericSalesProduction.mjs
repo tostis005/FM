@@ -15,13 +15,31 @@ try{
  setupGenericosOfertas(app,pool,{requireTenantModule:()=>[]});
  setupSalesLaboratories(app,pool,{requireTenantModule:()=>[]});
  const call=async(path,query={},body={})=>{
-  const res={code:200,status(c){this.code=c;return this},json(data){this.data=data;return this}};
+  const res={code:200,set(){return this},sendStatus(c){this.code=c;return this},status(c){this.code=c;return this},json(data){this.data=data;return this}};
   const start=Date.now();
   await routes.get(path)({context,query,body},res,e=>{throw e});
   output[stage]={http:res.code,ms:Date.now()-start};
   if(res.code!==200)throw Error("HTTP "+res.code);
   return res.data;
  };
+ // Exercise the same handler and SQL as the report. Never print rows or amounts.
+ stage="sellOut";
+ const {rows:online}=await pool.query("SELECT id FROM farmetrica.farmacias WHERE cliente_slug='ampedia' AND activo AND tipo_establecimiento='almacen' AND upper(btrim(codigo_origen))='ALMACEN'");
+ context.warehouses=online;
+ const iso=d=>d.toISOString().slice(0,10);
+ const recent=new Date(Date.now()-86400000),previous=new Date(recent);
+ previous.setUTCFullYear(previous.getUTCFullYear()-1);
+ const samplePeriod={desde:iso(new Date(recent-26*86400000)),hasta:iso(recent),base:iso(new Date(previous-26*86400000)),end:iso(previous)};
+ const report=await call("/api/analytics/ventas/sell-out",samplePeriod);
+ const measured=report.filter(r=>r.mon&&r.p===0);
+ const product=report.find(r=>r.product&&r.p===0);
+ output.sellOut.hasSales=measured.some(r=>Number.isFinite(r.net)&&r.net!==0);
+ output.sellOut.online=measured.some(r=>r.site==="ALMACEN");
+ output.sellOut.previous=report.some(r=>r.mon&&r.p===1);
+ output.sellOut.products=Boolean(product);
+ console.log("FM_SELL_OUT_CHECK",JSON.stringify(output.sellOut));
+ if(!output.sellOut.hasSales||!product)throw Error("Informe sin ventas");
+ delete context.warehouses;
  stage="molecules";
  const molecules=await call("/api/genericos/ofertas/moleculas");
  output.molecules.count=molecules.items.length;

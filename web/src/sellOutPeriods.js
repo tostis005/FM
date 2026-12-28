@@ -8,7 +8,7 @@ function windows(from,to){
 }
 
 // Never count a repeated boundary day when one comparison period is shorter.
-export async function loadSellOut(query,request,progress){
+export async function loadSellOut(query,request,progress,preview){
  const a=windows(query.desde,query.hasta),b=windows(query.base,query.end);
  if([["desde","hasta"],["base","end"]].some(([lo,hi])=>Date.parse(query[hi])-Date.parse(query[lo])>1096*DAY))throw Error("Selecciona hasta tres años por período.");
  const totals=new Map(),length=Math.max(a.length,b.length);
@@ -26,6 +26,11 @@ export async function loadSellOut(query,request,progress){
    for(const k of ["gross","net","cost","units"]){
     existing[k]=existing[k]==null||row[k]==null?null:existing[k]+row[k];
    }
+  }
+  if(preview&&i<length-1&&a[i]){
+   const complete=[];
+   for(const r of totals.values())if(r.p===0&&r.mon)complete.push({...r});
+   preview(complete,hasta);
   }
  }
  return [...totals.values()];

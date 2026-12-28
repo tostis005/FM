@@ -49,7 +49,7 @@ function Segments({label,value,options,onChange}){
 }
 function breakdown(labels,metric){
  const format=(row,i)=>i===4?growth(row[1],row[2]):fmt(row[i],metric);
- return labels.map((label,i)=>i===0?
+ const columns=labels.map((label,i)=>i===0?
   {key:"site",label,filterMode:"multi",value:r=>r[0],render:r=><strong>{r[0]}</strong>}:
   {key:"value"+i,label,filterMode:"text",value:r=>r[i],filterText:r=>format(r,i),
    exportValue:r=>i===4?format(r,i):r[i],
@@ -61,11 +61,26 @@ function totals(rows){
  result[4]=result[3]!=null&&result[2]>0?result[3]/result[2]:null;
  return result;
 }
+function MonthlyPreview({rows}){
+ return <section className="card fm-so-family sell-preview" aria-live="polite">
+  <SalesCardHeading icon={BarChart3} title="Meses consultados"/>
+  <p className="fm-so-list-meta">Vista previa del período actual. El desglose por farmacia y los totales aparecerán al terminar.</p>
+  {distinct(rows.map(r=>r.mon)).map(mon=>{
+   const month=rows.filter(r=>r.mon===mon);
+   return <div key={mon} className="fm-so-site-name">
+    <strong>{monthLabel(mon)}</strong><span>{fmt(sum(month,"units"),"units")} uds.</span>
+    <span>{fmt(sum(month,"net"),"net")} con descuento</span>
+   </div>;
+  })}
+ </section>;
+}
 export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
  const locations=[...pharmacies,...warehouses.filter(w=>w.active!==false&&[w.sourceCode,w.databaseCode].includes("ALMACEN")).map(w=>({...w,name:"WAO · Online"}))];
  const [form,set]=useState(()=>{
   const shared=readSharedReportFilters(clientSlug,new Set(periods.map(([key])=>key)));
-  return {period:"this_month",customFrom:"",customTo:"",...shared,pharmacyIds:reconcilePharmacyIds(shared.pharmacyIds,locations),lab:[],brand:[],compare:"prior"};
+  const period=["3","6","12","24","36","last_year","this_year"].includes(shared.period)||
+   (shared.period==="custom"&&shared.customFrom?.slice(0,7)<shared.customTo?.slice(0,7))?shared.period:"12";
+  return {customFrom:"",customTo:"",...shared,period,pharmacyIds:reconcilePharmacyIds(shared.pharmacyIds,locations),lab:[],brand:[],compare:"prior"};
  });
  const [asOf,refresh]=useState(()=>new Date()),[updated,stamp]=useState(null);
  const tz=clientSlug==="ampedia"?"Europe/Madrid":Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -85,15 +100,17 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
   if(key==="custom")dates(form.customFrom||period.from,form.customTo||period.to);
   else shared({period:key});
  }
+ const [preview,setPreview]=useState([]);
  const [progress,showProgress]=useState("");
  const [options,setOptions]=useState([]);
  const [rows,save]=useState(null),[error,fail]=useState("");
+ const [allMetrics,showAll]=useState(true);
  const [metric,choose]=useState("net"),[mode,view]=useState("mon"),[bySite,split]=useState(false);
  const [search,find]=useState(""),[limit,more]=useState(10);
  useEffect(()=>{
   if(invalid)return;
   const ctrl=new AbortController();
-  save(null);fail("");showProgress("");
+  save(null);setPreview([]);fail("");showProgress("");
   const request=async part=>{
    const params=new URLSearchParams();
    Object.entries(part).forEach(([k,v])=>[v].flat().forEach(x=>params.append(k,x)));
@@ -104,6 +121,8 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
   };
   const timer=setTimeout(()=>loadSellOut(query,request,(i,n)=>{
    if(!ctrl.signal.aborted&&n>1)showProgress(" · Tramo "+i+" de "+n);
+  },(monthRows,through)=>{
+   if(!ctrl.signal.aborted)setPreview(monthRows.filter(r=>r.mon<through.slice(0,7)));
   })
    .then(data=>{if(!ctrl.signal.aborted){save(data);setOptions(data.filter(r=>r.p==null));stamp(new Date());more(10)}}).catch(e=>{if(!ctrl.signal.aborted)fail(e.message)}),250);
   return ()=>{clearTimeout(timer);ctrl.abort()};
@@ -122,7 +141,7 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
  }));
  const brands=(rows||[]).filter(r=>r.brand&&r.p!=null);
  const keys=mode==="mon"?now:distinct(brands.map(r=>r.brand));
- const table=[["Punto de venta","Total","Referencia","Diferencia","Variación",...(mode==="mon"?keys.map(monthLabel):keys)],
+ function matrix(metric){return [["Punto de venta","Total","Referencia","Diferencia","Variación",...(mode==="mon"?keys.map(monthLabel):keys)],
  ...sites.map(site=>{
   const match=r=>!site||r.site===site;
   const a=sum(current.filter(match),metric),b=sum(previous.filter(match),metric);
@@ -133,7 +152,7 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
    buckets.get(r[mode]).push(r);
   }
   return [point(site)||"Total",a,b,diff(a,b),a!=null&&b>0?diff(a,b)/b:null,...keys.map(k=>sum(buckets.get(k)||[],metric))];
- })];
+ })]}
  const ranked=(rows||[]).filter(r=>r.product&&!r.p&&r[metric]!=null&&(r.units||r.net||r.gross||metric==="cost")&&
   searchText(r.product+" "+r.name).includes(searchText(search).trim())).sort((a,b)=>b[metric]-a[metric]);
  const change=(k,v)=>set({...form,[k]:v,...(k==="lab"?{brand:[]}:{})});
@@ -161,7 +180,8 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
    <label className="fm-unified-filter"><span>Comparar hasta</span><input type="date" value={end} onChange={e=>change("end",e.target.value)}/></label>
   </>}
  </ReportFilterBar>
- {invalid||error?<p className="fm-inline-status" role="alert">{invalid||error}</p>:!rows?<LoadingPanel kind="chart" label={"Consultando ventas y compras…"+progress}/>:!series.length?<p className="fm-inline-status">Sin movimientos en los períodos seleccionados.</p>:<>
+ {invalid||error?<p className="fm-inline-status" role="alert">{invalid||error}</p>:!rows?<><LoadingPanel kind="chart" label={"Consultando ventas y compras…"+progress}/>
+ {preview.length>0&&<MonthlyPreview rows={preview}/>}</>:!series.length?<p className="fm-inline-status">Sin movimientos en los períodos seleccionados.</p>:<>
  <div className="fm-demo-kpis">{Object.entries(metrics).map(([k,title])=>{
   const a=sum(current,k),b=sum(previous,k);
   return <button key={k} type="button" className={"card fm-demo-kpi fm-kpi-link "+(metric===k?"fm-kpi-active":"")} aria-pressed={metric===k} onClick={()=>choose(k)}>
@@ -199,11 +219,25 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
   </section>
  </div>
  <section className="card fm-so-family">
-  <SalesCardHeading icon={BarChart3} title={metrics[metric]+" por punto de venta"}/>
-  <div className="fm-so-controls"><Segments label="Desglose" options={[["mon","Por mes"],["brand","Por marca"]]} value={mode} onChange={view}/></div>
-  <ListTable key={mode+metric} rows={table.slice(1)} columns={breakdown(table[0],metric)}
-   rowKey={r=>r[0]} label="puntos de venta" tableClass="sell-breakdown" initialPageSize={25}
-   summaryRow={totals} emptyText="No hay puntos de venta con estos filtros."/>
+  <SalesCardHeading icon={BarChart3} title="Desglose por punto de venta"/>
+  <div className="fm-so-controls">
+   <Segments label="Desglose" options={[["mon","Por mes"],["brand","Por marca"]]} value={mode} onChange={view}/>
+   <Segments label="Indicadores de la tabla" options={[[true,"Todos los indicadores"],[false,"Solo "+metrics[metric]]]} value={allMetrics} onChange={showAll}/>
+  </div>
+  {mode==="mon"&&<div className="fm-so-list-meta">
+   <span>{now.length===1?"El período seleccionado incluye un solo mes.":now.length+" meses · "+monthLabel(now[0])+" – "+monthLabel(now.at(-1))}</span>
+   <div className="fm-period-shortcuts">{[["12","Últimos 12 meses"],["last_year","Año pasado"],["this_year","Este año"]].map(([key,title])=>
+    <button type="button" className={"fm-period-shortcut "+(form.period===key?"is-selected":"")} key={key} onClick={()=>pickPeriod(key)}>{title}</button>)}</div>
+  </div>}
+  {(allMetrics?["units","net","gross","cost"]:[metric]).map(k=>{
+   const table=matrix(k);
+   return <div key={mode+k} className="sell-matrix">
+    <h3>{metrics[k]}</h3>
+    <ListTable rows={table.slice(1)} columns={breakdown(table[0],k)}
+     rowKey={r=>r[0]} label={"puntos de venta · "+metrics[k]} tableClass="sell-breakdown" initialPageSize={25}
+     summaryRow={totals} emptyText="No hay puntos de venta con estos filtros."/>
+   </div>;
+  })}
  </section>
  <section className="card fm-so-family">
   <SalesCardHeading icon={Package} title={"Productos · "+metrics[metric]}/>

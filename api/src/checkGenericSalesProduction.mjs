@@ -34,6 +34,10 @@ try{
  stage="preview";
  const preview=await call("/api/analytics/ventas/sell-out",{...annual,parte:"cierres"});
  console.log("SO_CLOSED",output.preview.ms,preview.length);
+ const coverage='"'+tenant.schema+'".fm_sellout_coverage_v1';
+ const hasHistory=async()=>Boolean((await pool.query("SELECT to_regclass($1) IS NOT NULL ok",[coverage])).rows[0].ok);
+ for(let i=0;i<8&&!await hasHistory();i++)await new Promise(resolve=>setTimeout(resolve,4000));
+ console.log("SO_HISTORY_READY",await hasHistory());
  stage="annual";
  try{
   const yearRows=await call("/api/analytics/ventas/sell-out",annual);

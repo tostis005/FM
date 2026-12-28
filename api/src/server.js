@@ -29,7 +29,7 @@ import {setupSalesTotals} from "./salesTotals.js";
 import {setupDashboardConsolidations} from "./dashboardConsolidationService.js";
 import {setupSalesInsights} from "./salesInsights.js";
 import {setupSalesOverview} from "./salesOverview.js";
-import {setupSalesLaboratories} from "./salesLaboratories.js";
+import {setupSalesLaboratories,startSellOutHistory} from "./salesLaboratories.js";
 import {setupSalesActivity} from "./salesActivity.js";
 import {setupSalesPanorama} from "./salesPanorama.js";
 import {setupHistoryCoverage} from "./historyCoverage.js";
@@ -544,6 +544,7 @@ try {
   app.listen(Number(PORT), "0.0.0.0", () => console.log(`Farmetrica API en puerto ${PORT}`));
   salesCache.start();
   dashboardCache.start();
+  startSellOutHistory(pool,dashboardCache.sourceScopes);
   startWorkDigestNotifications(pool);
   startPickingListPolling(pool);
 } catch (err) {

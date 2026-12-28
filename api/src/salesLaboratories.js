@@ -422,33 +422,22 @@ function setupSellOut(app,pool,guard){
    }
    // Bound each scan with its own constants. A join to a two-row calendar
    // can otherwise force a scan of all years before filtering the dates.
-   const sku=summary?"NULL::text":"btrim(v.articulo_id::text)";
-   const skuGroup=summary?"":",v.articulo_id";
-   const movement=(index,lo,hi)=>`
-    SELECT ${index} AS p,v.farmacia_codigo site,to_char(date_trunc('month',v.fecha),'YYYY-MM') mon,
-     ${sku} sku,sum(v.unidades) units,sum(v.importe) net,
-     sum((CASE WHEN v.unidades<0 OR v.importe<0 THEN -1 ELSE 1 END)*
-       coalesce(abs(v.importe)+abs(v.descuento_linea),abs(v.precio_unitario*v.unidades))) gross,
-     bool_or((v.importe IS NULL OR v.descuento_linea IS NULL) AND (v.precio_unitario IS NULL OR v.unidades IS NULL)) missing,0 cost
-    FROM ${s.schema}.fm_ventas_analitica v
-    WHERE v.farmacia_codigo=ANY($9::text[]) AND v.fecha>=${lo}::date AND v.fecha<${hi}::date+interval '1 day'
-    GROUP BY v.farmacia_codigo,date_trunc('month',v.fecha)${skuGroup}
-    UNION ALL
-    SELECT ${index},v.farmacia_codigo,to_char(date_trunc('month',v.fecha),'YYYY-MM'),${sku},
-     0,0,0,false,sum(v.importe)
-    FROM ${s.schema}.fm_recepciones_analitica v
-    WHERE v.farmacia_codigo=ANY($9::text[]) AND v.fecha>=${lo}::date AND v.fecha<${hi}::date+interval '1 day'
-     AND NOT EXISTS (SELECT 1 FROM excluded_suppliers e WHERE e.site=v.farmacia_codigo AND e.supplier=${supplierCodeSQL("v.proveedor_id")})
-    GROUP BY v.farmacia_codigo,date_trunc('month',v.fecha)${skuGroup}`;
-   const prefix=pharmacies+`, excluded_suppliers AS MATERIALIZED (
-    SELECT upper(btrim(ia.farmacia_codigo)) site,${supplierCodeSQL("ia.codigo_origen")} supplier
-    FROM farmetrica.proveedores_unificados_alias ia
-    JOIN farmetrica.proveedores_unificados ip ON ip.cliente_slug=ia.cliente_slug AND ip.id=ia.proveedor_id
-    WHERE ia.cliente_slug=$1 AND upper(btrim(ia.farmacia_codigo))=ANY($9::text[])
-      AND ${supplierCodeSQL("ia.codigo_origen")}<>''
-    GROUP BY 1,2 HAVING bool_and(ip.clase='INTERNO')
-   ), sales AS MATERIALIZED (
-    ${movement(0,"$3","$4")} UNION ALL ${movement(1,"$5","$6")}
+   const {movement,exclusions}=sellOutSource(s,summary);
+   const meta=s.schema+".fm_sellout_coverage_v1";
+   let coverage=null;
+   if(s.ids.length&&(await pool.query("SELECT to_regclass($1) IS NOT NULL ok",[meta])).rows[0].ok){
+    coverage=(await pool.query("SELECT lo::text,hi::text FROM "+meta+" WHERE tenant=$1 AND codes @> $2::text[] AND built>now()-interval '36 hours'",[s.tenant,codes])).rows[0];
+   }
+   const values=[s.tenant,s.ids,s.from,s.to,base,end,...filters,codes];
+   const scans=(p,from,to)=>sellOutSegments(from,to,coverage).map(part=>{
+    const lo="$"+values.push(part.from),hi="$"+values.push(part.to);
+    if(!part.cached)return movement(p,lo,hi);
+    return `SELECT ${p} AS p,site,mon,sku,units,net,gross,missing,cost FROM ${s.schema}.fm_sellout_history_v1
+     WHERE tenant=$1 AND site=ANY($9::text[]) AND is_total=${summary?"true":"false"}
+      AND mon BETWEEN left(${lo}::text,7) AND left(${hi}::text,7)`;
+   }).join(" UNION ALL ");
+   const prefix=exclusions+`, dates AS (SELECT $3::date,$4::date,$5::date,$6::date), sales AS MATERIALIZED (
+    ${scans(0,s.from,s.to)} UNION ALL ${scans(1,base,end)}
    )`;
    const sql=summary?prefix+`
     SELECT p,site,mon,sum(units)::float8 units,sum(net)::float8 net,
@@ -479,7 +468,7 @@ function setupSellOut(app,pool,guard){
   SELECT NULL::integer,NULL::text,NULL::text,d.brand,NULL::text,NULL::text,
     NULL::float8,NULL::float8,NULL::float8,NULL::float8,d.lab
   FROM detail d GROUP BY d.brand,d.lab`;
-   const values=[s.tenant,s.ids,s.from,s.to,base,end,...filters,codes];
+
    const cache=summary?summaries:details;
    const key=JSON.stringify([scopeKey(s),...values]);
    const rows=await cache(key,async()=>{
@@ -503,4 +492,106 @@ function setupSellOut(app,pool,guard){
    res.status(timeout?504:500).json({error:timeout?"La consulta ha tardado demasiado. Acorta el período o selecciona una farmacia.":"No se han podido consultar las ventas y compras de Sell out. Pulsa Actualizar para reintentar."});
   }
  });
+}
+
+function sellOutSource(s,summary){
+   const sku=summary?"NULL::text":"btrim(v.articulo_id::text)";
+   const skuGroup=summary?"":",v.articulo_id";
+   const movement=(index,lo,hi)=>`
+    SELECT ${index} AS p,v.farmacia_codigo site,to_char(date_trunc('month',v.fecha),'YYYY-MM') mon,
+     ${sku} sku,sum(v.unidades) units,sum(v.importe) net,
+     sum((CASE WHEN v.unidades<0 OR v.importe<0 THEN -1 ELSE 1 END)*
+       coalesce(abs(v.importe)+abs(v.descuento_linea),abs(v.precio_unitario*v.unidades))) gross,
+     bool_or((v.importe IS NULL OR v.descuento_linea IS NULL) AND (v.precio_unitario IS NULL OR v.unidades IS NULL)) missing,0 cost
+    FROM ${s.schema}.fm_ventas_analitica v
+    WHERE v.farmacia_codigo=ANY($9::text[]) AND v.fecha>=${lo}::date AND v.fecha<${hi}::date+interval '1 day'
+    GROUP BY v.farmacia_codigo,date_trunc('month',v.fecha)${skuGroup}
+    UNION ALL
+    SELECT ${index},v.farmacia_codigo,to_char(date_trunc('month',v.fecha),'YYYY-MM'),${sku},
+     0,0,0,false,sum(v.importe)
+    FROM ${s.schema}.fm_recepciones_analitica v
+    WHERE v.farmacia_codigo=ANY($9::text[]) AND v.fecha>=${lo}::date AND v.fecha<${hi}::date+interval '1 day'
+     AND NOT EXISTS (SELECT 1 FROM excluded_suppliers e WHERE e.site=v.farmacia_codigo AND e.supplier=${supplierCodeSQL("v.proveedor_id")})
+    GROUP BY v.farmacia_codigo,date_trunc('month',v.fecha)${skuGroup}`;
+   const exclusions=pharmacies+`, excluded_suppliers AS MATERIALIZED (
+    SELECT upper(btrim(ia.farmacia_codigo)) site,${supplierCodeSQL("ia.codigo_origen")} supplier
+    FROM farmetrica.proveedores_unificados_alias ia
+    JOIN farmetrica.proveedores_unificados ip ON ip.cliente_slug=ia.cliente_slug AND ip.id=ia.proveedor_id
+    WHERE ia.cliente_slug=$1 AND upper(btrim(ia.farmacia_codigo))=ANY($9::text[])
+      AND ${supplierCodeSQL("ia.codigo_origen")}<>''
+    GROUP BY 1,2 HAVING bool_and(ip.clase='INTERNO')
+   )`;
+   return {movement,exclusions};
+
+}
+
+// Two years of closed months. Amounts remain numeric until the final report.
+// A single transaction publishes detail, monthly totals and coverage together.
+export function startSellOutHistory(pool,sourceScopes){
+ let busy=false;
+ async function rebuild(){
+  if(busy)return;
+  busy=true;
+  try{
+   for(const source of await sourceScopes()){
+    if(source.slug!=="ampedia")continue;
+    if(!/^[a-z][a-z0-9_]{1,62}$/.test(source.schema))continue;
+    const schema='"'+source.schema+'"',tenant=source.slug;
+    const ids=source.farms.map(f=>Number(f.id));
+    const {rows}=await pool.query(pharmacies+" SELECT DISTINCT code FROM pharmacies WHERE NOT is_warehouse OR code='ALMACEN'",[tenant,ids]);
+    const codes=rows.map(r=>r.code).filter(Boolean).sort();
+    if(!codes.length)continue;
+    const db=await pool.connect();
+    try{
+     await db.query("BEGIN");
+     await db.query("SET LOCAL lock_timeout='2s'");
+     await db.query("SET LOCAL statement_timeout='480s'");
+     await db.query("SET LOCAL jit=off");
+     await db.query("SET LOCAL work_mem='32MB'");
+     await db.query("SET LOCAL max_parallel_workers_per_gather=1");
+     const lock=await db.query("SELECT pg_try_advisory_xact_lock(hashtext($1)) ok",["sell-out-history:"+source.schema]);
+     if(!lock.rows[0].ok){await db.query("ROLLBACK");continue}
+     const history=schema+".fm_sellout_history_v1",meta=schema+".fm_sellout_coverage_v1";
+     await db.query(`CREATE UNLOGGED TABLE IF NOT EXISTS ${history}(
+       tenant text,site text,mon text,sku text,units numeric,net numeric,gross numeric,missing boolean,cost numeric,is_total boolean);
+      CREATE UNLOGGED TABLE IF NOT EXISTS ${meta}(
+       tenant text PRIMARY KEY,codes text[],lo date,hi date,built timestamptz)`);
+     const {rows:[range]}=await db.query(`WITH d AS (SELECT date_trunc('month',now() AT TIME ZONE 'Europe/Madrid')::date m)
+      SELECT (m-interval '24 months')::date::text lo,(m-1)::text hi,
+      EXISTS(SELECT 1 FROM ${meta} WHERE tenant=$1 AND codes=$2::text[] AND hi=m-1 AND built>now()-interval '24 hours') fresh FROM d`,[tenant,codes]);
+     if(range.fresh){await db.query("COMMIT");continue}
+     const {movement,exclusions}=sellOutSource({schema},false);
+     await db.query("DELETE FROM "+history+" WHERE tenant=$1",[tenant]);
+     // Reuse the report SQL with a single contiguous date range.
+     const text=(exclusions+`, moves AS (${movement(0,"$3","$4")})
+      INSERT INTO ${history}
+      SELECT $1,site,mon,sku,sum(units),sum(net),sum(gross),bool_or(missing),sum(cost),grouping(sku)=1
+      FROM moves GROUP BY GROUPING SETS ((site,mon,sku),(site,mon))`).replaceAll("$9","$5");
+     await db.query({text,values:[tenant,ids,range.lo,range.hi,codes],query_timeout:485000});
+     await db.query("CREATE INDEX IF NOT EXISTS fm_sellout_totals_v1 ON "+history+" (tenant,mon,site) WHERE is_total");
+     await db.query(`INSERT INTO ${meta} VALUES($1,$2,$3,$4,clock_timestamp())
+      ON CONFLICT(tenant) DO UPDATE SET codes=excluded.codes,lo=excluded.lo,hi=excluded.hi,built=excluded.built`,[tenant,codes,range.lo,range.hi]);
+     await db.query("COMMIT");
+    }catch(e){await db.query("ROLLBACK").catch(()=>{});console.warn("SO_HISTORY",e.code,e.position)}
+    finally{db.release()}
+   }
+  }catch(e){console.warn("SO_HISTORY_INIT",e.code)}
+  finally{busy=false}
+ }
+ setTimeout(rebuild,3000).unref();
+ setInterval(rebuild,3600000).unref();
+}
+
+export function sellOutSegments(from,to,coverage){
+ if(!coverage)return [{from,to}];
+ const iso=t=>new Date(t).toISOString().slice(0,10);
+ const first=new Date(from);
+ if(first.getUTCDate()!==1)first.setUTCMonth(first.getUTCMonth()+1,1);
+ const after=new Date(Date.parse(to)+86400000);
+ after.setUTCDate(1);
+ const lo=[iso(first),coverage.lo].sort()[1];
+ const hi=[iso(+after-86400000),coverage.hi].sort()[0];
+ if(lo>hi)return [{from,to}];
+ return [...(from<lo?[{from,to:iso(Date.parse(lo)-86400000)}]:[]),
+  {from:lo,to:hi,cached:true},...(to>hi?[{from:iso(Date.parse(hi)+86400000),to}]:[])];
 }

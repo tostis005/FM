@@ -36,7 +36,7 @@ export function ListPagination({total,page,pageSize,onPageChange,onPageSizeChang
     </div>}
   </div>;
 }
-export default function ListTable({rows,columns:providedColumns,rowKey,onRowClick,emptyText="No hay registros",label="registros",tableClass="",loading=false,loadingLabel="Cargando registros…",defaultSort=null,sort:serverSort,onSortChange,serverFilters=null,onServerFiltersChange=null,filterOptions=null,serverPagination=null,selection=null,showExport=true,onExport=null,exportFileName="",renderExpandedRow=null,expandedRowKeys=[],initialPageSize=50,pageSizes=PAGE_SIZES}){
+export default function ListTable({rows,summaryRow,columns:providedColumns,rowKey,onRowClick,emptyText="No hay registros",label="registros",tableClass="",loading=false,loadingLabel="Cargando registros…",defaultSort=null,sort:serverSort,onSortChange,serverFilters=null,onServerFiltersChange=null,filterOptions=null,serverPagination=null,selection=null,showExport=true,onExport=null,exportFileName="",renderExpandedRow=null,expandedRowKeys=[],initialPageSize=50,pageSizes=PAGE_SIZES}){
   const singlePharmacy=useSinglePharmacy();
   // La farmacia sigue en los datos y el API; sólo desaparece su columna de la vista.
   const columns=useMemo(()=>singlePharmacy?providedColumns.filter(col=>!isPharmacyColumn(col)):providedColumns,
@@ -116,15 +116,17 @@ export default function ListTable({rows,columns:providedColumns,rowKey,onRowClic
    hasServerOptions:Boolean(filterOptions&&Object.hasOwn(filterOptions,col.key))});
   const csvColumns=columns.filter(col=>col.exportable!==false&&
    col.label&&col.key!=="actions"&&col.key!=="action");
+  const summary=summaryRow&&filtered.length?summaryRow(filtered):null;
+  const exportRows=summary?[...filtered,summary]:filtered;
   const exportCurrent=()=>{
     if(onExport)return onExport();
     downloadTableCSV(exportFileName||"farmetrica-"+label.trim().toLowerCase()
       .normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g,"-"),
-      csvColumns.map(c=>c.exportLabel||c.label),filtered.map(row=>csvColumns.map(c=>
+      csvColumns.map(c=>c.exportLabel||c.label),exportRows.map(row=>csvColumns.map(c=>
        c.exportValue?c.exportValue(row):c.value(row))));
   };
   return <>
-    <ReportExport kind="table" name={label} remote={serverPagination} disabled={loading||!filtered.length||!csvColumns.length} data={()=>[csvColumns.map(c=>c.exportLabel||c.label),...filtered.map(r=>csvColumns.map(c=>c.exportValue?c.exportValue(r):c.value(r)))]}/>
+    <ReportExport kind="table" name={label} remote={serverPagination} disabled={loading||!filtered.length||!csvColumns.length} data={()=>[csvColumns.map(c=>c.exportLabel||c.label),...exportRows.map(r=>csvColumns.map(c=>c.exportValue?c.exportValue(r):c.value(r)))]}/>
     {React.useContext(ExportScope)&&showExport&&<div className="fm-table-toolbar">
       <span className="fm-table-export-scope">{externalPage?
        "Exportación de las filas de esta página":filtered.length+" resultados disponibles"}</span>
@@ -186,6 +188,10 @@ export default function ListTable({rows,columns:providedColumns,rowKey,onRowClic
          <td colSpan={columns.length+(selection?1:0)}>{renderExpandedRow(row)}</td>
         </tr>}
        </React.Fragment>)}</tbody>
+        {summary&&<tfoot><tr>
+          {selection&&<td/>}
+          {columns.map(col=><td key={col.key} className={columnClass(col)}>{col.render?col.render(summary):String(col.value(summary)??"—")}</td>)}
+        </tr></tfoot>}
       </table>
       {!filtered.length&&!loading&&<div className="empty-state"><strong>{emptyText}</strong>{!remotelyFiltered&&rows?.length>0&&<p>Prueba a borrar algún filtro de columna.</p>}</div>}
     </HorizontalTableScroll>

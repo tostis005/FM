@@ -1,12 +1,19 @@
-.fm-sell-out .so-row{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
 .fm-sell-out .fm-demo-kpi[aria-pressed=true]{outline:2px solid var(--primary,#087960);outline-offset:-2px}
-.fm-sell-out .so-grid>section{min-width:0}
-.fm-sell-out .so-grid{display:grid;grid-template-columns:2fr 1fr;gap:16px}
-.so-scroll{overflow:auto;max-height:480px;margin-top:12px}
-.fm-sell-out table{border-collapse:separate;border-spacing:0;width:100%;white-space:nowrap;font-size:13px}
-.fm-sell-out :is(td,th){padding:10px;text-align:right;border-bottom:1px solid #e2ebe8}
-.fm-sell-out th:first-child{position:sticky;left:0;text-align:left;background:white}
-.fm-sell-out thead th,.fm-sell-out thead th:first-child,.fm-sell-out tbody tr:last-child>*{background:#edf6f2;font-weight:700}
-.so-rank{display:grid;grid-template-columns:1fr auto;gap:5px;padding:10px 0}
-.so-rank i{grid-column:1/-1;background:#159375;height:6px;border-radius:6px}
-@media(max-width:900px){.fm-sell-out .so-grid{grid-template-columns:minmax(0,1fr)}}
+.fm-sell-out .fm-so-grid,.fm-sell-out .fm-so-overview{min-width:0;grid-auto-columns:minmax(0,1fr)}
+.fm-sell-out .fm-so-controls,.fm-sell-out .fm-so-segment{flex-wrap:wrap}
+.fm-sell-out .fm-so-site-name{align-items:center;font-variant-numeric:tabular-nums;flex-wrap:wrap}
+.fm-sell-out .fm-so-site-name strong{margin-left:auto}
+.fm-sell-out .fm-so-site-name strong+span{min-width:54px;text-align:right}
+.fm-sell-out .sell-swatch{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:7px}
+.fm-sell-out .sell-breakdown tfoot td{font-weight:700;background:#edf6f2;border-top:1px solid #cce2d7}
+.fm-sell-out .sell-breakdown .td-number{display:block;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.fm-sell-out .sell-breakdown tr>:first-child{position:sticky;left:0;z-index:1}
+.fm-sell-out .sell-breakdown tbody td:first-child{background:white}
+.fm-sell-out .sell-breakdown thead th:first-child{z-index:3;background:#f1f7f4}
+.fm-sell-out .fm-so-search{max-width:460px}
+.fm-sell-out .fm-so-rank-scroll+button{margin-top:12px}
+@media(max-width:650px){
+ .fm-sell-out .fm-so-search{max-width:none}
+ .fm-sell-out .sell-breakdown tr>:first-child{max-width:135px}
+ .fm-sell-out .fm-so-segment button{padding-inline:7px}
+}

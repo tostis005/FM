@@ -1,5 +1,5 @@
 import React,{useEffect,useState,useMemo} from "react";
-import {ResponsiveContainer,BarChart,Bar,Legend,XAxis,YAxis,Tooltip,PieChart,Pie,Cell} from "recharts";
+import {ResponsiveContainer,BarChart,Bar,CartesianGrid,Legend,XAxis,YAxis,Tooltip,PieChart,Pie,Cell} from "recharts";
 import {MultiSelectFilter} from "./MultiSelectFilter.jsx";
 import {ReportExport} from "./ReportExport.jsx";
 import {ReportPageHeader,ReportFilterBar} from "./ReportControls.jsx";
@@ -7,7 +7,9 @@ import {resolveSalesPeriod,SALES_PERIODS} from "./salesPeriods.js";
 import {readSharedReportFilters,updateSharedReportFilters} from "./sharedReportFilters.js";
 import {reconcilePharmacyIds} from "./reportFilterScopes.js";
 import {LoadingPanel,KpiValue} from "./LoadingState.jsx";
-import {TrendingUp,PieChart as PieIcon,Package,BarChart3} from "lucide-react";
+import {TrendingUp,PieChart as PieIcon,Package,BarChart3,Search} from "lucide-react";
+import ListTable from "./ListTable.jsx";
+import {searchText} from "./listLogic.js";
 import SalesCardHeading from "./SalesCardHeading.jsx";
 import "./moduleDemo.css";
 import "./salesOverview.css";
@@ -38,6 +40,27 @@ function months(a,b){
 const point=s=>s==="ALMACEN"?"WAO":s;
 const colors=["#087960","#e3a035","#366dad","#8858a8","#bd5164","#55848c"];
 
+const monthLabel=iso=>new Intl.DateTimeFormat("es-ES",{month:"short",year:"2-digit",timeZone:"UTC"}).format(new Date(iso+"-01"));
+function Segments({label,value,options,onChange}){
+ return <div className="fm-so-segment" role="group" aria-label={label}>
+  {options.map(([id,text])=><button type="button" className={value===id?"is-active":""}
+   key={String(id)} aria-pressed={value===id} onClick={()=>onChange(id)}>{text}</button>)}
+ </div>;
+}
+function breakdown(labels,metric){
+ const format=(row,i)=>i===4?growth(row[1],row[2]):fmt(row[i],metric);
+ return labels.map((label,i)=>i===0?
+  {key:"site",label,filterMode:"multi",value:r=>r[0],render:r=><strong>{r[0]}</strong>}:
+  {key:"value"+i,label,filterMode:"text",value:r=>r[i],filterText:r=>format(r,i),
+   exportValue:r=>i===4?format(r,i):r[i],
+   render:r=><span className="td-number">{format(r,i)}</span>});
+}
+function totals(rows){
+ const result=rows[0].map((_,i)=>i===0?"Total":sum(rows,i));
+ result[3]=diff(result[1],result[2]);
+ result[4]=result[3]!=null&&result[2]>0?result[3]/result[2]:null;
+ return result;
+}
 export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
  const locations=[...pharmacies,...warehouses.filter(w=>w.active!==false&&[w.sourceCode,w.databaseCode].includes("ALMACEN")).map(w=>({...w,name:"WAO · Online"}))];
  const [form,set]=useState(()=>{
@@ -99,8 +122,8 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
  }));
  const brands=(rows||[]).filter(r=>r.brand&&r.p!=null);
  const keys=mode==="mon"?now:distinct(brands.map(r=>r.brand));
- const table=[["Punto de venta","Total","Referencia","Diferencia","Variación",...keys],
- ...[...sites,null].map(site=>{
+ const table=[["Punto de venta","Total","Referencia","Diferencia","Variación",...(mode==="mon"?keys.map(monthLabel):keys)],
+ ...sites.map(site=>{
   const match=r=>!site||r.site===site;
   const a=sum(current.filter(match),metric),b=sum(previous.filter(match),metric);
   const buckets=new Map();
@@ -109,10 +132,10 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
    if(!buckets.has(r[mode]))buckets.set(r[mode],[]);
    buckets.get(r[mode]).push(r);
   }
-  return [point(site)||"Total",a,b,diff(a,b),growth(a,b),...keys.map(k=>sum(buckets.get(k)||[],metric))];
+  return [point(site)||"Total",a,b,diff(a,b),a!=null&&b>0?diff(a,b)/b:null,...keys.map(k=>sum(buckets.get(k)||[],metric))];
  })];
  const ranked=(rows||[]).filter(r=>r.product&&!r.p&&r[metric]!=null&&(r.units||r.net||r.gross||metric==="cost")&&
-  (r.product+" "+r.name).toLowerCase().includes(search.toLowerCase())).sort((a,b)=>b[metric]-a[metric]);
+  searchText(r.product+" "+r.name).includes(searchText(search).trim())).sort((a,b)=>b[metric]-a[metric]);
  const change=(k,v)=>set({...form,[k]:v,...(k==="lab"?{brand:[]}:{})});
  return <div className="fm-demo fm-demo-v2 fm-sell-out">
  <ReportPageHeader title="Sell out" period={period} updatedAt={updated}
@@ -145,22 +168,63 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
    <span>{title}</span><KpiValue loading={false} label={title} value={fmt(a,k)}/>
    <small className="fm-kpi-caption">{fmt(diff(a,b),k)} · {growth(a,b)} · Ref. {fmt(b,k)}</small>
   </button>})}</div>
- <small>Referencia del {base.split("-").reverse().join("/")} al {end.split("-").reverse().join("/")}. Compras sin traspasos internos.</small>
- <div className="so-grid"><section className="card fm-so-family"><SalesCardHeading icon={TrendingUp} title={"Evolución mensual · "+metrics[metric]}/>
-
- <ResponsiveContainer width="100%" height={235}><BarChart data={evolution}><XAxis dataKey="mes" tickFormatter={x=>x.split(" ")[0]} fontSize={11}/><YAxis width={70} tickFormatter={n=>n.toLocaleString("es-ES",{notation:"compact"})}/><Tooltip formatter={v=>fmt(v,metric)}/><Legend/><Bar dataKey="Actual" fill={colors[0]}/><Bar dataKey="Referencia" fill="#bccbd4"/></BarChart></ResponsiveContainer></section>
- <section className="card fm-so-family"><SalesCardHeading icon={PieIcon} title={"Distribución · "+metrics[metric]}/><button className="btn btn-secondary" onClick={()=>split(!bySite)}>{bySite?"Ver canales":"Ver puntos de venta"}</button>
- {canPie&&<ResponsiveContainer width="100%" height={152}><PieChart><Pie data={groups} dataKey="value" innerRadius={42} outerRadius={70}>{groups.map((g,i)=><Cell key={g.name} fill={colors[i%colors.length]}/>)}</Pie><Tooltip formatter={v=>fmt(v,metric)}/></PieChart></ResponsiveContainer>}
- {groups.map((g,i)=><div key={g.name}><b style={{color:colors[i%colors.length]}}>● {g.name}</b>　{fmt(g.value,metric)}　{canPie?pct(g.value/total):""}</div>)}</section></div>
- <section className="card fm-so-family"><div className="so-row"><SalesCardHeading icon={BarChart3} title={metrics[metric]+" por punto de venta"}/>
- <select value={mode} onChange={e=>view(e.target.value)} aria-label="Desglose"><option value="mon">Por mes</option><option value="brand">Por marca</option></select>
- <ReportExport name={"Sell out "+metrics[metric]} data={()=>table}/></div>
- <div className="so-scroll"><table><thead><tr>{table[0].map((h,i)=><th key={i}>{h}</th>)}</tr></thead><tbody>{table.slice(1).map(([label,...cells])=><tr key={label}><th>{label}</th>{cells.map((v,i)=><td key={i}>{i===3?v:fmt(v,metric)}</td>)}</tr>)}</tbody></table></div></section>
- <section className="card fm-so-family"><div className="so-row"><SalesCardHeading icon={Package} title={"Productos · "+metrics[metric]}/><input type="search" placeholder="Buscar por CN o nombre" value={search} onChange={e=>{find(e.target.value);more(10)}}/>
- <ReportExport name="Productos Sell out" data={()=>[["CN","Producto",...Object.values(metrics)],...ranked.map(r=>[r.product,r.name,...Object.keys(metrics).map(k=>r[k])])]}/></div>
- {ranked.slice(0,limit).map((r,i)=><div className="so-rank" key={r.product}><span>{i+1}. {r.product} · {r.name}</span><b>{fmt(r[metric],metric)}</b><i style={{width:Math.max(0,r[metric])/Math.max(1,ranked[0][metric])*100+"%"}}/></div>)}
- {limit<ranked.length&&<button className="btn btn-secondary" onClick={()=>more(limit+50)}>Ver más de {ranked.length} productos</button>}</section>
+ <div className="fm-so-overview">
+ <div className="fm-so-list-meta"><span>Referencia del {base.split("-").reverse().join("/")} al {end.split("-").reverse().join("/")}</span><span>Compras sin traspasos internos</span></div>
+ <div className="fm-so-grid">
+  <section className="card fm-so-family">
+   <SalesCardHeading icon={TrendingUp} title={"Evolución mensual · "+metrics[metric]}/>
+   <ResponsiveContainer width="100%" height={290}>
+    <BarChart data={evolution} margin={{top:12,right:12,left:0,bottom:4}}>
+     <CartesianGrid vertical={false} stroke="#e1ebe6"/>
+     <XAxis dataKey="mes" tickFormatter={x=>monthLabel(x.split(" ")[0])} tick={{fontSize:11,fill:"#466257"}} tickLine={false} axisLine={false} minTickGap={14}/>
+     <YAxis width={65} tick={{fontSize:11,fill:"#466257"}} axisLine={false} tickLine={false} tickFormatter={n=>n.toLocaleString("es-ES",{notation:"compact"})}/>
+     <Tooltip formatter={v=>fmt(v,metric)} labelFormatter={x=>String(x).split(" / ").map(monthLabel).join(" / ")} cursor={{fill:"#f1f6f4"}}/>
+     <Legend iconType="circle" iconSize={10} wrapperStyle={{fontSize:12,fontWeight:600,paddingTop:10}}/>
+     <Bar dataKey="Actual" fill="#08765a" maxBarSize={48} radius={[4,4,0,0]}/>
+     <Bar dataKey="Referencia" fill="#34559a" maxBarSize={48} radius={[4,4,0,0]}/>
+    </BarChart>
+   </ResponsiveContainer>
+  </section>
+  <section className="card fm-so-pharmacies">
+   <SalesCardHeading icon={PieIcon} title={"Distribución · "+metrics[metric]}/>
+   <div className="fm-so-controls"><Segments label="Distribución" value={bySite} options={[[false,"Canales"],[true,"Puntos de venta"]]} onChange={split}/></div>
+   {canPie&&<ResponsiveContainer width="100%" height={154}><PieChart>
+    <Pie data={groups} dataKey="value" innerRadius={45} outerRadius={71}>{groups.map((g,i)=><Cell key={g.name} fill={colors[i%colors.length]}/>)}</Pie>
+    <Tooltip formatter={v=>fmt(v,metric)}/>
+   </PieChart></ResponsiveContainer>}
+   {groups.map((g,i)=><div className="fm-so-site-name" key={g.name}>
+    <span><i className="sell-swatch" style={{background:colors[i%colors.length]}}/>{g.name}</span>
+    <strong>{fmt(g.value,metric)}</strong>{canPie&&<span>{pct(g.value/total)}</span>}
+   </div>)}
+  </section>
+ </div>
+ <section className="card fm-so-family">
+  <SalesCardHeading icon={BarChart3} title={metrics[metric]+" por punto de venta"}/>
+  <div className="fm-so-controls"><Segments label="Desglose" options={[["mon","Por mes"],["brand","Por marca"]]} value={mode} onChange={view}/></div>
+  <ListTable key={mode+metric} rows={table.slice(1)} columns={breakdown(table[0],metric)}
+   rowKey={r=>r[0]} label="puntos de venta" tableClass="sell-breakdown" initialPageSize={25}
+   summaryRow={totals} emptyText="No hay puntos de venta con estos filtros."/>
+ </section>
+ <section className="card fm-so-family">
+  <SalesCardHeading icon={Package} title={"Productos · "+metrics[metric]}/>
+  <ReportExport name="Productos Sell out" data={()=>[["CN","Producto",...Object.values(metrics)],...ranked.map(r=>[r.product,r.name,...Object.keys(metrics).map(k=>r[k])])]}/>
+  <div className="fm-so-controls">
+   <label className="fm-so-search"><Search size={16}/><input type="search" aria-label="Buscar producto por CN o nombre" placeholder="Buscar por CN o nombre…" value={search} onChange={e=>{find(e.target.value);more(10)}}/></label>
+   <Segments label="Productos visibles" options={[[10,"Top 10"],[25,"Top 25"],[50,"Top 50"],...(limit>50?[[limit,"Top "+limit]]:[])]} value={limit} onChange={more}/>
+  </div>
+  <div className="fm-so-list-meta"><span>{Math.min(limit,ranked.length)} de {ranked.length.toLocaleString("es-ES")} productos</span></div>
+  <div className="fm-so-rank-scroll" tabIndex={0} role="region" aria-label="Clasificación de productos">
+   {ranked.slice(0,limit).map((r,i)=><div className="fm-so-rank-row" key={r.product}>
+    <span className="fm-so-rank-index">{i+1}</span><div className="fm-so-rank-main">
+     <div className="fm-so-rank-label"><span className="fm-so-family-name" title={r.name}>{r.name||"Sin nombre"} · {r.product}</span><strong>{fmt(r[metric],metric)}</strong></div>
+     <div className="fm-so-track"><div style={{width:Math.max(0,r[metric])/Math.max(0.001,ranked[0][metric])*100+"%"}}/></div>
+    </div>
+   </div>)}
+   {!ranked.length&&<p className="fm-so-status">No hay productos que coincidan con la búsqueda.</p>}
+  </div>
+  {ranked.length>limit&&<button type="button" className="btn btn-secondary btn-sm" onClick={()=>more(limit+50)}>Ver más productos</button>}
+ </section>
+ </div>
  </>}
  </div>;
 }
-

@@ -7,7 +7,7 @@ export const PROFIT_VIEWS={"rentabilidad":"resumen","rentabilidad-categorias":"p
 export const WORK_VIEWS={"acciones":"oportunidades-seguimiento","oportunidades-seguimiento":"oportunidades-seguimiento","mi-trabajo":"mi-trabajo","alertas":"alertas","rentabilidad-retorno":"rentabilidad-retorno","resumen-email":"resumen-email"};
 export const NAVIGATION_GROUPS=[
  {id:"dashboard",label:"Inicio",tabs:[["dashboard","Inicio"]]},
- {id:"ventas",label:"Facturación global",tabs:[["ventas","Resumen de ventas"],["ventas-tickets","Tickets"],["ventas-devoluciones","Devoluciones y anulaciones"],["ventas-sell-out","Sell out"]]},
+ {id:"ventas",label:"Facturación global",tabs:[["ventas","Resumen de ventas"],["ventas-tickets","Tickets"],["ventas-devoluciones","Devoluciones y anulaciones"],["ventas-sell-out","Sell out"],["ventas-empleados","Rendimiento de empleados"]]},
  {id:"ventas-laboratorios",label:"Análisis por laboratorio",tabs:[["ventas-laboratorios","Análisis por laboratorio"]]},
  {id:"compras",label:"Compras",tabs:[["compras","Resumen"],["compras-preparador","Preparador de pedidos"],["compras-historial","Historial de pedidos"],["compras-recepciones","Recepciones completas"],["compras-pendientes","Pendientes de asignar"],["compras-pedidos","Pedidos preparados"],["reposicion","Reposición"],["compras-devoluciones","Devoluciones a proveedores"]]},
  {id:"stock",label:"Stock",tabs:[["stock","Resumen"],["stock-consulta","Consulta de stocks"],["stock-historico","Histórico de stock"],["stock-sin-recepciones","Stock sin recepciones"],["stock-inmovilizado","Stock inmovilizado"],["stock-transferidor","Transferidor"],["stock-traspasos","Traspasos entre farmacias"],["picking-list","Picking List"],["productos","Productos"]]},

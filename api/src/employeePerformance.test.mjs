@@ -1,0 +1,37 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {setupSalesOverview,employeePerformanceSQL} from "./salesOverview.js";
+import {retailLines} from "./retailSales.js";
+
+test("La consulta conserva la identidad del documento y el PVP de Sell out",()=>{
+ const sql=employeePerformanceSQL("demo");
+ assert.match(sql,/GROUP BY farmacia_codigo,sistema_origen,documento_id/);
+ assert.match(sql,/GROUP BY t.farmacia_codigo,h.empleado_id/);
+ assert.match(sql,/pvp_con_descuento AS venta/);
+ assert.match(sql,/count\(venta\)=count\(\*\)/);
+ assert.throws(()=>employeePerformanceSQL('no"valido'));
+ assert.doesNotMatch(retailLines("demo","$3","$1","$2"),/coste_historico,sistema_origen/);
+});
+
+test("Rendimiento exige ventas y limita la consulta a farmacias autorizadas",async()=>{
+ let route,query,released=false;
+ const app={get(path,fn){if(path.endsWith("/rendimiento-empleados"))route=fn}};
+ const pool={async connect(){return {
+  async query(q){if(typeof q==="string")return;
+   query=q;return {rows:[{code:"ABA",sellerId:null,tickets:2,units:4,sales:80}]};
+  },release(){released=true}
+ }}};
+ setupSalesOverview(app,pool,{requireTenant:()=>[]});
+ const context={role:"gestor",client:{schema:"demo",slug:"test"},sections:{},modules:{ventas:true},
+  allowedPharmacyIds:[1],pharmacies:[{id:1,databaseCode:"ABA",name:"Centro"}]};
+ const req={context,query:{desde:"2026-01-01",hasta:"2026-01-31",farmacias:"2"}};
+ const res={status(code){this.code=code;return this},json(data){this.data=data},setHeader(){}};
+ const run=()=>route(req,res,e=>{throw e});
+ await run();assert.equal(res.code,403);
+ context.sections.ventas=true;
+ await run();assert.equal(res.code,403);assert.equal(query,undefined);
+ req.query.farmacias="1";
+ await run();assert.deepEqual(query.values,["2026-01-01","2026-01-31",["ABA"]]);
+ assert.equal(res.data.rows[0].pharmacy,"Centro");
+ assert.equal(released,true);
+});

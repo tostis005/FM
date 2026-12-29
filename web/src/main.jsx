@@ -36,6 +36,7 @@ const FuentesMaestras=React.lazy(()=>import("./FuentesMaestras.jsx"));
 const EquipoCliente=React.lazy(()=>import("./EquipoPerfiles.jsx"));
 const PerfilesGlobales=React.lazy(()=>import("./Perfiles.jsx"));
 const DetalleVentas=React.lazy(()=>import("./DetalleVentas.jsx"));
+const EmployeePerformance=React.lazy(()=>import("./EmployeePerformance.jsx"));
 const SellOut=React.lazy(()=>import("./SellOut.jsx"));
 const SalesLaboratoryWorkspace=React.lazy(()=>import("./SalesLaboratoryWorkspace.jsx"));
 const SolicitudesDemo=React.lazy(()=>import("./SolicitudesDemo.jsx"));
@@ -229,6 +230,7 @@ const NAV=[
  {id:"stock-inmovilizado",label:"Stock inmovilizado",icon:PackageSearch,module:"stock",super:true,childOf:"stock"},
  {id:"ventas",label:"Facturación global",icon:TrendingUp,module:"ventas"},
  {id:"ventas-laboratorios",label:"Análisis por laboratorio",icon:BarChart3,module:"ventas"},
+ {id:"ventas-empleados",label:"Rendimiento de empleados",icon:Users,module:"ventas",childOf:"ventas"},
  {id:"ventas-sell-out",label:"Sell out",icon:TrendingUp,module:"ventas",childOf:"ventas"},
  {id:"ventas-tickets",label:"Tickets",icon:ClipboardList,module:"ventas",childOf:"ventas"},
  {id:"ventas-devoluciones",label:"Devoluciones y anulaciones",icon:RefreshCcw,module:"ventas",childOf:"ventas"},
@@ -1411,14 +1413,14 @@ function App(){
   }
  },[tenantContext?.client?.slug,role]);
  const canOpenSection=id=>{
-   const permission=(id==="ventas-laboratorios"||id==="ventas-sell-out")?"ventas":Object.hasOwn(PROFIT_VIEWS,id)?"rentabilidad":id==="stock-consulta"?"stock":id;
+   const permission=(id==="ventas-laboratorios"||id==="ventas-sell-out"||id==="ventas-empleados")?"ventas":Object.hasOwn(PROFIT_VIEWS,id)?"rentabilidad":id==="stock-consulta"?"stock":id;
    return topologyAllows(id)&&(sessionUser?.role==="superadministrador"||tenantContext?.sections?.[permission]===true||
     (id==="compras-historial"&&tenantContext?.sections?.["compras-preparador"]===true));
  };
  const canAccessPage=id=>{
    if(!topologyAllows(id))return false;
    const item=NAV.find(item=>item.id===id);
-   if(id==="ventas-sell-out"&&tenantContext?.client?.demo)return false;
+   if((id==="ventas-sell-out"||id==="ventas-empleados")&&tenantContext?.client?.demo)return false;
    if(id==="seguimiento-global")return canOpenSection(id);
    if(id==="promociones-abonos")return canManagePromotions&&!tenantContext?.client?.demo&&canOpenSection("seguimiento-global");
    if(!item)return false;
@@ -1509,7 +1511,7 @@ function App(){
        <button type="button" className="icon-btn" title="Cerrar sesión" aria-label="Cerrar sesión" onClick={signOut}><LogOut size={18}/></button></div>
    </header>
    <main className="main-content"><ExportScope.Provider value={exportScope}>
-    {tenantContext&&page!=="ventas-sell-out"&&(/^(ventas|genericos|ahorro)/.test(page))&&
+    {tenantContext&&page!=="ventas-sell-out"&&page!=="ventas-empleados"&&(/^(ventas|genericos|ahorro)/.test(page))&&
      <div className="fm-inline-status" role="note">{tenantContext.salesPvp?"Ventas a PVP con descuento":"Ventas en neto Farmatic hasta completar la conciliación histórica de PVP."}</div>}
    <PharmacyPresentationProvider pharmacies={pharmacies}>
    <div className="fm-report-nav"><AppBreadcrumbs items={breadcrumbs} onNavigate={nav}/><ReportExport key={page} kind="page" name={title}/></div>
@@ -1820,6 +1822,7 @@ function App(){
       pharmacies={tenantContext.pharmacies} userEmail={sessionUser?.email} tenantRole={tenantContext.role}
       canOpenSection={canOpenSection} activeView={WORK_VIEWS[page]} hideNavigation/>}
     {page==="ventas"&&<ModuloDemo key={tenantContext.client.slug+":ventas"} module="ventas" pharmacies={tenantContext.pharmacies} clientSlug={tenantContext.client.slug} analysisMonths={tenantContext.client.analysisMonths} tenantRole={tenantContext.role} onNavigate={nav} canNavigate={canAccessPage}/>}
+    {page==="ventas-empleados"&&<EmployeePerformance key={tenantContext.client.slug} clientSlug={tenantContext.client.slug} pharmacies={tenantContext.pharmacies}/>}
     {page==="ventas-sell-out"&&<SellOut key={tenantContext.client.slug} clientSlug={tenantContext.client.slug} pharmacies={tenantContext.pharmacies} warehouses={["gestor","administrador","superadministrador"].includes(tenantContext.role)?tenantContext.warehouses||[]:[]}/>}
     {page==="ventas-laboratorios"&&<SalesLaboratoryWorkspace key={tenantContext.client.slug} clientSlug={tenantContext.client.slug} pharmacies={tenantContext.pharmacies} warehouses={["gestor","administrador","superadministrador"].includes(tenantContext.role)?tenantContext.warehouses||[]:[]}/> }
     {DEMO_MODULES.has(page)&&page!=="ventas"&&page!=="genericos"&&page!=="rentabilidad"&&<ModuloDemo key={tenantContext.client.slug+":"+page} module={page}

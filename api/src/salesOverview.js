@@ -1,3 +1,5 @@
+import {retailLines} from "./retailSales.js";
+import {nameCommercialRows} from "./commercialNames.js";
 import {discountedSaleSQL,saleHeaderFilter} from "./salesAmounts.js";
 // Panorama de ventas por familias del maestro y por tickets completos.
 import {validSalesDateRange} from "./salesAnalysisPeriod.js";
@@ -261,7 +263,58 @@ export function summarizeSalesTickets(rows,pharmacies,ids){
  return {pharmacies:result,kpis:{tickets,sales,units,
   ticketMedio:tickets?sales/tickets:0,unidadesPorTicket:tickets?units/tickets:0}};
 }
+// Una fila por documento antes de atribuir la venta al empleado de cabecera.
+// La misma base de PVP de Sell out conserva los descuentos históricos.
+export function employeePerformanceSQL(schema){
+ const lines=retailLines(schema,"$3","$1","$2",{includeDocument:true});
+ return `WITH tickets AS (
+  SELECT farmacia_codigo,sistema_origen,documento_id,
+   CASE WHEN count(venta)=count(*) THEN sum(venta) END AS sales,
+   CASE WHEN count(unidades)=count(*) THEN sum(unidades) END AS units
+  FROM ${lines} v
+  GROUP BY farmacia_codigo,sistema_origen,documento_id
+ )
+ SELECT t.farmacia_codigo AS code,h.empleado_id::text AS "sellerId",
+  count(*)::int AS tickets,
+  CASE WHEN count(t.sales)=count(*) THEN sum(t.sales)::float8 END AS sales,
+  CASE WHEN count(t.units)=count(*) THEN sum(t.units)::float8 END AS units
+ FROM tickets t JOIN "${schema}".fm_ventas_cabeceras h
+ USING (farmacia_codigo,sistema_origen,documento_id)
+ WHERE h.farmacia_codigo=ANY($3::text[])
+ AND h.fecha >= $1::date AND h.fecha < $2::date+interval '1 day'
+ GROUP BY t.farmacia_codigo,h.empleado_id`;
+}
+
 export function setupSalesOverview(app,pool,{requireTenant}){
+ app.get("/api/analytics/ventas/rendimiento-empleados",...requireTenant(),async(req,res,next)=>{
+  let conn;
+  try{
+   const ctx=req.context;
+   if(ctx.client.demo||ctx.role!=="superadministrador"&&(!ctx.modules?.ventas||!ctx.sections?.ventas))
+    return res.status(403).json({error:"Acceso a ventas no autorizado"});
+   const s=salesScope(req,res);if(!s)return;
+   res.setHeader("Cache-Control","private, no-store");
+   if(!s.ids.length)return res.json({rows:[]});
+   const sites=new Map(ctx.pharmacies.filter(p=>s.ids.includes(Number(p.id)))
+    .map(p=>[String(p.databaseCode||p.sourceCode).trim().toUpperCase(),p]));
+   conn=await pool.connect();
+   await conn.query("BEGIN READ ONLY");
+   await conn.query("SET LOCAL statement_timeout='100s'");
+   const {rows}=await conn.query({text:employeePerformanceSQL(s.schema),
+    values:[s.from,s.to,s.codes],query_timeout:108000});
+   await conn.query("ROLLBACK");
+   conn.release();conn=null;
+   const records=rows.map(({code,...row})=>{
+    const site=sites.get(code);
+    return {...row,pharmacyId:site.id,pharmacy:site.name};
+   });
+   let named=records;
+   try{named=await nameCommercialRows(pool,ctx,records)}
+   catch{ /* El código sigue identificando al empleado si falta el maestro. */ }
+   res.json({rows:named});
+  }catch(error){if(conn)await conn.query("ROLLBACK").catch(()=>{});next(error)}
+  finally{conn?.release()}
+ });
  app.get("/api/analytics/ventas/familias-ranking",...requireTenant(),async(req,res,next)=>{
   try{
    const s=salesScope(req,res);if(!s)return;

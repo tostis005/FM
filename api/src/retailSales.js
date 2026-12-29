@@ -2,10 +2,11 @@
 // pero no su reparto. Se calcula ANTES de filtrar por laboratorio, marca o CN.
 // Cada tramo redondeado es la diferencia de dos acumulados, de modo que la
 // suma de las partes coincide con el descuento pendiente incluso con céntimos.
-export function retailLines(schema,sites,from,to){
+export function retailLines(schema,sites,from,to,{includeDocument=false}={}){
  if(!/^[a-z][a-z0-9_]{1,62}$/.test(schema))throw Error("Esquema de ventas inválido");
  const key="farmacia_codigo,sistema_origen,documento_id";
- const fields="farmacia_codigo,fecha,articulo_id,unidades,neto_farmatic,pvp_sin_descuento,coste_historico";
+ const fields="farmacia_codigo,fecha,articulo_id,unidades,neto_farmatic,pvp_sin_descuento,coste_historico"+
+  (includeDocument?",sistema_origen,documento_id":"");
  return `(WITH base AS NOT MATERIALIZED (
    SELECT v.* FROM "${schema}".fm_ventas_analitica v
    WHERE farmacia_codigo=ANY(${sites}::text[]) AND fecha>=${from}::date

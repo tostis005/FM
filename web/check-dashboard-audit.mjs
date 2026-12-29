@@ -16,6 +16,7 @@ const context={user,clients:[{slug:"ampedia",name:"Ampedia"}],
  client:{slug:"ampedia",name:"Ampedia",schema:"ampedia",analysisMonths:12},
  role:"superadministrador",pharmacies,modules};
 const requests=[],pageErrors=[];
+let priced=100;
 page.on("pageerror",e=>pageErrors.push(e.message));
 await page.route("**/api/**",async route=>{
  const url=new URL(route.request().url()),p=url.pathname;
@@ -23,6 +24,7 @@ await page.route("**/api/**",async route=>{
  const count=Number(url.searchParams.get("farmacias")?.split(",").filter(Boolean).length||2);
  let body={};
  if(p==="/api/auth/me")body={user};
+ else if(p==="/api/operativa"&&url.searchParams.get("resumen")==="1")body={items:[{tipo:"ahorro_verificado",importe:"53.5",cantidad:2}]};
  else if(p==="/api/tenant/context")body={sections:{dashboard:true},...context};
  else if(p==="/api/tenant/promociones")body={promotions:[]};
  else if(p==="/api/tenant/farmacias")body=pharmacies;
@@ -32,7 +34,7 @@ await page.route("**/api/**",async route=>{
    monthly:[{month:"2026-10",ventas:4046412.26,unidades:1543*count}],
    series:[{bucket:"2026-10",ventas:4046412.26,unidades:1543*count}],
    kpis:{ventas:4046412.26,unidades:1543*count},
-   costBasis:{products:100,priced:100,coveredSales:4046412.26,margin:825000}},
+   costBasis:{products:100,priced,coveredSales:4046412.26,margin:825000}},
   purchases:{available:true,hasAmounts:true,hasArticleLines:true,
    sourceRows:1304,amountRows:1304,amountCoveragePct:100,
    kpis:{compras:2696250.36,unidadesCompradas:9823*count,
@@ -136,10 +138,12 @@ try{
  // El contenedor de impacto no puede dejar el texto pegado al borde.
  const impact=page.locator(".fm-verified-impact");
  await impact.waitFor({state:"visible",timeout:12000});
+ await impact.getByText(/53,50/).waitFor();
+ assert.equal(await page.locator(".fm-dashboard-reconciliation-note").count(),0);
  const impactLayout=await impact.evaluate(el=>{
   const style=getComputedStyle(el),rect=el.getBoundingClientRect();
   const head=el.querySelector(".section-heading")?.getBoundingClientRect();
-  const foot=el.querySelector(".fm-insight-foot")?.getBoundingClientRect();
+  const foot=el.querySelector(".kpi-grid")?.getBoundingClientRect();
   return {padding:parseFloat(style.paddingLeft),left:rect.left,
    headLeft:head?.left,footLeft:foot?.left,right:rect.right,footRight:foot?.right};
  });
@@ -166,11 +170,13 @@ try{
  const shortcuts=page.getByRole("group",{name:"Períodos rápidos"});
  assert.deepEqual(await shortcuts.getByRole("button").allTextContents(),
   ["Hoy","Ayer","Esta semana","Este mes","Este año"]);
+ priced=0;
  await shortcuts.getByRole("button",{name:"Este año",exact:true}).click();
  await page.waitForFunction(()=>document.querySelector(".fm-unified-filters select")?.value==="this_year");
  assert.equal(await shortcuts.getByRole("button",{name:"Este año",exact:true})
   .getAttribute("aria-pressed"),"true","El atajo seleccionado debe quedar destacado");
  await page.waitForTimeout(200);
+ await page.locator(".fm-demo-kpi").filter({hasText:"Unidades vendidas"}).waitFor();
  const dashboardYear=by("/api/analytics/dashboard/consolidados").at(-1)?.query.desde;
  assert.ok(/^\d{4}-01-01$/.test(dashboardYear||""),"Este año debe empezar en enero");
  await page.getByRole("button",{name:/Ventas: abrir Ventas/}).first().click();

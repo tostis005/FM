@@ -8,7 +8,7 @@ try{
  const client={slug:"ampedia",name:"Prueba",schema:"ampedia"};
  const pharmacies=[{id:"1",name:"Centro",sourceCode:"ABA",active:true}];
  const context={user,role:user.role,client,clients:[client],pharmacies,sections:{ventas:true},modules:{ventas:true}};
- let calls=0;
+ const parts=[];let calls=0;
  await page.route("**/api/**",async route=>{
   const {pathname,searchParams:q}=new URL(route.request().url());
   let json={};
@@ -16,18 +16,22 @@ try{
   if(pathname==="/api/tenant/context")json=context;
   if(pathname==="/api/tenant/farmacias")json=pharmacies;
   if(pathname.endsWith("/sell-out")){
-   calls++;
+   calls++;parts.push(q.get("parte"));
    const row={p:0,site:"ABA",units:2,net:17,gross:20,farmatic:9,cost:0};
-   json=["catalogo","cierres"].includes(q.get("parte"))?[]:[
+   json=[
     {...row,mon:q.get("desde").slice(0,7)},
     {...row,p:1,mon:q.get("base").slice(0,7),units:1,net:10,gross:12},
     {p:null,brand:"Marca A",lab:"Laboratorio A"},{...row,lab:"Laboratorio A"},{...row,brand:"Marca A"},{...row,product:"123456",name:"Producto A"}];
+   if(q.get("parte")==="resumen")json=json.filter(r=>r.mon);
+   if(q.get("parte")==="productos")json=json.filter(r=>!r.mon);
   }
   await route.fulfill({json});
  });
  await page.goto((process.env.RESPONSIVE_BASE_URL||"http://127.0.0.1:4175")+"/ventas-sell-out");
  const tables=page.locator(".sell-matrix");
  await tables.nth(2).waitFor({timeout:15000});
+ await page.locator(".fm-so-rank-row").first().waitFor();
+ assert.deepEqual(parts.sort(),["productos","resumen"]);
  const headings=["Unidades","PVP con descuento","PVP sin descuento"];
  assert.deepEqual(await tables.locator("h3").allTextContents(),headings);
  assert.equal(await page.getByText(/Criterio de importe|Importe neto Farmatic|Todos los indicadores/).count(),0);

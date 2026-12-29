@@ -68,6 +68,18 @@ export function setupOperativa(app,pool,{requireTenant}){
    if(process.env.FM_OPERATIVA_DESACTIVADA==="true")
     return res.status(503).json({error:"Operativa no activada.",code:"migration_required"});
    const recurso=String(req.query.recurso||""),farmacia=req.query.farmacia||req.context.pharmacies[0]?.id;
+   if(recurso==="resultados"&&req.query.resumen==="1"){
+    const ids=[...new Set(String(req.query.farmacias||"").split(",").map(id=>context(req,recurso,id).farmacia))];
+    const {desde,hasta}=req.query;
+    if(![desde,hasta].every(d=>typeof d==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&
+      Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d)||desde>hasta)throw ERR("Período incorrecto");
+    // Contabilizar una vez, al cierre del período de comparación, sin el límite del listado.
+    const {rows}=await pool.query(`SELECT tipo,count(*)::int AS cantidad,sum(importe) AS importe
+     FROM farmetrica.op_resultados_verificados WHERE cliente_slug=$1 AND farmacia_id=ANY($2::int[])
+      AND fin_comparacion BETWEEN $3::date AND $4::date GROUP BY tipo`,
+     [req.context.client.slug,ids,desde,hasta]);
+    return res.json({items:rows});
+   }
    const scope=context(req,recurso,farmacia);
    if(recurso==="responsables")return res.status(400).json({error:"Usa la ruta de responsables."});
    const table=RESOURCES[recurso],field=colFor[recurso];

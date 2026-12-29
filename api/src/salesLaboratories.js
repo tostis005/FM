@@ -435,6 +435,7 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
     ORDER BY c.mes`,[s.tenant,s.ids,s.from,s.to]);
     return res.set("Cache-Control","no-store").json(rows);
    }
+   const panel=req.query.parte==="productos"&&filters.every(f=>!f.length);
    const summary=req.query.parte==="resumen"&&filters.every(f=>!f.length);
    const {rows:columns}=summary?{rows:[]}:await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema=$1 AND table_name='articulos' AND column_name IN ('marca','marca_comercial')",[s.context.client.schema]);
    const brand=["marca","marca_comercial"].filter(k=>columns.some(c=>c.column_name===k))
@@ -487,8 +488,14 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
      WHERE tenant=$1 AND site=ANY($9::text[]) AND is_total=${summary?"true":"false"}
       AND mon BETWEEN left(${lo}::text,7) AND left(${hi}::text,7)`;
    }).join(" UNION ALL ");
+   // La referencia mensual se entrega en resumen. Reducir a una fila por artículo
+   // y farmacia antes de resolver CN, laboratorio y marca para el ranking actual.
+   const current=scans(0,s.from,s.to);
+   const movements=panel?`SELECT 0 AS p,site,NULL::text mon,sku,sum(units) units,sum(net) net,
+    sum(gross) gross,sum(farmatic) farmatic,bool_or(missing) missing,bool_or(missing_net) missing_net,sum(cost) cost
+    FROM (${current}) movements GROUP BY site,sku`:current+" UNION ALL "+scans(1,base,end);
    const prefix=exclusions+`, dates AS (SELECT $3::date,$4::date,$5::date,$6::date), sales AS MATERIALIZED (
-    ${scans(0,s.from,s.to)} UNION ALL ${scans(1,base,end)}
+    ${movements}
    )`;
    const sql=summary?prefix+`
     SELECT p,site,mon,sum(units)::float8 units,CASE WHEN NOT bool_or(missing_net) THEN sum(net)::float8 END net,sum(farmatic)::float8 farmatic,
@@ -497,7 +504,7 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
    prefix+`, scoped_sales AS NOT MATERIALIZED (SELECT * FROM ${scopedSales} AS scoped), local_articles AS MATERIALIZED (
     SELECT DISTINCT ON (k.site,k.sku) k.site,k.sku,${cnExpression()} cn,a.nombre name,
      nullif(btrim(a.laboratorio),'') erp_lab,coalesce(${[...brand,"NULL::text"].join(",")}) brand
-    FROM (SELECT DISTINCT site,sku FROM scoped_sales WHERE sku IS NOT NULL) k
+    FROM (SELECT ${panel?"":"DISTINCT"} site,sku FROM scoped_sales WHERE sku IS NOT NULL) k
     JOIN ${s.schema}.articulos a ON upper(btrim(a.farmacia_codigo))=k.site AND a.origen_id::text=k.sku
     ORDER BY k.site,k.sku,a.sincronizado_en DESC NULLS LAST
    ), products AS MATERIALIZED (
@@ -511,17 +518,17 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
    SELECT * FROM detail WHERE (cardinality($7::text[])=0 OR ${selectedLabs.length?"true":"lab=ANY($7)"})
     AND (cardinality($8::text[])=0 OR brand=ANY($8))
   )
-  SELECT p,site,mon,brand,product,max(name) name,sum(units)::float8 units,CASE WHEN NOT bool_or(missing_net) THEN sum(net)::float8 END net,sum(farmatic)::float8 farmatic,
+  SELECT p,site,${panel?"NULL::text AS mon":"mon"},brand,product,max(name) name,sum(units)::float8 units,CASE WHEN NOT bool_or(missing_net) THEN sum(net)::float8 END net,sum(farmatic)::float8 farmatic,
     CASE WHEN NOT bool_or(missing) THEN sum(gross)::float8 END gross,sum(cost)::float8 cost,
     lab
-  FROM selected GROUP BY GROUPING SETS ((p,site,mon),(p,site,brand),(p,site,lab),(p,product))
+  FROM selected GROUP BY GROUPING SETS (${panel?"":"(p,site,mon),"}(p,site,brand),(p,site,lab),(p,product))
   UNION ALL
   SELECT NULL::integer,NULL::text,NULL::text,d.brand,NULL::text,NULL::text,
     NULL::float8,NULL::float8,NULL::float8,NULL::float8,NULL::float8,d.lab
   FROM detail d GROUP BY d.brand,d.lab`;
 
    const cache=summary?summaries:details;
-   const key=JSON.stringify([scopeKey(s),...values]);
+   const key=JSON.stringify([scopeKey(s),panel,...values]);
    const rows=await cache(key,async()=>{
     const conn=await pool.connect();
     try{

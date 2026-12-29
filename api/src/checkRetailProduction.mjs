@@ -41,7 +41,7 @@ try{
  const scope={desde:start.toISOString().slice(0,10),hasta:today};
  for(let i=0;i<2;i++){
   const {data,ms}=await dashboard(scope);
-  console.log("FM_RETAIL_HOME",JSON.stringify({ms,cached:data.cachedSalesDays,complete:data.sales.hasAmounts,months:data.sales.monthly.length}));
+  console.log("FM_RETAIL_HOME",JSON.stringify({ms,cached:data.cachedSalesDays,complete:data.sales.hasAmounts,hasMargin:data.sales.kpis.margen!=null,hasUnits:data.sales.kpis.unidades!=null,hasPurchases:data.purchases.kpis.compras!=null,months:data.sales.monthly.length}));
  }
  stage="months";
  const {data:sample,ms:elapsed}=await sell({desde:"2026-01-01",hasta:"2026-01-31",base:"2026-02-01",end:"2026-02-28"});
@@ -55,5 +55,24 @@ try{
  console.log("FM_RETAIL_MONTHS",JSON.stringify({ms:elapsed,cells:cells.length,
   missingNet:cells.filter(r=>r.net==null).length,missingGross:cells.filter(r=>r.gross==null).length,allMatch}));
  if(!allMatch||cells.some(r=>r.net==null||r.gross==null))process.exitCode=1;
+ stage="products";
+ start.setUTCMonth(start.getUTCMonth()-6);
+ const desde=start.toISOString().slice(0,10);
+ const prior=day=>String(Number(day.slice(0,4))-1)+day.slice(4).replace("-02-29","-02-28");
+ const query={desde,hasta:today,base:prior(desde),end:prior(today)};
+ const list=parte=>call("ventas/sell-out",{...query,parte});
+ const fast=await list("productos"),repeat=await list("productos");
+ const products=rows=>new Map(rows.filter(r=>r.product&&r.p===0).map(r=>[r.product,r]));
+ const items=products(fast.data);
+ let legacy,match=null;
+ try{legacy=await list("detalle")}catch{console.warn("FM_PRODUCTS legacy unavailable")}
+ if(legacy){
+  const old=products(legacy.data);
+  match=items.size===old.size&&[...items].every(([key,r])=>old.has(key)&&
+   ["units","gross","net","cost","farmatic"].every(k=>r[k]===old.get(key)[k]||
+    (r[k]!=null&&old.get(key)[k]!=null&&Math.abs(r[k]-old.get(key)[k])<0.0001)));
+ }
+ console.log("FM_PRODUCTS",JSON.stringify({ms:fast.ms,repeat:repeat.ms,previous:legacy?.ms,match,hasProducts:items.size>0}));
+ if(!items.size||match===false)process.exitCode=1;
 }catch(error){console.error("FM_RETAIL_CHECK",stage,error.code||error.name);process.exitCode=1}
 finally{await pool.end()}

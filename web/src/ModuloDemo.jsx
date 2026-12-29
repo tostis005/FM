@@ -87,7 +87,7 @@ function metricCards(module,k,analysisMonths=12){
   CARD("Reposiciones","reposiciones","n","reposicion")
  ];
  const map={
-  dashboard:[shared[0],shared[1],shared[3],
+  dashboard:[shared[0],shared[1],k.margen==null&&k.unidades!=null?CARD("Unidades vendidas","unidades","n","ventas"):shared[3],
    CARD("Diferencia ventas − compras","resultadoComercial","€")],
   ventas:[{...shared[0],label:"Importe vendido"},CARD("Ventas realizadas","tickets","n"),CARD("Ticket medio","ticketMedio","€")],
   compras:[shared[1],CARD("Recepciones registradas","recepciones","n"),
@@ -628,6 +628,11 @@ export default function ModuloDemo({module,pharmacies=[],clientSlug="ampedia",an
    return taskPercent(fastProgress,fastScope,Boolean(fastSales));
   return taskPercent(purchaseProgress,purchaseSummaryScope,Boolean(fastPurchase));
  };
+ // Algunos resúmenes históricos sólo incluyen el detalle de cobertura.
+ const costs=fastSales?.costBasis;
+ if(isDashboard&&realKpis.margen==null&&fastSales?.hasAmounts!==false&&
+   Number(costs?.products)>0&&Number(costs.priced)===Number(costs.products)&&
+   costs.margin!=null&&Number.isFinite(Number(costs.margin)))realKpis.margen=Number(costs.margin);
  const cards=metricCards(module,realKpis,effectiveAnalysisMonths);
  const isReports=module==="informes",isAssistant=module==="asistente";
  const datasets={
@@ -736,13 +741,6 @@ export default function ModuloDemo({module,pharmacies=[],clientSlug="ampedia",an
     <div><Search size={15}/><input value={filters.search} onChange={e=>change("search",e.target.value)} placeholder="Buscar…" /></div></label>}
   </ReportFilterBar>
   {!period.valid&&<p role="alert" className="fm-inline-status">{period.reason}</p>}
-  {module==="dashboard"&&<p className="fm-dashboard-reconciliation-note">
-   Ventas y compras son importes documentales del período, no una cuenta de resultados.
-   La diferencia no es beneficio: las compras incluyen reposición de existencias y
-   posibles movimientos internos; la comparabilidad fiscal necesita verificarse.
-  </p>}
-
-  {isDashboard&&fastSales?.hasAmounts===false&&<p role="status" className="fm-inline-status">Hay ventas sin precio o descuento verificable. No se muestra un total parcial.</p>}
   <div className="fm-demo-kpis">{cards.map(c=>{
    const active=Boolean(c.link&&canNavigate(c.link));
    const kpiLoading=isDashboard?(["resultadoComercial","resultadoComercialPct"].includes(c.key)?
@@ -782,13 +780,20 @@ export default function ModuloDemo({module,pharmacies=[],clientSlug="ampedia",an
     taskPercent(fastProgress,fastScope,Boolean(fastSales)):null;
    const sourceLabel=c.key==="ticketMedio"?"ticket medio":isDashboard?(isCommercial?"ventas y compras":
     ["ventas","unidades","margen","margenPct"].includes(c.key)?"ventas":"compras"):"datos";
-   return <button key={c.label+c.key} type="button" className={"card fm-demo-kpi fm-kpi-link "+(active?"fm-kpi-active":"")}
+   const hint=isDashboard?({ventas:"PVP con descuento",compras:"Compras del período",
+    unidades:"Unidades vendidas. Faltan costes históricos para calcular el margen completo.",
+    margen:"Margen sobre el neto Farmatic y el coste histórico",
+    resultadoComercial:"Ventas menos compras, sin ajustar existencias ni gastos"}[c.key]):undefined;
+   const missing=isDashboard?(fastFailed&&isSaleMetric||purchaseSummaryError&&!isSaleMetric?"Error de carga":
+    isMargin?"Sin costes":isCommercial?"Sin comparativa":"Datos incompletos"):"—";
+   return <button title={hint} key={c.label+c.key} type="button" className={"card fm-demo-kpi fm-kpi-link "+(active?"fm-kpi-active":"")}
     disabled={!active||kpiLoading} aria-busy={kpiLoading} onClick={()=>go(c.link)} aria-label={c.label+(kpiLoading?", cargando":active?": abrir "+TITLES[c.link]:"")}>
     <span>{c.label}</span>
     <KpiValue loading={kpiLoading} label={c.label}
      loadingText={userLoadingText(progress,"Calculando "+sourceLabel)}
-     value={canShowKpi(c.key)?format(c.value,c.unit,c.key):"—"}/>
-    <small className="fm-kpi-caption">{reason||"\u00a0"}</small>
+     value={canShowKpi(c.key)?format(c.value,c.unit,c.key):missing}/>
+    {isDashboard?(c.key==="ventas"&&<small className="fm-kpi-caption">PVP con descuento</small>):
+     <small className="fm-kpi-caption">{reason||"\u00a0"}</small>}
     {active&&<ArrowRight size={17} className="fm-kpi-arrow"/>}
    </button>;
   })}</div>
@@ -796,7 +801,7 @@ export default function ModuloDemo({module,pharmacies=[],clientSlug="ampedia",an
    <section className="fm-module-links"><button type="button" className="card fm-module-link"
     onClick={()=>go("compras-preparador")}><strong>Preparar pedido con datos de ventas y stock</strong><ArrowRight size={17}/></button></section>}
   {bestMonth&&<section className="card fm-business-summary">
-   <div><h2>Negocio de un vistazo</h2><small>{salesMonths.length} {salesMonths.length===1?"mes con datos":"meses con datos"} · Incluye períodos parciales</small></div>
+   <div><h2>Negocio de un vistazo</h2><small>{salesMonths.length} {salesMonths.length===1?"mes con datos":"meses con datos"}</small></div>
    <div>Venta media mensual<strong>{euro(salesMonths.reduce((sum,r)=>sum+Number(r.ventas),0)/salesMonths.length)}</strong></div>
    {salesMonths.length>1&&<div>Mayor venta mensual · {bestMonth.month}<strong>{euro(bestMonth.ventas)}</strong></div>}
    {pairedMonths.length===salesMonths.length&&<div>Meses con ventas superiores a compras<strong>{pairedMonths.filter(r=>Number(r.ventas)>Number(r.compras)).length} de {pairedMonths.length}</strong></div>}
@@ -907,7 +912,7 @@ export default function ModuloDemo({module,pharmacies=[],clientSlug="ampedia",an
    enabled={Boolean(fastSales||fastFailed)} tickets={salesTickets}
    ticketActivity={ticketActivity} onRequestTickets={()=>setNeedTicketActivity(true)}
    onNavigate={onNavigate} canNavigate={canNavigate}/>} 
-  {isDashboard&&<ImpactoVerificado clientSlug={clientSlug} pharmacies={pharmacies}
+  {isDashboard&&<ImpactoVerificado period={period} reloadKey={reloadKey} clientSlug={clientSlug} pharmacies={pharmacies}
    pharmacyIds={filters.pharmacyIds} onNavigate={onNavigate} canNavigate={canNavigate}/>}
   {module==="compras"&&<DashboardInsights mode="compras" clientSlug={clientSlug} period={period}
    pharmacyIds={filters.pharmacyIds} pharmacies={pharmacies} reloadKey={reloadKey}

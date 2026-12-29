@@ -153,13 +153,19 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
     if(!ctrl.signal.aborted&&!ready)setPreview(prev=>{const done=monthRows.filter(r=>r.mon<through.slice(0,7));return prev[0]?.closure||distinct(done.map(r=>r.mon)).length>=distinct(prev.map(r=>r.mon)).length?done:prev});
    };
    try{
+    let data;
     if(!filtered){
+     const products=loadSellOut({...query,parte:"productos",base:query.desde,end:query.hasta},request,()=>{},null,366)
+      .then(rows=>({rows}),error=>({error}));
      const summary=await loadSellOut({...query,parte:"resumen"},request,update,preview,366);
      ctrl.signal.throwIfAborted();
      save(summary);stamp(new Date());ready=true;
-     if(!summary.length)return;
-    }
-    const data=await loadSellOut(query,request,update,preview,366);
+     if(!summary.length){setOptions([]);return}
+     detail("Cargando productos…");
+     const result=await products;
+     if(result.error)throw result.error;
+     data=[...summary,...result.rows.filter(r=>!r.mon)];
+    }else data=await loadSellOut(query,request,update,preview,366);
     ctrl.signal.throwIfAborted();
     save(data);setOptions(data.filter(r=>r.p==null));stamp(new Date());more(10);detail("");
    }catch(e){
@@ -168,17 +174,7 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
     else fail(e.message);
    }
   };
-  const timer=setTimeout(()=>{
-   if(!filtered){
-    request({...query,parte:"cierres"}).then(data=>{
-     if(!ctrl.signal.aborted&&data.length)setPreview(prev=>prev.length?prev:data.map(row=>({...row,closure:true})));
-    }).catch(()=>{});
-    request({...query,parte:"catalogo"}).then(data=>{
-     if(!ctrl.signal.aborted)setOptions(data);
-    }).catch(()=>{}); // The full result also supplies the options.
-   }
-   load();
-  },250);
+  const timer=setTimeout(load,150);
   return ()=>{clearTimeout(timer);ctrl.abort()};
  },[clientSlug,query,invalid,refreshKey]);
  const visiblePreview=preview.filter(r=>!r.closure||metric==="net");
@@ -207,8 +203,9 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
   }
   return [point(site)||"Total",a,b,diff(a,b),a!=null&&b>0?diff(a,b)/b:null,...keys.map(k=>sum(buckets.get(k)||[],metric))];
  })]}
+ const needle=searchText(search).trim();
  const ranked=useMemo(()=>(rows||[]).filter(r=>r.product&&!r.p&&r[metric]!=null&&(r.units||r.net||r.gross||metric==="cost")&&
-  searchText(r.product+" "+r.name).includes(searchText(search).trim())).sort((a,b)=>b[metric]-a[metric]),[rows,metric,search]);
+  (!needle||searchText(r.product+" "+r.name).includes(needle))).sort((a,b)=>b[metric]-a[metric]),[rows,metric,needle]);
  const change=(k,v)=>set({...form,[k]:v,...(k==="lab"?{brand:[]}:{})});
  return <div className="fm-demo fm-demo-v2 fm-sell-out">
  <ReportPageHeader title="Sell out" period={period} updatedAt={updated}

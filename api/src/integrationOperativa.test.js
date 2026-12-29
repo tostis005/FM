@@ -88,6 +88,9 @@ test("operativa PostgreSQL: aislamiento, aprobación, auditoría y ahorro no inf
   const results=await request("GET","/api/operativa?recurso=resultados&farmacia="+first);
   assert.equal(results.status,200);
   assert.deepEqual(results.body.items,[],"aplicar oportunidad no registra ahorro verificado");
+  const summary="/api/operativa?recurso=resultados&resumen=1&desde=2026-01-01&hasta=2026-01-31&farmacias=";
+  assert.deepEqual((await request("GET",summary+first)).body.items,[]);
+  assert.equal((await request("GET",summary+first+","+second)).status,403);
   const after=await request("POST","/api/operativa",{...scope,recurso:"oportunidades",
    titulo:"Nueva aparición",regla:"compra_001"});
   assert.equal(after.status,409,"estabilidad evita duplicación inmediata");

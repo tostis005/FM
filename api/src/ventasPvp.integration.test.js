@@ -122,12 +122,20 @@ test("PVP en vistas, cierres, tickets, detalle y Sell Out", {skip:!process.env.P
      FROM ejemplo.fm_ventas_analitica GROUP BY GROUPING SETS ((2,3,4),(2,3));
      UPDATE ejemplo.fm_sellout_coverage_v3 SET lo='2025-01-01',hi='2026-01-31'`);
    }
-   for(const parte of ["resumen","detalle"]){
+   for(const parte of ["resumen","detalle","productos"]){
    const req={context:{role:"superadministrador",client:{slug:"test",schema:"ejemplo"},allowedPharmacyIds:[1,2]},
     query:{refrescar:cached?"1":"0",desde:period[0],hasta:period[1],base:"2025-01-01",end:"2025-01-31",parte}};
    let rows;
    await handler(req,{set(){return this},status(){return this},json(value){rows=value}});
    assert.ok(Array.isArray(rows),JSON.stringify(rows));
+   if(parte==="productos"){
+    assert.ok(rows.every(r=>!r.mon&&r.p!==1));
+    for(const key of ["brand","lab","product"]){
+     const r=rows.find(r=>r.p===0&&r[key]);
+     assert.deepEqual([r.gross,r.net,r.farmatic,r.units],[20,17,9,2]);
+    }
+    continue;
+   }
    const current=rows.find(r=>r.p===0&&r.mon);
    assert.deepEqual([current.gross,current.net,current.farmatic,current.units],[20,17,9,2]);
    assert.equal(rows.find(r=>r.p===1&&r.mon).gross,7);

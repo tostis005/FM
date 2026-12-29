@@ -52,5 +52,12 @@ try{
  await page.setViewportSize({width:390,height:844});
  assert.equal(await tables.count(),3);
  assert.equal(calls,before);
+ await page.locator('select:has(option[value="full"])').selectOption("custom");
+ await page.locator(".fm-sell-out input[type=date]").last().fill("2025-07-01");
+ await page.locator(".fm-sell-out input[type=date]").nth(-2).fill("2025-01-01");
+ await page.waitForFunction(()=>document.body.innerText.includes("01/07/2025"));
+ await page.locator(".fm-so-rank-row").first().waitFor();
+ assert.equal(parts.filter(v=>v==="productos").length,1);
+ assert.ok(parts.filter(v=>v==="resumen").length>1);
  console.log("Sell Out OK · tres tablas, CSV y desglose sin consultas adicionales");
 }finally{await browser.close()}

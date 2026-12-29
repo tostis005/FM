@@ -115,6 +115,7 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
  const [metric,selectMetric]=useState("gross"),[preferredMode,view]=useState("mon"),[bySite,split]=useState(false);
  const [search,find]=useState(""),[limit,more]=useState(10);
  const [detailStatus,detail]=useState(""),[detailError,detailFail]=useState("");
+ const lastPanel=React.useRef(null);
  const [refreshKey,force]=useState("");
  const labs=useLaboratoryOptions(clientSlug,form.pharmacyIds,refreshKey);
  const items=labs.data?.items||[];
@@ -155,8 +156,15 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
    try{
     let data;
     if(!filtered){
-     const products=loadSellOut({...query,parte:"productos",compacto:"1",base:query.desde,end:query.hasta},request,()=>{},null,366)
-      .then(rows=>({rows}),error=>({error}));
+     // Cambiar la referencia sólo afecta al resumen mensual.
+     const key=JSON.stringify([clientSlug,query.desde,query.hasta,query.farmacias,refreshKey,locations.map(x=>x.id)]);
+     const previous=lastPanel.current;
+     const products=previous?.key===key&&previous.until>Date.now()?Promise.resolve(previous):loadSellOut({...query,parte:"productos",compacto:"1",base:query.desde,end:query.hasta},request,()=>{},null,366)
+      .then(rows=>{
+       const panel={key,rows,until:Date.now()+90000};
+       if(!ctrl.signal.aborted)lastPanel.current=panel;
+       return panel;
+      },error=>({error}));
      const summary=await loadSellOut({...query,parte:"resumen"},request,update,preview,366);
      ctrl.signal.throwIfAborted();
      save(summary);stamp(new Date());ready=true;
@@ -178,7 +186,7 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
   return ()=>{clearTimeout(timer);ctrl.abort()};
  },[clientSlug,query,invalid,refreshKey]);
  const visiblePreview=preview.filter(r=>!r.closure||metric==="net");
- const series=(rows||[]).filter(r=>r.mon),current=series.filter(r=>!r.p),previous=series.filter(r=>r.p);
+ const series=useMemo(()=>(rows||[]).filter(r=>r.mon),[rows]),current=series.filter(r=>!r.p),previous=series.filter(r=>r.p);
  const sites=distinct(series.map(r=>r.site));
  const group=r=>bySite?point(r.site):["ALMACEN","WAO"].includes(r.site)?"Online · WAO":"Farmacias";
  const groups=distinct(series.map(group)).map(name=>({name,value:sum(current.filter(r=>group(r)===name),metric)}));
@@ -189,7 +197,7 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
   Actual:now[i]?sum(current.filter(r=>r.mon===now[i]),metric):null,
   Referencia:then[i]?sum(previous.filter(r=>r.mon===then[i]),metric):null
  }));
- const dimensions=(rows||[]).filter(r=>r[mode]&&r.p!=null);
+ const dimensions=useMemo(()=>mode==="mon"?series:(rows||[]).filter(r=>r[mode]&&r.p!=null),[rows,series,mode]);
  const keys=mode==="mon"?now:distinct(dimensions.map(r=>r[mode]));
  function matrix(metric){return [["Punto de venta","Total","Referencia","Diferencia","Variación",...(mode==="mon"?keys.map(monthLabel):keys)],
  ...sites.map(site=>{

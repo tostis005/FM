@@ -10,7 +10,7 @@ import {buildSalesTotalsSql} from "./salesTotals.js";
 import {buildSalesTicketHeatmapSQL} from "./salesOverview.js";
 import {buildSalesSummarySql} from "./salesSummary.js";
 import {buildSalesDetailSQL} from "./salesDetail.js";
-import {setupSalesLaboratories,startSellOutHistory} from "./salesLaboratories.js";
+import {setupSalesLaboratories,startSellOutHistory,sellOutSegments} from "./salesLaboratories.js";
 
 // Base vacía y desechable exclusivamente. Nunca conectar al ERP.
 test("PVP en vistas, cierres, tickets, detalle y Sell Out", {skip:!process.env.PVP_TEST_DB_URL},async()=>{
@@ -113,7 +113,7 @@ test("PVP en vistas, cierres, tickets, detalle y Sell Out", {skip:!process.env.P
   assert.equal(product.margin,5);
   let handler;
   setupSalesLaboratories({get(path,...handlers){if(path.endsWith("/sell-out"))handler=handlers.at(-1)}},db,{requireTenantModule:()=>[]});
-  for(const cached of [false,true]){
+  for(const cached of [false,true,"recent"]){
    if(cached){
     await startSellOutHistory(db,async()=>[{slug:"test",schema:"ejemplo",farms:[{id:1},{id:2}]}],{once:true});
     // El intervalo de prueba fijo debe poder leerse en caché aunque cambie el reloj.
@@ -124,9 +124,15 @@ test("PVP en vistas, cierres, tickets, detalle y Sell Out", {skip:!process.env.P
      FROM ejemplo.fm_ventas_analitica GROUP BY GROUPING SETS ((2,3,4),(2,3));
      UPDATE ejemplo.fm_sellout_coverage_v3 SET lo='2025-01-01',hi='2026-01-31'`);
    }
+   if(cached==="recent"){
+    await run(`TRUNCATE ejemplo.fm_sellout_recent_rows_v1,ejemplo.fm_sellout_recent_v1;
+     INSERT INTO ejemplo.fm_sellout_recent_rows_v1 SELECT h.*,'2026-01-01','2026-01-20'
+      FROM ejemplo.fm_sellout_history_v3 h WHERE mon='2026-01';
+     INSERT INTO ejemplo.fm_sellout_recent_v1 VALUES('test',ARRAY['AA','BB'],'2026-01-01','2026-01-20',now())`);
+   }
    for(const parte of ["resumen","detalle","productos"]){
    const req={context:{role:"superadministrador",client:{slug:"test",schema:"ejemplo"},allowedPharmacyIds:[1,2]},
-    query:{refrescar:cached?undefined:"1",desde:period[0],hasta:period[1],base:"2025-01-01",end:"2025-01-31",parte}};
+    query:{refrescar:cached?undefined:"1",desde:period[0],hasta:cached==="recent"?"2026-01-21":period[1],base:"2025-01-01",end:"2025-01-31",parte}};
    let rows;
    await handler(req,{set(){return this},status(){return this},json(value){rows=value}});
    assert.ok(Array.isArray(rows),JSON.stringify(rows));
@@ -151,4 +157,14 @@ test("PVP en vistas, cierres, tickets, detalle y Sell Out", {skip:!process.env.P
    }
   }
  }finally{await db.end()}
+});
+
+test("Sell Out separa meses, días cerrados y hoy sin duplicar los límites",()=>{
+ const history={lo:"2025-01-01",hi:"2026-11-30"},recent={lo:"2026-12-01",hi:"2026-12-28"};
+ assert.deepEqual(sellOutSegments("2026-01-01","2026-12-29",history,recent),[
+  {from:"2026-01-01",to:"2026-11-30",cached:true},
+  {from:"2026-12-01",to:"2026-12-28",recent:true},
+  {from:"2026-12-29",to:"2026-12-29"}]);
+ for(const [from,to] of [["2026-12-01","2026-12-15"],["2026-12-02","2026-12-29"]])
+  assert.deepEqual(sellOutSegments(from,to,history,recent),[{from,to}]);
 });

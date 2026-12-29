@@ -77,7 +77,7 @@ try{
  const reduction=Math.round(100*(1-Buffer.byteLength(JSON.stringify(compact.data))/Buffer.byteLength(JSON.stringify(fast.data))));
  if(products(compact.data).size!==items.size)process.exitCode=1;
  let legacy,match=null;
- try{legacy=await list("detalle")}catch{console.warn("FM_PRODUCTS legacy unavailable")}
+ try{legacy=await call("ventas/sell-out",{...query,parte:"detalle",refrescar:"1"})}catch{console.warn("FM_PRODUCTS legacy unavailable")}
  if(legacy){
   const old=products(legacy.data);
   match=items.size===old.size&&[...items].every(([key,r])=>old.has(key)&&

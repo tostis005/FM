@@ -518,8 +518,19 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
     const param="$"+values.push(JSON.stringify([...pairs.values()]));
     scopedSales="(SELECT m.* FROM sales m JOIN jsonb_to_recordset("+param+"::jsonb) AS x(site text,sku text) USING(site,sku))";
    }
-   const scans=(p,from,to)=>sellOutSegments(from,to,coverage).map(part=>{
+   const recentTable=s.schema+".fm_sellout_recent_v1";
+   let recent;
+   if(!s.refresh&&(await pool.query("SELECT to_regclass($1) IS NOT NULL ok",[recentTable])).rows[0].ok){
+    recent=(await pool.query(`SELECT lo::text,hi::text,built::text FROM ${recentTable}
+     WHERE tenant=$1 AND codes @> $2::text[] AND built>now()-interval '90 minutes'
+     ORDER BY hi DESC LIMIT 1`,[s.tenant,codes])).rows[0];
+   }
+   const scans=(p,from,to)=>sellOutSegments(from,to,coverage,recent).map(part=>{
+
     const lo="$"+values.push(part.from),hi="$"+values.push(part.to);
+    if(part.recent)return `SELECT ${p} AS p,site,mon,sku,units,net,gross,farmatic,missing,missing_net,cost
+     FROM ${s.schema}.fm_sellout_recent_rows_v1 WHERE tenant=$1 AND site=ANY($9::text[])
+      AND is_total=${summary?"true":"false"} AND lo=${lo}::date AND hi=${hi}::date`;
     if(!part.cached)return movement(p,lo,hi);
     return `SELECT ${p} AS p,site,mon,sku,units,net,gross,farmatic,missing,missing_net,cost FROM ${s.schema}.fm_sellout_history_v3
      WHERE tenant=$1 AND site=ANY($9::text[]) AND is_total=${summary?"true":"false"}
@@ -569,7 +580,7 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
   FROM detail d GROUP BY d.brand,d.lab`;
 
    const cache=summary?summaries:details;
-   const key=JSON.stringify([scopeKey(s),panel,catalog,...values]);
+   const key=JSON.stringify([scopeKey(s),panel,catalog,recent?.built,...values]);
    const rows=await cache(key,async()=>{
     const conn=await pool.connect();
     try{
@@ -631,6 +642,32 @@ function sellOutSource(s,summary){
 
 }
 
+function rollupSQL(schema,table,recent){
+ const {movement,exclusions}=sellOutSource({schema},false);
+ return (exclusions+`, moves AS (${movement(0,"$3","$4")})
+  INSERT INTO ${table}
+  SELECT $1,site,mon,sku,sum(units),sum(net),sum(gross),sum(farmatic),bool_or(missing),bool_or(missing_net),
+   sum(cost),grouping(sku)=1${recent?",$3::date,$4::date":""}
+  FROM moves GROUP BY GROUPING SETS ((site,mon,sku),(site,mon))`).replaceAll("$9","$5");
+}
+
+// Mantener los cierres del mes abierto separados del histórico. Publicar datos y
+// cobertura juntos y conservar el corte anterior para consultas en curso.
+async function refreshRecent(db,schema,tenant,ids,codes,history){
+ const table=schema+".fm_sellout_recent_rows_v1",meta=schema+".fm_sellout_recent_v1";
+ await db.query(`CREATE UNLOGGED TABLE IF NOT EXISTS ${table}(LIKE ${history},lo date,hi date);
+  CREATE UNLOGGED TABLE IF NOT EXISTS ${meta}(tenant text,codes text[],lo date,hi date,built timestamptz,PRIMARY KEY(tenant,lo,hi))`);
+ const {rows:[range]}=await db.query(`WITH d AS (SELECT (now() AT TIME ZONE 'Europe/Madrid')::date today)
+  SELECT date_trunc('month',today)::date::text lo,(today-1)::text hi,
+   EXISTS(SELECT 1 FROM ${meta} WHERE tenant=$1 AND codes=$2 AND hi=today-1 AND built>now()-interval '50 minutes') fresh FROM d`,[tenant,codes]);
+ if(range.fresh||range.lo>range.hi)return;
+ for(const name of [table,meta])await db.query("DELETE FROM "+name+" WHERE tenant=$1 AND (hi=$2::date OR hi<$2::date-1)",[tenant,range.hi]);
+ await db.query({text:rollupSQL(schema,table,true),values:[tenant,ids,range.lo,range.hi,codes],query_timeout:120000});
+ await db.query(`INSERT INTO ${meta} VALUES($1,$2,$3,$4,clock_timestamp())`,[tenant,codes,range.lo,range.hi]);
+ await db.query("CREATE INDEX IF NOT EXISTS fm_sellout_recent_totals ON "+table+" (tenant,hi,site) WHERE is_total");
+ await db.query("ANALYZE "+table);
+}
+
 // Two years of closed months. Amounts remain numeric until the final report.
 // A single transaction publishes detail, monthly totals and coverage together.
 export function startSellOutHistory(pool,sourceScopes,{once=false}={}){
@@ -669,18 +706,19 @@ export function startSellOutHistory(pool,sourceScopes,{once=false}={}){
        tenant text,site text,mon text,sku text,units numeric,net numeric,gross numeric,farmatic numeric,missing boolean,missing_net boolean,cost numeric,is_total boolean);
       CREATE UNLOGGED TABLE IF NOT EXISTS ${meta}(
        tenant text PRIMARY KEY,codes text[],lo date,hi date,built timestamptz)`);
+     await db.query("SAVEPOINT recent_refresh");
+     try{await refreshRecent(db,schema,tenant,ids,codes,history)}
+     catch(e){
+      await db.query("ROLLBACK TO SAVEPOINT recent_refresh");
+      if(once)throw e;
+      console.warn("SO_RECENT",e.code);
+     }
      const {rows:[range]}=await db.query(`WITH d AS (SELECT date_trunc('month',now() AT TIME ZONE 'Europe/Madrid')::date m)
       SELECT (m-interval '24 months')::date::text lo,(m-1)::text hi,
       EXISTS(SELECT 1 FROM ${meta} WHERE tenant=$1 AND codes=$2::text[] AND hi=m-1 AND built>now()-interval '24 hours') fresh FROM d`,[tenant,codes]);
      if(range.fresh){await db.query("COMMIT");continue}
-     const {movement,exclusions}=sellOutSource({schema},false);
      await db.query("DELETE FROM "+history+" WHERE tenant=$1",[tenant]);
-     // Reuse the report SQL with a single contiguous date range.
-     const text=(exclusions+`, moves AS (${movement(0,"$3","$4")})
-      INSERT INTO ${history}
-      SELECT $1,site,mon,sku,sum(units),sum(net),sum(gross),sum(farmatic),bool_or(missing),bool_or(missing_net),sum(cost),grouping(sku)=1
-      FROM moves GROUP BY GROUPING SETS ((site,mon,sku),(site,mon))`).replaceAll("$9","$5");
-     await db.query({text,values:[tenant,ids,range.lo,range.hi,codes],query_timeout:485000});
+     await db.query({text:rollupSQL(schema,history,false),values:[tenant,ids,range.lo,range.hi,codes],query_timeout:485000});
      await db.query("CREATE INDEX IF NOT EXISTS fm_sellout_totals_v3 ON "+history+" (tenant,mon,site) WHERE is_total");
      await db.query(`INSERT INTO ${meta} VALUES($1,$2,$3,$4,clock_timestamp())
       ON CONFLICT(tenant) DO UPDATE SET codes=excluded.codes,lo=excluded.lo,hi=excluded.hi,built=excluded.built`,[tenant,codes,range.lo,range.hi]);
@@ -696,7 +734,17 @@ export function startSellOutHistory(pool,sourceScopes,{once=false}={}){
  setInterval(rebuild,3600000).unref();
 }
 
-export function sellOutSegments(from,to,coverage){
+export function sellOutSegments(from,to,coverage,recent){
+ return monthlySegments(from,to,coverage).flatMap(part=>{
+  if(!recent||part.cached||part.from>recent.lo||part.to<recent.hi)return [part];
+  const shift=(d,n)=>new Date(Date.parse(d)+n*86400000).toISOString().slice(0,10);
+  return [...(part.from<recent.lo?[{from:part.from,to:shift(recent.lo,-1)}]:[]),
+   {from:recent.lo,to:recent.hi,recent:true},
+   ...(part.to>recent.hi?[{from:shift(recent.hi,1),to:part.to}]:[])];
+ });
+}
+
+function monthlySegments(from,to,coverage){
  if(!coverage)return [{from,to}];
  const iso=t=>new Date(t).toISOString().slice(0,10);
  const first=new Date(from);

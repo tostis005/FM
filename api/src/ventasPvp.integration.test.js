@@ -39,6 +39,8 @@ test("PVP en vistas, cierres, tickets, detalle y Sell Out", {skip:!process.env.P
            ('AA','erp','1','3','p',-1,10,-5,-1,'importe',0,false,2),
            ('AA','erp','1','4','p',1,10,5,1,'importe',0,true,2),
            ('BB','erp','1','1','p',1,7,3,null,null,null,false,1)`);
+  const [pending]=await run("SELECT sum(importe) old,sum(pvp_con_descuento) discounted,sum(pvp_sin_descuento) gross FROM ejemplo.fm_ventas_analitica WHERE farmacia_codigo='AA'");
+  assert.deepEqual([+pending.old,+pending.discounted,+pending.gross],[9,17,20]);
   await run("UPDATE ejemplo.fm_ventas_lineas SET descuento_operacion=3 WHERE farmacia_codigo='AA' AND linea_id IN ('1','2')");
   await assert.rejects(migrate("081_ventas_pvp"),/sin conciliar/);
   await run("UPDATE ejemplo.fm_ventas_lineas SET descuento_operacion=CASE WHEN linea_id='1' THEN 2 ELSE 1 END WHERE farmacia_codigo='AA' AND linea_id IN ('1','2')");
@@ -72,7 +74,7 @@ test("PVP en vistas, cierres, tickets, detalle y Sell Out", {skip:!process.env.P
     await run(`TRUNCATE ejemplo.fm_sellout_history_v2;
      INSERT INTO ejemplo.fm_sellout_history_v2
      SELECT 'test',farmacia_codigo,to_char(fecha,'YYYY-MM'),articulo_id,sum(unidades),
-       sum(importe),sum(pvp_sin_descuento),sum(neto_farmatic),false,0,grouping(articulo_id)=1
+       sum(importe),sum(pvp_sin_descuento),sum(neto_farmatic),false,false,0,grouping(articulo_id)=1
      FROM ejemplo.fm_ventas_analitica GROUP BY GROUPING SETS ((2,3,4),(2,3));
      UPDATE ejemplo.fm_sellout_coverage_v2 SET lo='2025-01-01',hi='2026-01-31'`);
    }

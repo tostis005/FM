@@ -4,6 +4,7 @@ import helmet from "helmet";
 import pg from "pg";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { readFile } from "node:fs/promises";
+import {configureSalesBasis} from "./salesAmounts.js";
 import {needsStartupMigrations} from "./startupDatabase.js";
 import { setupAccess } from "./accesos.js";
 import { setupTenant } from "./tenant.js";
@@ -481,8 +482,20 @@ try {
   } else {
     console.info("Base de datos inicializada: omitiendo DDL histórico al arrancar la API.");
   }
+  const prepared=await pool.query("SELECT to_regprocedure('farmetrica.instalar_vista_importes(text)') IS NOT NULL AS ready");
+  if(!prepared.rows[0]?.ready){
+    const sql=await readFile(new URL("./migrations/080_ventas_origen.sql",import.meta.url),"utf8");
+    for(let attempt=0;;attempt++){
+      try{await pool.query(sql);break}
+      catch(e){
+        if(!["55P03","40P01"].includes(e.code)||attempt>=3)throw e;
+        await new Promise(resolve=>setTimeout(resolve,1000));
+      }
+    }
+  }
   const pvp=await pool.query("SELECT to_regnamespace('fm_cierres_antes_pvp') IS NOT NULL AND to_regprocedure('farmetrica.activar_vista_pvp(text)') IS NOT NULL AS ready");
-  if(!pvp.rows[0]?.ready)throw Error("Antes de iniciar esta versión aplica 080, valida el histórico y activa 081 (docs/ventas-pvp.md).");
+  app.locals.salesPvp=pvp.rows[0]?.ready===true;
+  configureSalesBasis(app.locals.salesPvp);
   // Migración pequeña e independiente de las tablas de ventas.
   const claimsTable=await pool.query("SELECT to_regclass('farmetrica.abonos_laboratorio') IS NOT NULL AS ready");
   if(!claimsTable.rows[0]?.ready)await pool.query(await readFile(new URL("./migrations/077_abonos_laboratorio.sql",import.meta.url),"utf8"));

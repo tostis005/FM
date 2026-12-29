@@ -66,11 +66,11 @@ const META={
    ["receipts","Recepciones",r=>UNITS(r.receipts)]
   ]},
  "ventas-tickets":{title:"Tickets de venta",desc:"Tickets procedentes de los documentos completos.",
-  note:"Las ventas y el ticket medio se calculan a PVP con descuento.",
+  note:"El ticket medio utiliza el mismo criterio de importe que las ventas.",
   cols:[
    ["ticket","Ticket",r=>TXT(r.ticket)],["at","Fecha",r=>DATE(r.at)],
    ["pharmacy","Farmacia",r=>TXT(r.pharmacyName)],["lines","Líneas",r=>UNITS(r.lines)],
-   ["units","Unidades",r=>UNITS(r.units)],["amount","PVP con descuento",r=>EUR(r.amount)],
+   ["units","Unidades",r=>UNITS(r.units)],["amount","Ventas",r=>EUR(r.amount)],
    ["seller","Vendedor",r=>TXT(r.sellerName||r.sellerId)] ]},
  "compras-recepciones":{title:"Recepciones completas",
   desc:"Albaranes y recepciones obtenidos de sus cabeceras y líneas documentales.",
@@ -134,7 +134,7 @@ function Metrics({section,data,pharmacies}){
  const cards={
   "productos":[["Referencias encontradas",UNITS(n)],["Farmacias seleccionadas",UNITS(pharmacies.length)]],
   "stock-historico":[["Días con movimientos",UNITS(n)],["Unidades vendidas netas",UNITS(s.value)],["Unidades recibidas netas",UNITS(s.units)],["Variación documental",UNITS(s.other)]],
-  "ventas-tickets":[["Tickets",UNITS(n)],["PVP con descuento",EUR(s.value)],["Ticket medio",n&&s.value!=null?EUR(s.value/n):"—"],["Unidades",UNITS(s.units)]],
+  "ventas-tickets":[["Tickets",UNITS(n)],["Ventas",EUR(s.value)],["Ticket medio",n&&s.value!=null?EUR(s.value/n):"—"],["Unidades",UNITS(s.units)]],
   "compras-recepciones":[["Recepciones",UNITS(n)],["Compras netas",EUR(s.value)],["Unidades netas",UNITS(s.units)],["Líneas",UNITS(s.other)]],
   "ventas-devoluciones":[["Movimientos",UNITS(n)],["Importes devueltos",EUR(s.value)],["Unidades devueltas",UNITS(s.units)],["Anulaciones",UNITS(s.other)]],
   "compras-devoluciones":[["Líneas devueltas",UNITS(n)],["Importe devuelto",EUR(s.value)],["Unidades devueltas",UNITS(s.units)]],
@@ -317,7 +317,7 @@ export default function PantallasReales({section,pharmacies=[],clientSlug="amped
         <SortableDataTable
          label="líneas del ticket"
          tableClass="fm-real-screen-table"
-         headers={["Línea","CN · Artículo","Unidades","Precio unidad","Descuento aplicado","Tipo descuento","PVP con descuento","Coste histórico"]}
+         headers={["Línea","CN · Artículo","Unidades","Precio unidad","Descuento aplicado","Tipo descuento","Ventas","Coste histórico"]}
          rows={ticketDetail.lines.map(line=>[
           TXT(line.lineId),
           <ArticleIdentification cn={line.cn} name={line.articleName} sourceId={line.articleId}/>,

@@ -1509,6 +1509,8 @@ function App(){
        <button type="button" className="icon-btn" title="Cerrar sesión" aria-label="Cerrar sesión" onClick={signOut}><LogOut size={18}/></button></div>
    </header>
    <main className="main-content"><ExportScope.Provider value={exportScope}>
+    {tenantContext&&page!=="ventas-sell-out"&&(/^(ventas|dashboard|genericos|ahorro)/.test(page))&&
+     <div className="fm-inline-status" role="note">{tenantContext.salesPvp?"Ventas a PVP con descuento":"Ventas en neto Farmatic hasta completar la conciliación histórica de PVP."}</div>}
    <PharmacyPresentationProvider pharmacies={pharmacies}>
    <div className="fm-report-nav"><AppBreadcrumbs items={breadcrumbs} onNavigate={nav}/><ReportExport key={page} kind="page" name={title}/></div>
    <SectionTabs page={page} canNavigate={canAccessPage} navigate={nav}/>

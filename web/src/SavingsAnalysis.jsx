@@ -61,7 +61,7 @@ export default function SavingsAnalysis({clientSlug,period,pharmacyIds=[]}){
   {!inRange&&<p role="alert">Selecciona un período válido, máximo 367 días.</p>}
   {error&&<p role="alert" className="fm-insight-status">{error}</p>}
   {summary&&<div className="kpi-grid small-kpis">
-   <div className="card"><span>PVP con descuento</span><strong>{euro(summary.sales.amount)}</strong></div>
+   <div className="card"><span>Ventas</span><strong>{euro(summary.sales.amount)}</strong></div>
    <div className="card"><span>Compras netas</span><strong>{euro(summary.purchases.amount)}</strong></div>
    <div className="card"><span>Stock valorado</span><strong>{euro(summary.stock.amount)}</strong><small>{summary.stock.pricedReferences}/{summary.stock.references} referencias valoradas</small></div>
    <div className="card"><span>Diferencial de precios contrastado</span><strong>{euro(priced)}</strong><small>Histórico; no ahorro realizado</small></div>

@@ -172,7 +172,7 @@ export function setupTenant(app,pool,{requireUser,requireSuperadmin,
     const clients=isSuper(req.user)?rows:rows.filter(c=>req.user.tenants.some(t=>t.slug===c.slug&&t.active));
     const ctx=req.context;
     res.json({user:{email:req.user.email,name:req.user.name,role:req.user.role},
-      clients,client:ctx.client,role:ctx.role,modules:ctx.modules,sections:ctx.sections,auditAccess:ctx.auditAccess,
+      salesPvp:app.locals?.salesPvp===true,clients,client:ctx.client,role:ctx.role,modules:ctx.modules,sections:ctx.sections,auditAccess:ctx.auditAccess,
       profile:{id:ctx.profileId,name:ctx.profileName,permissions:ctx.profilePermissions},
       pharmacies:ctx.pharmacies,establishments:ctx.establishments,
       warehouses:ctx.warehouses});

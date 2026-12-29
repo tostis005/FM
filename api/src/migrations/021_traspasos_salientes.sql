@@ -26,8 +26,8 @@ BEGIN
   OR to_regclass(format('%I.fm_ventas_lineas',p_esquema)) IS NULL
  THEN RAISE EXCEPTION 'Esquema de ventas no autorizado o incompleto'; END IF;
  q:=format('%I',p_esquema);
- IF to_regprocedure('farmetrica.activar_vista_pvp(text)') IS NOT NULL THEN
-  PERFORM farmetrica.activar_vista_pvp(p_esquema);
+ IF to_regprocedure('farmetrica.instalar_vista_importes(text)') IS NOT NULL THEN
+  PERFORM farmetrica.instalar_vista_importes(p_esquema);
   RETURN;
  END IF;
  -- Vistas, no tablas: nunca eliminar o modificar ventas de Farmatic.

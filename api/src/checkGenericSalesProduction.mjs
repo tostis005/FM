@@ -22,6 +22,25 @@ try{
   if(res.code!==200)throw Error("HTTP "+res.code);
   return res.data;
  };
+ // El diagnóstico público solo comunica coincidencias, nunca cifras ni tickets.
+ stage="salesBasis";
+ const {rows:[control]}=await pool.query(`SELECT count(*)=25067 AS lines,
+   sum(unidades)=25056 AS units,round(sum(neto_farmatic),2)=231079.01 AS original,
+   count(importe_bruto)=count(*) AND round(sum(importe_bruto),2)=236524.59 AS source_gross,
+   round(sum(descuentos),2)=5445.58 AS discounts,
+   count(pvp_sin_descuento)=count(*) AND round(sum(pvp_sin_descuento),2)=349943.90 AS retail,
+   count(pvp_con_descuento)=count(*) AND round(sum(pvp_con_descuento),2)=344498.32 AS discounted,
+   round(sum(importe),2)=344498.32 AS dashboard_basis
+   FROM "${tenant.schema}".fm_ventas_analitica
+   WHERE farmacia_codigo='ABA' AND fecha>=date '2026-01-01' AND fecha<date '2026-02-01'`);
+ console.log("FM_PVP_CONTROL",JSON.stringify(control));
+ const {rows:[site]}=await pool.query("SELECT id FROM farmetrica.farmacias WHERE cliente_slug='ampedia' AND codigo_origen='ABA' AND activo");
+ if(site){
+  const report=await call("/api/analytics/ventas/sell-out",{farmacias:String(site.id),desde:"2026-01-01",hasta:"2026-01-31",base:"2025-01-01",end:"2025-01-31",parte:"resumen"});
+  const current=report.filter(r=>r.p===0&&r.mon);
+  const equals=(key,cents)=>current.length>0&&current.every(r=>Number.isFinite(r[key]))&&Math.round(current.reduce((v,r)=>v+r[key],0)*100)===cents;
+  console.log("FM_PVP_REPORT",JSON.stringify({retail:equals("gross",34994390),discounted:equals("net",34449832),original:equals("farmatic",23107901)}));
+ }
  // Exercise the same handler and SQL as the report. Never print rows or amounts.
  stage="sellOut";
  const {rows:online}=await pool.query("SELECT id FROM farmetrica.farmacias WHERE cliente_slug='ampedia' AND activo AND tipo_establecimiento='almacen' AND upper(btrim(codigo_origen))='ALMACEN'");
@@ -45,7 +64,7 @@ try{
  stage="preview";
  const preview=await call("/api/analytics/ventas/sell-out",{...annual,parte:"cierres"});
  console.log("SO_CLOSED",output.preview.ms,preview.length);
- const coverage='"'+tenant.schema+'".fm_sellout_coverage_v1';
+ const coverage='"'+tenant.schema+'".fm_sellout_coverage_v2';
  const hasHistory=async()=>Boolean((await pool.query("SELECT to_regclass($1) IS NOT NULL ok",[coverage])).rows[0].ok);
  for(let i=0;i<8&&!await hasHistory();i++)await new Promise(resolve=>setTimeout(resolve,4000));
  const ready=await hasHistory()&&Boolean((await pool.query("SELECT 1 FROM "+coverage+" WHERE tenant=$1 AND built>now()-interval '36 hours'",[context.client.slug])).rowCount);

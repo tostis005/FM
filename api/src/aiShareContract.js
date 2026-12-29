@@ -12,7 +12,7 @@ const STRUCTURE={
    {nombre:"farmacia_codigo",tipo:"texto",rol:"asignación a farmacia autorizada"},
    {nombre:"vendedor_id",tipo:"texto",rol:"identificador local de vendedor, no global"},
    {nombre:"articulo_id",tipo:"texto",rol:"identificador ERP de producto"},
-   {nombre:"importe",tipo:"importe",rol:"ventas a PVP con descuento"},
+   {nombre:"importe",tipo:"importe",rol:"ventas según el criterio activo del informe"},
    {nombre:"unidades",tipo:"número",rol:"unidades netas vendidas"}],
   relaciones:[
    "t.farmacia_codigo → farmetrica.farmacias.codigo_origen, con normalización de códigos de la farmacia/cliente",

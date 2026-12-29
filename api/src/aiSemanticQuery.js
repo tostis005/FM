@@ -13,7 +13,7 @@ const DIMENSIONS={
  stock:{farmacia:"farmacia",producto:"producto",codigo_nacional:"codigo_nacional",familia:"familia"}
 };
 const METRICS={
- ventas:{importe:"Ventas a PVP con descuento (€)",unidades:"Unidades vendidas",
+ ventas:{importe:"Ventas según el criterio activo del informe (€)",unidades:"Unidades vendidas",
   precio_medio:"Precio medio realizado por unidad vendida (ventas / unidades; no tarifa vigente)",movimientos:"Líneas de venta",
   margen_estimado:"Importe neto menos unidades por coste PMC actual; NO beneficio contable",
   margen_estimado_pct:"Porcentaje estimado sobre ventas con PMC disponible: suma(margen estimado)/suma(ventas cubiertas)*100; no es margen neto contable",

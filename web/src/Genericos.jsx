@@ -350,14 +350,14 @@ export default function Genericos({clientSlug="ampedia",pharmacies=[],demo=false
   <div className="fm-generic-metrics">
    <Metric label="Conjuntos genéricos" loading={loading} value={number(totals.count)} caption=""/>
    <Metric label="Unidades vendidas" loading={dataPending} value={quantity(totals.units)} caption=""/>
-   <Metric label="PVP con descuento" loading={dataPending} value={money(totals.revenue)} caption=""/>
+   <Metric label="Ventas" loading={dataPending} value={money(totals.revenue)} caption=""/>
    <Metric label="Compras registradas" loading={dataPending} value={money(totals.spend)} caption=""/>
    <Metric label="Ahorro potencial (en comparador)" loading={dataPending} value={data?.summary?.savings==null?"—":money(data.summary.savings)} caption=""/>
   </div>
   {data&&!data.version&&!loading&&<div className="card fm-generic-empty"><Package size={25}/>
     <h2>Pendiente de cargar el Nomenclátor</h2><p>La importación mensual del ZIP oficial incorporará las correspondencias CN → DCPF. No se muestran equivalencias inventadas mientras el catálogo no esté disponible.</p></div>}
   <div className="fm-generic-panels">
-   <section className="card fm-generic-chart" aria-busy={dataPending}><ReportExport name="Ventas por conjunto" disabled={dataPending||!top.length} data={()=>[["Conjunto","PVP con descuento"],...top.map(r=>[r.name,r.revenue])]}/>
+   <section className="card fm-generic-chart" aria-busy={dataPending}><ReportExport name="Ventas por conjunto" disabled={dataPending||!top.length} data={()=>[["Conjunto","Ventas"],...top.map(r=>[r.name,r.revenue])]}/>
     <div className="section-heading"><h2>Conjuntos con mayor venta</h2></div>
     {dataPending?<LoadingPanel kind="chart" label="Calculando ventas por conjunto…"/>:
      !salesEnabled?<div className="fm-generic-empty-text">Ventas todavía no conectadas.</div>:
@@ -368,8 +368,8 @@ export default function Genericos({clientSlug="ampedia",pharmacies=[],demo=false
        <XAxis type="number" fontSize={10} tickLine={false} axisLine={false}/>
        <YAxis dataKey="name" type="category" width={206} fontSize={10} tickLine={false}
          tickFormatter={value=>value.length>32?value.slice(0,32)+"…":value} axisLine={false}/>
-       <Tooltip formatter={v=>[money(v),"PVP con descuento"]} labelFormatter={(_,items)=>items?.[0]?.payload?.name||""}/>
-       <Bar dataKey="revenue" name="PVP con descuento" fill="#159c70" radius={[0,5,5,0]}/>
+       <Tooltip formatter={v=>[money(v),"Ventas"]} labelFormatter={(_,items)=>items?.[0]?.payload?.name||""}/>
+       <Bar dataKey="revenue" name="Ventas" fill="#159c70" radius={[0,5,5,0]}/>
       </BarChart>
      </ResponsiveContainer></div>}
    </section>

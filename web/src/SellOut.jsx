@@ -259,6 +259,7 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
  </ReportFilterBar>
  {invalid||error?<p className="fm-inline-status" role="alert">{invalid||error}</p>:!rows?<><LoadingPanel kind="chart" label={"Consultando ventas y compras…"+progress}/>
  {visiblePreview.length>0&&<MonthlyPreview rows={visiblePreview} metric={metric}/>}</>:!series.length?<p className="fm-inline-status">Sin movimientos en los períodos seleccionados.</p>:<>
+ {total==null&&metric==="net"&&<p role="status" className="fm-inline-status">Hay descuentos de operación pendientes de conciliar. El PVP con descuento está incompleto.</p>}
  <div className="fm-demo-kpis">{[amount,"units","cost"].map(k=>{
   const title=metrics[k];
   const a=sum(current,k),b=sum(previous,k);

@@ -122,7 +122,7 @@ function EstablishmentTotals({sites,report,purchases,direct}){
   render:row=><span className="td-number">{query.loading?<span role="status">Calculando…</span>:format(row[key])}</span>});
  const columns=[{key:"name",label:"Establecimiento",value:r=>r.name,filterMode:"multi",render:r=><strong>{r.name}</strong>},
   {key:"type",label:"Tipo",value:r=>r.type,filterMode:"multi"},
-  metric("revenue","PVP con descuento",money,report),metric("units","Unidades vendidas",units,report),
+  metric("revenue","Ventas",money,report),metric("units","Unidades vendidas",units,report),
   metric("purchaseAmount","Compras totales",money,purchases),metric("directAmount","Compras directas al laboratorio",money,direct)];
  return <section className="card fm-sl-products"><SalesCardHeading icon={BarChart3} title="Ventas y compras por establecimiento"/>
   <p className="fm-so-list-meta">Farmacias y almacenes seleccionados. El almacén utiliza exclusivamente su origen vigente.</p>

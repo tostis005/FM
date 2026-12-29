@@ -10,6 +10,7 @@ import {LoadingPanel,KpiValue} from "./LoadingState.jsx";
 import {TrendingUp,PieChart as PieIcon,Package,BarChart3,Search} from "lucide-react";
 import LaboratoryPicker from "./LaboratoryPicker.jsx";
 import {useLaboratoryOptions} from "./useLabQuery.js";
+import {euro,decimal,integer,percentage,dateES} from "./localeES.js";
 import ListTable from "./ListTable.jsx";
 import {searchText} from "./listLogic.js";
 import SalesCardHeading from "./SalesCardHeading.jsx";
@@ -20,8 +21,9 @@ import "./sellOut.css";
 import {loadSellOut} from "./sellOutPeriods.js";
 
 const metrics={net:"PVP con descuento",units:"Unidades",gross:"PVP sin descuento",cost:"Compras externas"};
-const fmt=(n,k)=>n==null?"—":n.toLocaleString("es-ES",k==="units"?{maximumFractionDigits:2}:{style:"currency",currency:"EUR"});
-const pct=n=>n==null?"—":n.toLocaleString("es-ES",{style:"percent",maximumFractionDigits:1});
+const fmt=(n,k)=>k==="units"?decimal(n):euro(n);
+const pct=n=>percentage(n==null?null:n*100);
+const exportTitle=(label,k)=>k==="units"?label:label+" (€)";
 const sum=(rows,k)=>rows.some(r=>r[k]==null)?null:rows.reduce((a,r)=>a+r[k],0);
 const diff=(a,b)=>a==null||b==null?null:Math.round((a-b)*100)/100;
 const growth=(a,b)=>b>0&&a!=null?pct(diff(a,b)/b):"—";
@@ -54,7 +56,8 @@ function breakdown(labels,metric){
  const columns=labels.map((label,i)=>i===0?
   {key:"site",label,filterMode:"multi",value:r=>r[0],render:r=><strong>{r[0]}</strong>}:
   {key:"value"+i,label,filterMode:"text",value:r=>r[i],filterText:r=>format(r,i),
-   exportValue:r=>i===4?format(r,i):r[i],
+   exportLabel:i===4?"Variación (%)":exportTitle(label,metric),
+   exportValue:r=>i===4&&r[i]!=null?Number((r[i]*100).toFixed(2)):r[i],
    render:r=><span className="td-number">{format(r,i)}</span>});
  return [columns[0],...columns.slice(5),...columns.slice(1,5)];
 }
@@ -216,7 +219,7 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
   onCustomFromChange={v=>dates(v,form.period==="custom"?form.customTo:period.to)}
   onCustomToChange={v=>dates(form.period==="custom"?form.customFrom:period.from,v)}/>
  <ReportFilterBar showPeriod={false} showPharmacies={false}>
-  <div className="fm-unified-filter"><span>Laboratorio</span>
+  <div className="fm-unified-filter" data-report-filter={form.lab.length?"Laboratorios: "+form.lab.map(key=>items.find(item=>item.key===key)?.name||"Laboratorio seleccionado").join(", "):"Todos los laboratorios"}><span>Laboratorio</span>
    <LaboratoryPicker laboratories={items.filter(item=>!form.lab.includes(item.key))}
     loading={labs.loading} selected="" showAllOnFocus emptySelectionAsPlaceholder
     placeholder={form.lab.length?"Añadir laboratorio…":"Buscar laboratorio…"}
@@ -229,7 +232,7 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
      onClick={()=>selectLabs(form.lab.filter(k=>k!==key))}>{name} ×</button>;
    })}</div>}
   </div>
-  {availableBrands&&<div className="fm-unified-filter"><span>Marca</span>
+  {availableBrands&&<div className="fm-unified-filter" data-report-filter={form.brand.length?"Marcas: "+form.brand.join(", "):"Todas las marcas"}><span>Marca</span>
    <MultiSelectFilter label="Marca" placeholder="Todas las marcas" options={brandOptions} value={form.brand} onChange={v=>change("brand",v)}/></div>}
   <label className="fm-unified-filter"><span>Comparar con</span>
    <select value={form.compare} onChange={e=>set({...form,compare:e.target.value,base,end})}>
@@ -249,9 +252,12 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
    <small className="fm-kpi-caption">{fmt(diff(a,b),k)} · {growth(a,b)} · Ref. {fmt(b,k)}</small>
   </button>})}</div>
  <div className="fm-so-overview">
- <div className="fm-so-list-meta"><span>Referencia del {base.split("-").reverse().join("/")} al {end.split("-").reverse().join("/")}</span><span>Compras sin traspasos internos</span></div>
+ <div className="fm-so-list-meta"><span>Referencia del {dateES(base)} al {dateES(end)}</span><span>Compras sin traspasos internos</span></div>
  <div className="fm-so-grid">
   <section className="card fm-so-family">
+   <ReportExport name={"Evolución mensual · "+metrics[metric]} disabled={!evolution.length}
+    data={()=>[["Mes actual",exportTitle("Actual",metric),"Mes de referencia",exportTitle("Referencia",metric)],
+     ...evolution.map((d,i)=>[now[i]??"",d.Actual,then[i]??"",d.Referencia])]}/>
    <SalesCardHeading icon={TrendingUp} title={"Evolución mensual · "+metrics[metric]}/>
    <ResponsiveContainer width="100%" height={290}>
     <BarChart data={evolution} margin={{top:12,right:12,left:0,bottom:4}}>
@@ -266,6 +272,9 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
    </ResponsiveContainer>
   </section>
   <section className="card fm-so-pharmacies">
+   <ReportExport name={"Distribución por "+(bySite?"punto de venta":"canal")+" · "+metrics[metric]} disabled={!groups.length}
+    data={()=>[[bySite?"Punto de venta":"Canal",exportTitle(metrics[metric],metric),"Peso (%)"],
+     ...groups.map(g=>[g.name,g.value,canPie?Number((100*g.value/total).toFixed(2)):null])]}/>
    <SalesCardHeading icon={PieIcon} title={"Distribución · "+metrics[metric]}/>
    <div className="fm-so-controls"><Segments label="Distribución" value={bySite} options={[[false,"Canales"],[true,"Puntos de venta"]]} onChange={split}/></div>
    {canPie&&<ResponsiveContainer width="100%" height={154}><PieChart>
@@ -286,28 +295,30 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
   </div>
   {mode==="mon"&&<div className="fm-so-list-meta">
    <span>{now.length===1?"El período seleccionado incluye un solo mes.":now.length+" meses · "+monthLabel(now[0])+" – "+monthLabel(now.at(-1))}</span>
-   <div className="fm-period-shortcuts">{[["12","Últimos 12 meses"],["last_year","Año pasado"],["this_year","Este año"]].map(([key,title])=>
-    <button type="button" className={"fm-period-shortcut "+(form.period===key?"is-selected":"")} key={key} onClick={()=>pickPeriod(key)}>{title}</button>)}</div>
+   <div className="fm-period-shortcuts" role="group" aria-label="Períodos del desglose">{[["12","Últimos 12 meses"],["last_year","Año pasado"],["this_year","Este año"]].map(([key,title])=>
+    <button type="button" aria-pressed={form.period===key} className={"fm-period-shortcut "+(form.period===key?"is-selected":"")} key={key} onClick={()=>pickPeriod(key)}>{title}</button>)}</div>
   </div>}
   {mode==="brand"&&(detailStatus||detailError)?<p className="fm-inline-status" role="status">{detailStatus||detailError}</p>:(allMetrics?["units","net","gross","cost"]:[metric]).map(k=>{
    const table=matrix(k);
    return <div key={mode+k} className="sell-matrix">
     <h3>{metrics[k]}</h3>
-    <ListTable rows={table.slice(1)} columns={breakdown(table[0],k)}
+    <ListTable showExport={false} rows={table.slice(1)} columns={breakdown(table[0],k)}
      rowKey={r=>r[0]} label={"puntos de venta · "+metrics[k]} tableClass="sell-breakdown" initialPageSize={25}
      summaryRow={totals} emptyText="No hay puntos de venta con estos filtros."/>
    </div>;
   })}
  </section>
  <section className="card fm-so-family">
+  <ReportExport name={"Productos · "+metrics[metric]} disabled={!!detailStatus||!!detailError||!ranked.length}
+   data={()=>[["CN","Producto",...Object.entries(metrics).map(([k,title])=>exportTitle(title,k))],
+    ...ranked.map(r=>[r.product,r.name,...Object.keys(metrics).map(k=>r[k])])]}/>
   <SalesCardHeading icon={Package} title={"Productos · "+metrics[metric]}/>
   {detailStatus||detailError?<p className="fm-inline-status" role="status">{detailStatus||detailError}</p>:<>
-  <ReportExport name="Productos Sell out" data={()=>[["CN","Producto",...Object.values(metrics)],...ranked.map(r=>[r.product,r.name,...Object.keys(metrics).map(k=>r[k])])]}/>
   <div className="fm-so-controls">
    <label className="fm-so-search"><Search size={16}/><input type="search" aria-label="Buscar producto por CN o nombre" placeholder="Buscar por CN o nombre…" value={search} onChange={e=>{find(e.target.value);more(10)}}/></label>
    <Segments label="Productos visibles" options={[[10,"Top 10"],[25,"Top 25"],[50,"Top 50"],...(limit>50?[[limit,"Top "+limit]]:[])]} value={limit} onChange={more}/>
   </div>
-  <div className="fm-so-list-meta"><span>{Math.min(limit,ranked.length)} de {ranked.length.toLocaleString("es-ES")} productos</span></div>
+  <div className="fm-so-list-meta"><span>{Math.min(limit,ranked.length)} de {integer(ranked.length)} productos</span></div>
   <div className="fm-so-rank-scroll" tabIndex={0} role="region" aria-label="Clasificación de productos">
    {ranked.slice(0,limit).map((r,i)=><div className="fm-so-rank-row" key={r.product}>
     <span className="fm-so-rank-index">{i+1}</span><div className="fm-so-rank-main">

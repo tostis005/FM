@@ -196,6 +196,16 @@ try{
        if(path==="ventas-sell-out"){
          const tables=page.locator(".fm-sell-out table.sell-breakdown");
          await tables.nth(3).locator("tfoot").waitFor({state:"attached",timeout:10000});
+         const report=page.locator(".fm-sell-out");
+         await report.locator(".fm-export-chart").nth(2).waitFor({state:"visible"});
+         if(await report.locator(".fm-export-table").count()!==4||await report.locator(".fm-table-toolbar").count())
+          throw Error("Se esperaba un único menú de exportación por tabla");
+         for(const [selector,formats] of [[".fm-export-chart",["CSV","Excel","PNG","PDF"]],[".fm-export-table",["CSV","Excel"]]]){
+          await report.locator(selector).first().click();
+          const dialog=page.locator(".fm-export-dialog");
+          for(const name of formats)await dialog.getByRole("button",{name,exact:true}).waitFor({state:"visible"});
+          await dialog.getByRole("button",{name:"Cerrar"}).click();
+         }
          const first=tables.first();
          if(await first.locator("tbody tr").first().locator("td").nth(1).innerText()!=="5")
           throw Error("La primera columna mensual no contiene las unidades");

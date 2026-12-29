@@ -65,6 +65,7 @@ async function visual({target,scope,name,page,format}){
   for(const key of getComputedStyle(target))if(key.startsWith("--"))copy.style.setProperty(key,getComputedStyle(target).getPropertyValue(key));
   const main=document.querySelector("main.main-content");
   const filters=[...main.querySelectorAll('.fm-unified-filter,.fm-unified-header-meta,.fm-so-segment [aria-pressed=true],.smart-filter-row input,.smart-filter-row select')].map(el=>{
+   if(el.dataset.reportFilter)return el.dataset.reportFilter;
    const values=[...el.querySelectorAll("input,select")];if(el.matches("input,select"))values.push(el);
    const val=values.map(x=>x.selectedOptions?.[0]?.text||x.value).filter(Boolean).join(", ");
    return values.length?(val?(el.querySelector("span")?.textContent||el.getAttribute("aria-label")||"Filtro")+" "+val:""):el.innerText;
@@ -75,7 +76,7 @@ async function visual({target,scope,name,page,format}){
   const info=doc.createElement("p");info.textContent=[...new Set(filters)].join(" · ");header.append(info);
   copy.querySelectorAll('nav,.fm-export-caption,.fm-export-table-row,.fm-breadcrumbs,.section-tabs,.fm-export,.fm-table-toolbar,.list-pagination,.table-scroll-hint,.smart-filter-row,.fm-unified-filter,.fm-so-controls,.recharts-tooltip-wrapper,[role=tablist],.goal-accordion-actions,.list-options,script,iframe,input,select,textarea,[hidden]').forEach(x=>x.remove());
   copy.querySelectorAll("button").forEach(x=>{
-   if(x.closest("td")&&!x.matches(".btn,.icon-btn")||x.closest("th")||x.matches(".fm-profit-bar")||x.matches(".fm-sl-family-bar")||x.querySelector(".fm-so-track")||x.closest(".goal-campaign-list")){
+   if(x.closest("td")&&!x.matches(".btn,.icon-btn")||x.closest("th")||x.matches(".fm-sell-out .fm-demo-kpi")||x.matches(".fm-profit-bar")||x.matches(".fm-sl-family-bar")||x.querySelector(".fm-so-track")||x.closest(".goal-campaign-list")){
     const span=doc.createElement("div");span.className=x.className;span.append(...x.childNodes);x.replaceWith(span);
    }else x.remove();
   });

@@ -268,7 +268,7 @@ export function setupRealReports(app,pool,{requireTenant}){
    // la agregación comercial original sin sumar dos veces.
    const salesByArticle=`FROM (
      SELECT f.id AS pharmacy_id,upper(btrim(t.farmacia_codigo)) AS farmacia_codigo,
-       t.articulo_id,sum(t.unidades) AS unidades,sum(t.importe) AS importe
+       t.articulo_id,sum(t.unidades) AS unidades,sum(t.importe) AS importe,sum(t.neto_farmatic) AS basis
      FROM ${quoted}.fm_ventas_analitica t
      JOIN farmetrica.farmacias f ON f.cliente_slug=$6
        AND upper(btrim(t.farmacia_codigo))=${pharmacyDataCodeSQL("f")}
@@ -284,7 +284,7 @@ export function setupRealReports(app,pool,{requireTenant}){
       coalesce(art.nombre,'') ILIKE '%'||$4||'%')
       AND (cardinality($5::text[])=0 OR coalesce(art.familia,'')=ANY($5::text[]))`;
    const sqlSales=`SELECT f.id::text AS "pharmacyId",${columns},
-     sum(t.unidades)::float8 AS units,sum(t.importe)::float8 AS value
+     sum(t.unidades)::float8 AS units,sum(t.importe)::float8 AS value,sum(t.basis)::float8 AS basis
      ${salesByArticle} WHERE ${articleFilter}
      GROUP BY f.id,${cn} ${reportOrder(saleOrders,"value")} LIMIT ${rowLimit}`;
    // La tabla de compras supera cientos de miles de movimientos. Unir el
@@ -469,11 +469,12 @@ export function setupRealReports(app,pool,{requireTenant}){
       Number(r.pmc)>0?Number(r.pmc):null;
     if(cost!=null && Number.isFinite(cost)){
      r.purchaseCost=cost;r.costSource=c&&c.units>0?"Compras ponderadas":"PMC catálogo";
-     r.unitMargin=r.unitSalePrice!=null?round(r.unitSalePrice-cost):null;
-     r.margin=round(r.value-r.units*cost);
-     r.marginPct=r.value?round(r.margin/r.value*100):null;
-     coveredMargin+=r.margin;coveredRevenue+=r.value;coveredItems++;
+     r.unitMargin=r.units>0?round(r.basis/r.units-cost):null;
+     r.margin=round(r.basis-r.units*cost);
+     r.marginPct=r.basis?round(r.margin/r.basis*100):null;
+     coveredMargin+=r.margin;coveredRevenue+=r.basis;coveredItems++;
     }
+    delete r.basis;
     r.pvpMarginPct=r.pvp!=null&&cost!=null&&Number(r.pvp)>0?
        round(100*(Number(r.pvp)-cost)/Number(r.pvp)):null;
    }

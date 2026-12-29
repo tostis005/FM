@@ -35,7 +35,7 @@ export async function loadSellOut(query,request,progress,preview,size=28){
    const existing=totals.get(key);
    if(!existing){totals.set(key,{...row});continue}
    if(row.p==null)continue;
-   for(const k of ["gross","net","cost","units"]){
+   for(const k of ["gross","net","farmatic","cost","units"]){
     existing[k]=existing[k]==null||row[k]==null?null:existing[k]+row[k];
    }
   }

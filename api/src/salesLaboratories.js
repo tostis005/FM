@@ -424,7 +424,7 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
    // Bound each scan with its own constants. A join to a two-row calendar
    // can otherwise force a scan of all years before filtering the dates.
    const {movement,exclusions}=sellOutSource(s,summary);
-   const meta=s.schema+".fm_sellout_coverage_v1";
+   const meta=s.schema+".fm_sellout_coverage_v2";
    let coverage=null;
    if(s.ids.length&&(await pool.query("SELECT to_regclass($1) IS NOT NULL ok",[meta])).rows[0].ok){
     coverage=(await pool.query("SELECT lo::text,hi::text FROM "+meta+" WHERE tenant=$1 AND codes @> $2::text[] AND built>now()-interval '36 hours'",[s.tenant,codes])).rows[0];
@@ -452,7 +452,7 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
    const scans=(p,from,to)=>sellOutSegments(from,to,coverage).map(part=>{
     const lo="$"+values.push(part.from),hi="$"+values.push(part.to);
     if(!part.cached)return movement(p,lo,hi);
-    return `SELECT ${p} AS p,site,mon,sku,units,net,gross,missing,cost FROM ${s.schema}.fm_sellout_history_v1
+    return `SELECT ${p} AS p,site,mon,sku,units,net,gross,farmatic,missing,cost FROM ${s.schema}.fm_sellout_history_v2
      WHERE tenant=$1 AND site=ANY($9::text[]) AND is_total=${summary?"true":"false"}
       AND mon BETWEEN left(${lo}::text,7) AND left(${hi}::text,7)`;
    }).join(" UNION ALL ");
@@ -460,7 +460,7 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
     ${scans(0,s.from,s.to)} UNION ALL ${scans(1,base,end)}
    )`;
    const sql=summary?prefix+`
-    SELECT p,site,mon,sum(units)::float8 units,sum(net)::float8 net,
+    SELECT p,site,mon,sum(units)::float8 units,CASE WHEN NOT bool_or(missing) THEN sum(net)::float8 END net,sum(farmatic)::float8 farmatic,
      CASE WHEN NOT bool_or(missing) THEN sum(gross)::float8 END gross,sum(cost)::float8 cost
     FROM sales WHERE cardinality($7::text[])=0 AND cardinality($8::text[])=0 GROUP BY p,site,mon`:
    prefix+`, scoped_sales AS NOT MATERIALIZED (SELECT * FROM ${scopedSales} AS scoped), local_articles AS MATERIALIZED (
@@ -474,19 +474,19 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
     FROM local_articles a LEFT JOIN farmetrica.nomenclator_presentaciones n ON n.cn=a.cn
   ), detail AS MATERIALIZED (
    SELECT p,site,mon,coalesce(lab,'Sin laboratorio') lab,coalesce(brand,'Sin marca') brand,
-    coalesce(cn,site||' · '||sku,'Sin código') product,name,units,net,gross,missing,cost
+    coalesce(cn,site||' · '||sku,'Sin código') product,name,units,net,gross,farmatic,missing,cost
    FROM scoped_sales LEFT JOIN products USING(site,sku)
   ), selected AS (
    SELECT * FROM detail WHERE (cardinality($7::text[])=0 OR ${selectedLabs.length?"true":"lab=ANY($7)"})
     AND (cardinality($8::text[])=0 OR brand=ANY($8))
   )
-  SELECT p,site,mon,brand,product,max(name) name,sum(units)::float8 units,sum(net)::float8 net,
+  SELECT p,site,mon,brand,product,max(name) name,sum(units)::float8 units,CASE WHEN NOT bool_or(missing) THEN sum(net)::float8 END net,sum(farmatic)::float8 farmatic,
     CASE WHEN NOT bool_or(missing) THEN sum(gross)::float8 END gross,sum(cost)::float8 cost,
-    NULL::text lab
-  FROM selected GROUP BY GROUPING SETS ((p,site,mon),(p,site,brand),(p,product))
+    lab
+  FROM selected GROUP BY GROUPING SETS ((p,site,mon),(p,site,brand),(p,site,lab),(p,product))
   UNION ALL
   SELECT NULL::integer,NULL::text,NULL::text,d.brand,NULL::text,NULL::text,
-    NULL::float8,NULL::float8,NULL::float8,NULL::float8,d.lab
+    NULL::float8,NULL::float8,NULL::float8,NULL::float8,NULL::float8,d.lab
   FROM detail d GROUP BY d.brand,d.lab`;
 
    const cache=summary?summaries:details;
@@ -520,15 +520,14 @@ function sellOutSource(s,summary){
    const movement=(index,lo,hi)=>`
     SELECT ${index} AS p,v.farmacia_codigo site,to_char(date_trunc('month',v.fecha),'YYYY-MM') mon,
      ${sku} sku,sum(v.unidades) units,sum(v.importe) net,
-     sum((CASE WHEN v.unidades<0 OR v.importe<0 THEN -1 ELSE 1 END)*
-       coalesce(abs(v.importe)+abs(v.descuento_linea),abs(v.precio_unitario*v.unidades))) gross,
-     bool_or((v.importe IS NULL OR v.descuento_linea IS NULL) AND (v.precio_unitario IS NULL OR v.unidades IS NULL)) missing,0 cost
+     sum(v.pvp_sin_descuento) gross,sum(v.neto_farmatic) farmatic,
+     bool_or(v.pvp_sin_descuento IS NULL) missing,0 cost
     FROM ${s.schema}.fm_ventas_analitica v
     WHERE v.farmacia_codigo=ANY($9::text[]) AND v.fecha>=${lo}::date AND v.fecha<${hi}::date+interval '1 day'
     GROUP BY v.farmacia_codigo,date_trunc('month',v.fecha)${skuGroup}
     UNION ALL
     SELECT ${index},v.farmacia_codigo,to_char(date_trunc('month',v.fecha),'YYYY-MM'),${sku},
-     0,0,0,false,sum(v.importe)
+     0,0,0,0,false,sum(v.importe)
     FROM ${s.schema}.fm_recepciones_analitica v
     WHERE v.farmacia_codigo=ANY($9::text[]) AND v.fecha>=${lo}::date AND v.fecha<${hi}::date+interval '1 day'
      AND NOT EXISTS (SELECT 1 FROM excluded_suppliers e WHERE e.site=v.farmacia_codigo AND e.supplier=${supplierCodeSQL("v.proveedor_id")})
@@ -547,14 +546,13 @@ function sellOutSource(s,summary){
 
 // Two years of closed months. Amounts remain numeric until the final report.
 // A single transaction publishes detail, monthly totals and coverage together.
-export function startSellOutHistory(pool,sourceScopes){
+export function startSellOutHistory(pool,sourceScopes,{once=false}={}){
  let busy=false;
  async function rebuild(){
   if(busy)return;
   busy=true;
   try{
    for(const source of await sourceScopes()){
-    if(source.slug!=="ampedia")continue;
     if(!/^[a-z][a-z0-9_]{1,62}$/.test(source.schema))continue;
     const schema='"'+source.schema+'"',tenant=source.slug;
     const ids=source.farms.map(f=>Number(f.id));
@@ -571,9 +569,9 @@ export function startSellOutHistory(pool,sourceScopes){
      await db.query("SET LOCAL max_parallel_workers_per_gather=1");
      const lock=await db.query("SELECT pg_try_advisory_xact_lock(hashtext($1)) ok",["sell-out-history:"+source.schema]);
      if(!lock.rows[0].ok){await db.query("ROLLBACK");continue}
-     const history=schema+".fm_sellout_history_v1",meta=schema+".fm_sellout_coverage_v1";
+     const history=schema+".fm_sellout_history_v2",meta=schema+".fm_sellout_coverage_v2";
      await db.query(`CREATE UNLOGGED TABLE IF NOT EXISTS ${history}(
-       tenant text,site text,mon text,sku text,units numeric,net numeric,gross numeric,missing boolean,cost numeric,is_total boolean);
+       tenant text,site text,mon text,sku text,units numeric,net numeric,gross numeric,farmatic numeric,missing boolean,cost numeric,is_total boolean);
       CREATE UNLOGGED TABLE IF NOT EXISTS ${meta}(
        tenant text PRIMARY KEY,codes text[],lo date,hi date,built timestamptz)`);
      const {rows:[range]}=await db.query(`WITH d AS (SELECT date_trunc('month',now() AT TIME ZONE 'Europe/Madrid')::date m)
@@ -585,19 +583,20 @@ export function startSellOutHistory(pool,sourceScopes){
      // Reuse the report SQL with a single contiguous date range.
      const text=(exclusions+`, moves AS (${movement(0,"$3","$4")})
       INSERT INTO ${history}
-      SELECT $1,site,mon,sku,sum(units),sum(net),sum(gross),bool_or(missing),sum(cost),grouping(sku)=1
+      SELECT $1,site,mon,sku,sum(units),sum(net),sum(gross),sum(farmatic),bool_or(missing),sum(cost),grouping(sku)=1
       FROM moves GROUP BY GROUPING SETS ((site,mon,sku),(site,mon))`).replaceAll("$9","$5");
      await db.query({text,values:[tenant,ids,range.lo,range.hi,codes],query_timeout:485000});
-     await db.query("CREATE INDEX IF NOT EXISTS fm_sellout_totals_v1 ON "+history+" (tenant,mon,site) WHERE is_total");
+     await db.query("CREATE INDEX IF NOT EXISTS fm_sellout_totals_v2 ON "+history+" (tenant,mon,site) WHERE is_total");
      await db.query(`INSERT INTO ${meta} VALUES($1,$2,$3,$4,clock_timestamp())
       ON CONFLICT(tenant) DO UPDATE SET codes=excluded.codes,lo=excluded.lo,hi=excluded.hi,built=excluded.built`,[tenant,codes,range.lo,range.hi]);
      await db.query("COMMIT");
-    }catch(e){await db.query("ROLLBACK").catch(()=>{});console.warn("SO_HISTORY",e.code,e.position)}
+    }catch(e){await db.query("ROLLBACK").catch(()=>{});if(once)throw e;console.warn("SO_HISTORY",e.code,e.position)}
     finally{db.release()}
    }
-  }catch(e){console.warn("SO_HISTORY_INIT",e.code)}
+  }catch(e){if(once)throw e;console.warn("SO_HISTORY_INIT",e.code)}
   finally{busy=false}
  }
+ if(once)return rebuild();
  setTimeout(rebuild,3000).unref();
  setInterval(rebuild,3600000).unref();
 }

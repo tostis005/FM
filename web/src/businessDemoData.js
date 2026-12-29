@@ -52,7 +52,8 @@ export function buildDemoTables(pharmacies=[],asOf=new Date()){
    const pedidas=Math.max(2,unidades+((i*3+f*2+m)%11)-4);
    const proveedorId=proveedores[(i+f+m)%proveedores.length].id;
    const puc=round(a.pvp*(a.generico?.61:.56)*(.90+((i*7+f*3+m*5)%15)/100),4);
-   ventas.push({id:month+"|"+farmaciaId+"|"+a.cn,fecha:month+"-12",farmaciaId,cn:a.cn,unidades,importeNeto:round(unidades*a.pvp*(.91+((i+f+m)%5)*.015))});
+   const pvpConDescuento=round(unidades*a.pvp*(.91+((i+f+m)%5)*.015));
+   ventas.push({id:month+"|"+farmaciaId+"|"+a.cn,fecha:month+"-12",farmaciaId,cn:a.cn,unidades,pvpConDescuento,importeNeto:pvpConDescuento});
    compras.push({id:month+"|"+farmaciaId+"|"+a.cn,fecha:month+"-10",farmaciaId,cn:a.cn,proveedorId,unidades:pedidas,puc,total:round(pedidas*puc)});
   }
  }
@@ -68,7 +69,7 @@ export function normalizeTables(raw){
  return {
   articulos:use("articulos",a=>({cn:String(a.cn),descripcion:String(a.descripcion||a.cn),familia:String(a.familia||"Sin familia"),pvp:Number(a.pvp)||0,generico:Boolean(a.generico),grupoGenerico:String(a.grupoGenerico||"")})),
   proveedores:use("proveedores",p=>({id:String(p.id),nombre:String(p.nombre||p.id),tipo:String(p.tipo||"")})),
-  ventas:use("ventas",v=>({id:String(v.id),fecha:String(v.fecha).slice(0,10),farmaciaId:String(v.farmaciaId),cn:String(v.cn),unidades:Number(v.unidades)||0,importeNeto:Number(v.importeNeto)||0})),
+  ventas:use("ventas",v=>({id:String(v.id),fecha:String(v.fecha).slice(0,10),farmaciaId:String(v.farmaciaId),cn:String(v.cn),unidades:Number(v.unidades)||0,pvpConDescuento:Number(v.pvpConDescuento??v.importe),importeNeto:Number(v.importeNeto)||0})),
   compras:use("compras",v=>({id:String(v.id),fecha:String(v.fecha).slice(0,10),farmaciaId:String(v.farmaciaId),cn:String(v.cn),proveedorId:String(v.proveedorId),unidades:Number(v.unidades)||0,puc:Number(v.puc)||0,total:Number(v.total)||0})),
   stock:use("stock",v=>({farmaciaId:String(v.farmaciaId),cn:String(v.cn),unidades:Number(v.unidades)||0,fecha:String(v.fecha||"").slice(0,10)}))
  };

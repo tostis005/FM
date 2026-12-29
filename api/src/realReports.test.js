@@ -32,7 +32,7 @@ function create({missingCost=false,truncatedBuys=false,staleStock=false}={}){
   if(sql.includes("SELECT DISTINCT familia"))return {rows:[{familia:"Antibióticos"}]};
   if(sql.includes("AS \"pharmacyId\"")&&sql.includes(".fm_ventas_analitica"))
    return {rows:[{pharmacyId:"1",cn:"654321",name:"Amoxicilina",family:"Antibióticos",
-    pvp:6,pmc:missingCost?0:1,laboratory:"Lab A",units:20,value:120}]};
+    pvp:6,pmc:missingCost?0:1,laboratory:"Lab A",units:20,value:120,basis:120}]};
   if(sql.includes('SELECT f.id::text AS "pharmacyId",t.proveedor_id AS "providerId"'))
    return {rows:[{pharmacyId:"1",providerId:"2",name:"Distribuidora",value:60,units:30,products:1}]};
   if(sql.includes("AS \"pharmacyId\"")&&sql.includes(".fm_recepciones_analitica")){

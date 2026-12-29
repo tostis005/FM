@@ -171,10 +171,10 @@ if (SqlTemplates.UpgradeStandardSalesDocumentsSql(customFull) != customFull)
     throw new Exception("Nunca sustituir un SELECT personalizado.");
 
 foreach (var (source, tables, requiredParts) in new[] {
-    (tickets, new[] {"dbo.Venta", "dbo.LineaVenta"}, new[] {
+    (tickets, new[] {"dbo.Venta", "dbo.vLineaVenta"}, new[] {
         "l.IdVenta = v.IdVenta", "v.Empresa", "l.IdNLinea", "v.TotalVenta",
         "v.DescuentoOpera", "v.TotalCuota", "l.Codigo", "l.Cantidad",
-        "l.PVP", "l.ImporteNeto", "l.DescuentoLinea"}),
+        "l.PVP", "l.Empresa = v.Empresa", "l.ImporteBruto", "l.DescuentoOpera", "l.ImporteNeto", "l.DescuentoLinea"}),
     (receipts, new[] {"dbo.Recep", "dbo.LINEARECEP"}, new[] {
         "l.IdRecepcion = r.IdRecepcion", "l.IdNLinea", "l.XArt_IdArticu",
         "l.Recibidas", "l.UBonificar", "l.ImportePuc", "l.Importe", "l.Baja"})

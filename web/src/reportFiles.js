@@ -11,7 +11,7 @@ async function spreadsheet(rows,colors){
  sheet.columns.forEach((col,i)=>{
   const title=String(rows[0][i]);
   col.width=Math.min(55,Math.max(16,...rows.slice(0,200).map(r=>String(r[i]??"").length+3)));
-  if(/importe|€|ventas netas|facturación|margen estimado|ahorro|precio|coste/i.test(title))col.numFmt='#,##0.00 "€"';
+  if(/importe|€|ventas netas|pvp|facturación|margen estimado|ahorro|precio|coste/i.test(title))col.numFmt='#,##0.00 "€"';
   if(/%/.test(title))col.numFmt='0.00"%"';
  });
  sheet.getRow(1).eachCell(cell=>{cell.font={bold:true,color:{argb:"FFFFFFFF"}};cell.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF12664E"}}});

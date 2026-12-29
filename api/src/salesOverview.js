@@ -1,3 +1,4 @@
+import {discountedSaleSQL,saleHeaderFilter} from "./salesAmounts.js";
 // Panorama de ventas por familias del maestro y por tickets completos.
 import {validSalesDateRange} from "./salesAnalysisPeriod.js";
 import {familyNameSlug,cleanFamilyName} from "./familyMatching.js";
@@ -116,6 +117,7 @@ export function buildSalesTicketCountsSQL(schema){
   " FROM "+q+".fm_ventas_cabeceras h",
   " WHERE h.farmacia_codigo=ANY($3::text[])",
   " AND h.fecha >= $1::date AND h.fecha < $2::date+interval '1 day'",
+  " AND "+saleHeaderFilter(schema),
   " AND h.lineas_completas AND NOT h.eliminado_logicamente",
   " AND lower(btrim(h.estado)) NOT IN ('anulado','anulada','cancelado','cancelada','void')",
   " AND EXISTS(SELECT 1 FROM "+q+".fm_ventas_lineas l",
@@ -141,8 +143,7 @@ export function buildSalesTicketHeatmapSQL(schema){
   " coalesce(sum(CASE WHEN nullif(btrim(l.articulo_origen_id),'') IS NOT NULL",
   " THEN CASE WHEN l.devuelta IS TRUE THEN -abs(l.cantidad) ELSE l.cantidad END",
   " ELSE 0 END),0)::numeric AS units,",
-  " coalesce(sum(CASE WHEN l.devuelta IS TRUE THEN -abs(l.importe_neto)",
-  " ELSE l.importe_neto END),0)::numeric AS sales",
+  " coalesce(sum("+discountedSaleSQL+"),0)::numeric AS sales",
   " FROM "+q+".fm_ventas_lineas l",
   " WHERE l.farmacia_codigo=h.farmacia_codigo AND l.sistema_origen=h.sistema_origen",
   " AND l.documento_id=h.documento_id AND NOT l.eliminada_logicamente",
@@ -150,6 +151,7 @@ export function buildSalesTicketHeatmapSQL(schema){
   " ) valid_lines ON valid_lines.count>0",
   " WHERE h.farmacia_codigo=ANY($3::text[])",
   " AND h.fecha >= $1::date AND h.fecha < $2::date+interval '1 day'",
+  " AND "+saleHeaderFilter(schema),
   " AND h.lineas_completas AND NOT h.eliminado_logicamente",
   " AND lower(btrim(h.estado)) NOT IN ('anulado','anulada','cancelado','cancelada','void')",
   " GROUP BY 1,2 ORDER BY 1,2"
@@ -179,6 +181,7 @@ export function buildSalesTicketActivitySQL(schema){
   " FROM "+q+".fm_ventas_cabeceras h",
   " WHERE h.farmacia_codigo=ANY($3::text[])",
   " AND h.fecha >= $1::date AND h.fecha < $2::date+interval '1 day'",
+  " AND "+saleHeaderFilter(schema),
   " AND h.lineas_completas AND NOT h.eliminado_logicamente",
   " AND lower(btrim(h.estado)) NOT IN ('anulado','anulada','cancelado','cancelada','void')",
   " AND EXISTS(SELECT 1 FROM "+q+".fm_ventas_lineas l",

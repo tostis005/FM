@@ -1,3 +1,4 @@
+import {discountedSaleSQL,saleHeaderFilter} from "./salesAmounts.js";
 import {pharmacyDataCodeSQL} from "./pharmacyCodes.js";
 
 // Los períodos cerrados se precalculan. El mes abierto permanece en vivo.
@@ -48,7 +49,7 @@ export function buildDashboardMonthSQL(schema,source,{daily=false}={}){
  const sales=source==="ventas",root='"'+schema+'"';
  const h=root+(sales?".fm_ventas_cabeceras":".fm_recepciones_cabeceras");
  const l=root+(sales?".fm_ventas_lineas":".fm_recepciones_lineas");
- const amount=sales?"l.importe_neto":"l.coste_neto";
+ const amount=sales?discountedSaleSQL:"l.coste_neto";
  const net=col=>"CASE WHEN l.devuelta IS TRUE THEN -abs("+col+") ELSE "+col+" END";
  const product="nullif(btrim(l.articulo_origen_id),'') IS NOT NULL";
  const costed=sales?product+" AND l.coste_historico>=0 AND l.importe_neto IS NOT NULL":"false";
@@ -61,7 +62,7 @@ export function buildDashboardMonthSQL(schema,source,{daily=false}={}){
   "FROM jsonb_to_recordset($1::jsonb) AS f(id integer,code text)",
   ...(daily?["CROSS JOIN generate_series($2::date,$3::date-interval '1 day',interval '1 day') AS day(dia)"]:[]),
   "CROSS JOIN LATERAL (SELECT",
-  " sum("+net(amount)+") AS importe,",
+  " sum("+(sales?amount:net(amount))+") AS importe,",
   " sum("+net("l.cantidad")+")"+(sales?" FILTER(WHERE "+product+")":"")+" AS unidades,",
   " count(*)::bigint AS filas,count("+amount+")::bigint AS filas_importe,",
   " count(l.cantidad)::bigint AS filas_unidades,",
@@ -69,9 +70,9 @@ export function buildDashboardMonthSQL(schema,source,{daily=false}={}){
   sales?" 0::bigint AS documentos,":
    " count(DISTINCT (h.sistema_origen,h.documento_id))::bigint AS documentos,",
   " count(*) FILTER(WHERE "+costed+")::bigint AS filas_coste,",
-  sales?" sum("+net(amount)+") FILTER(WHERE "+costed+") AS ventas_con_coste,":
+  sales?" sum("+net("l.importe_neto")+") FILTER(WHERE "+costed+") AS ventas_con_coste,":
    " 0::numeric AS ventas_con_coste,",
-  sales?" sum(("+net(amount)+")-("+net("l.cantidad")+")*l.coste_historico)"+
+  sales?" sum(("+net("l.importe_neto")+")-("+net("l.cantidad")+")*l.coste_historico)"+
    " FILTER(WHERE "+costed+") AS margen_coste":" 0::numeric AS margen_coste",
   "FROM "+h+" h JOIN "+l+" l ON l.farmacia_codigo=h.farmacia_codigo",
   " AND l.sistema_origen=h.sistema_origen AND l.documento_id=h.documento_id",
@@ -80,6 +81,7 @@ export function buildDashboardMonthSQL(schema,source,{daily=false}={}){
   " AND NOT "+(sales?"h.eliminado_logicamente":"h.eliminada_logicamente"),
   " AND NOT l.eliminada_logicamente"+(sales?" AND coalesce(l.anulada,false)=false":""),
   " AND lower(btrim(h.estado)) NOT IN ('anulado','anulada','cancelado','cancelada','void')",
+  ...(sales?[" AND "+saleHeaderFilter(schema)]:[]),
   ") m"
  ].join("\n");
 }

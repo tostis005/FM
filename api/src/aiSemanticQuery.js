@@ -13,7 +13,7 @@ const DIMENSIONS={
  stock:{farmacia:"farmacia",producto:"producto",codigo_nacional:"codigo_nacional",familia:"familia"}
 };
 const METRICS={
- ventas:{importe:"Importe neto de ventas (€)",unidades:"Unidades vendidas",
+ ventas:{importe:"Ventas a PVP con descuento (€)",unidades:"Unidades vendidas",
   precio_medio:"Precio medio realizado por unidad vendida (ventas / unidades; no tarifa vigente)",movimientos:"Líneas de venta",
   margen_estimado:"Importe neto menos unidades por coste PMC actual; NO beneficio contable",
   margen_estimado_pct:"Porcentaje estimado sobre ventas con PMC disponible: suma(margen estimado)/suma(ventas cubiertas)*100; no es margen neto contable",
@@ -253,7 +253,7 @@ const measures={
   precio_medio:"(sum(b.importe)/nullif(sum(b.unidades),0))::float8",
   movimientos:"count(*)::int",
   margen_estimado:"sum(b.margen_estimado)::float8",
-  margen_estimado_pct:"(100.0*sum(b.margen_estimado)/nullif(sum(b.importe) FILTER(WHERE b.margen_estimado IS NOT NULL),0))::float8",
+  margen_estimado_pct:"(100.0*sum(b.margen_estimado)/nullif(sum(b.neto_farmatic) FILTER(WHERE b.margen_estimado IS NOT NULL),0))::float8",
   lineas_con_coste:"count(b.margen_estimado)::int"
  },
  compras:{
@@ -291,7 +291,7 @@ function baseSql(source,schema,params,where,needsArticle,{solar=false}={}){
   if(params[0]!==null)where.push("t.fecha >= $1::date");
   if(params[1]!==null)where.push("t.fecha < ($2::date+interval '1 day')");
   const estimated=needsArticle?
-   "CASE WHEN a.pmc>0 AND t.importe IS NOT NULL AND t.unidades IS NOT NULL THEN t.importe-t.unidades*a.pmc END":
+   "CASE WHEN a.pmc>0 AND t.neto_farmatic IS NOT NULL AND t.unidades IS NOT NULL THEN t.neto_farmatic-t.unidades*a.pmc END":
    "NULL::numeric";
   const extra=source==="ventas"?
    "nullif(btrim(t.vendedor_id::text),'') AS vendedor,NULL::text AS proveedor, "+estimated+" AS margen_estimado,":
@@ -304,7 +304,7 @@ function baseSql(source,schema,params,where,needsArticle,{solar=false}={}){
    ${product} AS producto,
    ${cn} AS codigo_nacional,${family} AS familia,t.fecha::date AS dia,
    to_char(t.fecha,'YYYY-MM') AS mes,extract(year from t.fecha)::int AS anio,
-   t.importe,t.unidades,${source==="compras"?"t.coste_unitario":"NULL::numeric"} AS coste_unitario
+   t.importe,t.unidades,${source==="ventas"?"t.neto_farmatic":"NULL::numeric"} AS neto_farmatic,${source==="compras"?"t.coste_unitario":"NULL::numeric"} AS coste_unitario
    FROM ${schema}.${source==="ventas"?"fm_ventas_analitica":"fm_recepciones_analitica"} t
    JOIN farmetrica.farmacias f ON f.cliente_slug=$4
     AND upper(btrim(t.farmacia_codigo))=${code}

@@ -66,11 +66,11 @@ const META={
    ["receipts","Recepciones",r=>UNITS(r.receipts)]
   ]},
  "ventas-tickets":{title:"Tickets de venta",desc:"Tickets procedentes de los documentos completos.",
-  note:"El importe corresponde a las líneas netas del documento, sin sumar nuevamente los importes de cabecera.",
+  note:"Las ventas y el ticket medio se calculan a PVP con descuento.",
   cols:[
    ["ticket","Ticket",r=>TXT(r.ticket)],["at","Fecha",r=>DATE(r.at)],
    ["pharmacy","Farmacia",r=>TXT(r.pharmacyName)],["lines","Líneas",r=>UNITS(r.lines)],
-   ["units","Unidades",r=>UNITS(r.units)],["amount","Venta neta",r=>EUR(r.amount)],
+   ["units","Unidades",r=>UNITS(r.units)],["amount","PVP con descuento",r=>EUR(r.amount)],
    ["seller","Vendedor",r=>TXT(r.sellerName||r.sellerId)] ]},
  "compras-recepciones":{title:"Recepciones completas",
   desc:"Albaranes y recepciones obtenidos de sus cabeceras y líneas documentales.",
@@ -111,7 +111,7 @@ const META={
   desc:"Ventas agrupadas por familia del artículo.",
   note:"El margen solo se estima para referencias con PMC válido. No se extrapolan los costes desconocidos ni se confunden familias con la clasificación medicamento/parafarmacia.",
   cols:[
-   ["family","Familia",r=>TXT(r.family)],["sales","Ventas netas",r=>EUR(r.sales)],
+   ["family","Familia",r=>TXT(r.family)],["sales","Neto Farmatic",r=>EUR(r.sales)],
    ["units","Unidades",r=>UNITS(r.units)],["covered","Ventas con PMC",r=>EUR(r.coveredSales)],
    ["cost","Coste estimado",r=>r.coveredSales!=null&&r.margin!=null?EUR(r.coveredSales-r.margin):"—"],
    ["margin","Margen estimado",r=>EUR(r.margin)],
@@ -134,7 +134,7 @@ function Metrics({section,data,pharmacies}){
  const cards={
   "productos":[["Referencias encontradas",UNITS(n)],["Farmacias seleccionadas",UNITS(pharmacies.length)]],
   "stock-historico":[["Días con movimientos",UNITS(n)],["Unidades vendidas netas",UNITS(s.value)],["Unidades recibidas netas",UNITS(s.units)],["Variación documental",UNITS(s.other)]],
-  "ventas-tickets":[["Tickets",UNITS(n)],["Ventas netas",EUR(s.value)],["Ticket medio",n&&s.value!=null?EUR(s.value/n):"—"],["Unidades",UNITS(s.units)]],
+  "ventas-tickets":[["Tickets",UNITS(n)],["PVP con descuento",EUR(s.value)],["Ticket medio",n&&s.value!=null?EUR(s.value/n):"—"],["Unidades",UNITS(s.units)]],
   "compras-recepciones":[["Recepciones",UNITS(n)],["Compras netas",EUR(s.value)],["Unidades netas",UNITS(s.units)],["Líneas",UNITS(s.other)]],
   "ventas-devoluciones":[["Movimientos",UNITS(n)],["Importes devueltos",EUR(s.value)],["Unidades devueltas",UNITS(s.units)],["Anulaciones",UNITS(s.other)]],
   "compras-devoluciones":[["Líneas devueltas",UNITS(n)],["Importe devuelto",EUR(s.value)],["Unidades devueltas",UNITS(s.units)]],
@@ -317,7 +317,7 @@ export default function PantallasReales({section,pharmacies=[],clientSlug="amped
         <SortableDataTable
          label="líneas del ticket"
          tableClass="fm-real-screen-table"
-         headers={["Línea","CN · Artículo","Unidades","Precio unidad","Descuento aplicado","Tipo descuento","Importe neto","Coste histórico"]}
+         headers={["Línea","CN · Artículo","Unidades","Precio unidad","Descuento aplicado","Tipo descuento","PVP con descuento","Coste histórico"]}
          rows={ticketDetail.lines.map(line=>[
           TXT(line.lineId),
           <ArticleIdentification cn={line.cn} name={line.articleName} sourceId={line.articleId}/>,

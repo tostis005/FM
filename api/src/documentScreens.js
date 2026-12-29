@@ -176,8 +176,8 @@ export function buildDocumentScreenSQL(section,schema,columns=new Set(),order='d
   UNION ALL
   SELECT v.farmacia_codigo,v.fecha,v.sistema_origen,v.documento_id,
    coalesce(v.numero_ticket,v.documento_id),v.articulo_id,v.linea_id,
-   v.unidades::float8,v.importe::float8,'Devolución'::text
-  FROM ${q}.fm_ventas_analitica v WHERE v.unidades<0 OR v.importe<0
+   v.unidades::float8,v.neto_farmatic::float8,'Devolución'::text
+  FROM ${q}.fm_ventas_analitica v WHERE v.unidades<0 OR v.neto_farmatic<0
   UNION ALL
   SELECT h.farmacia_codigo,h.fecha,h.sistema_origen,h.documento_id,
    coalesce(h.numero_documento,h.documento_id),l.articulo_origen_id,l.linea_id,
@@ -280,7 +280,7 @@ export function buildDocumentScreenSQL(section,schema,columns=new Set(),order='d
   return `
  WITH grouped AS MATERIALIZED (
   SELECT f.id,upper(btrim(v.farmacia_codigo)) AS code,v.articulo_id,
-   sum(v.unidades)::numeric AS units,sum(v.importe)::numeric AS sales
+   sum(v.unidades)::numeric AS units,sum(v.neto_farmatic)::numeric AS sales
   FROM ${q}.fm_ventas_analitica v ${join}
   WHERE ${range} AND nullif(btrim(v.articulo_id),'') IS NOT NULL
   GROUP BY f.id,upper(btrim(v.farmacia_codigo)),v.articulo_id

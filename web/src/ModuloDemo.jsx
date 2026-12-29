@@ -154,7 +154,7 @@ function columnsFor(module,pharmacyMap){
   case "ventas":return [...common,unit("pvp","PVP catálogo"),
     unit("saleUnitPrice","Precio venta/ud."),
     unit("purchaseCost","Coste medio/ud."),unit("unitMargin","Margen/ud."),
-    num("units","Uds. vendidas"),euroCol("value","Ventas netas"),
+    num("units","Uds. vendidas"),euroCol("value","PVP con descuento"),
     euroCol("margin","Margen total")];
   case "compras":return [cn,article,pharmacy,C("supplier","Proveedor","supplier"),num("units","Unidades"),
     unit("pvp","PVP catálogo"),C("puc","PUC compra","puc",unitEuro),
@@ -754,7 +754,7 @@ export default function ModuloDemo({module,pharmacies=[],clientSlug="ampedia",an
    const reason=kpiLoading?"":c.key==="ticketMedio"?
     salesTickets.status==="error"?"No se pudo consultar el ticket medio":
     realKpis.ticketMedio==null?"Sin operaciones válidas o ventas disponibles":
-    "Venta neta por operación":
+    "PVP con descuento por operación":
     isCommercial?
     commercialReady?"Ventas − compras del período, sin ajuste de existencias ni gastos":
      fastFailed||purchaseSummaryError?
@@ -769,7 +769,8 @@ export default function ModuloDemo({module,pharmacies=[],clientSlug="ampedia",an
       "Cobertura del coste histórico: "+percentage(fastSales.kpis.coberturaCostes)+
       ". No se muestra un margen parcial como si fuese total.":
       "No hay costes históricos suficientes para calcular un margen fiable":
-    "";
+    isMargin?"Margen estimado sobre el neto Farmatic con coste disponible":
+    c.key==="ventas"?"PVP con descuento":"";
    const progress=isDashboard?dashboardProgress(c.key):
     module==="compras"?taskPercent(purchaseProgress,purchaseSummaryScope,Boolean(fastPurchase)):
     module==="ventas"&&["ventas","unidades"].includes(c.key)?

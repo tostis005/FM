@@ -57,8 +57,8 @@ const analytics={
    ["EAN-002","Artículo B","Parafarmacia","B","15,99 €","9,20 €","6,79 €","35"],
    ["SKU-003","Artículo C","Sin clasificar","D","7,60 €","5,30 €","2,30 €","8"]
   ]},
- "ventas-tickets":{kpis:[["Tickets","1.248"],["Ticket medio","28,45 €"],["Ventas netas","35.505,60 €"]],
-  columns:["Ticket","Fecha","Farmacia","Líneas","Unidades","Importe neto","Empleado"],
+ "ventas-tickets":{kpis:[["Tickets","1.248"],["Ticket medio","28,45 €"],["PVP con descuento","35.505,60 €"]],
+  columns:["Ticket","Fecha","Farmacia","Líneas","Unidades","PVP con descuento","Empleado"],
   rows:[["T-20824","19/10/2026","Farmacia Centro","3","4","42,70 €","Empleado 01"],["T-20823","19/10/2026","Farmacia Norte","1","1","16,35 €","Empleado 02"]]},
  "ventas-devoluciones":{kpis:[["Devoluciones","22"],["Importe devuelto","328,90 €"],["Anulaciones","5"]],
   columns:["Documento","Fecha","Farmacia","Artículo","Unidades","Importe","Motivo"],

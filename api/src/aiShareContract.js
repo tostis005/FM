@@ -12,7 +12,7 @@ const STRUCTURE={
    {nombre:"farmacia_codigo",tipo:"texto",rol:"asignación a farmacia autorizada"},
    {nombre:"vendedor_id",tipo:"texto",rol:"identificador local de vendedor, no global"},
    {nombre:"articulo_id",tipo:"texto",rol:"identificador ERP de producto"},
-   {nombre:"importe",tipo:"importe",rol:"ventas netas de los movimientos"},
+   {nombre:"importe",tipo:"importe",rol:"ventas a PVP con descuento"},
    {nombre:"unidades",tipo:"número",rol:"unidades netas vendidas"}],
   relaciones:[
    "t.farmacia_codigo → farmetrica.farmacias.codigo_origen, con normalización de códigos de la farmacia/cliente",
@@ -22,8 +22,8 @@ const STRUCTURE={
    importe:"SUM(t.importe). Puede incluir devoluciones e IVA según la importación; no es beneficio.",
    unidades:"SUM(t.unidades).",
    movimientos:"COUNT(*) de movimientos de ventas.",
-   margen_estimado:"SUM(t.importe - t.unidades * a.pmc) para líneas con a.pmc>0 y datos de venta válidos. Usa coste ACTUAL, no coste histórico. NULL si no está contrastado.",
-   margen_estimado_pct:"100 * SUM(margen_estimado)/SUM(importe de las líneas con margen_estimado calculable). No es margen contable.",
+   margen_estimado:"SUM(t.neto_farmatic - t.unidades * a.pmc) para líneas con a.pmc>0 y datos de venta válidos. Usa coste ACTUAL, no coste histórico. NULL si no está contrastado.",
+   margen_estimado_pct:"100 * SUM(margen_estimado)/SUM(neto_farmatic de las líneas con margen_estimado calculable). No es margen contable.",
    lineas_con_coste:"COUNT(líneas con margen_estimado calculable)."
   }
  },

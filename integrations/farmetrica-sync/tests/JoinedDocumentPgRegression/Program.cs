@@ -45,6 +45,8 @@ static void Check(bool ok, string reason)
 }
 var doc="JOIN-VALIDATE-2026";
 var first = Row(sales,"J-1",doc,"1",15.15m,2,25.15m,"ART-1");
+first["importe_bruto"] = 26.15m;
+first["descuento_operacion"] = 1m;
 var second = Row(sales,"J-2",doc,"2",15.15m,-1,-10m,"ART-2");
 var result = await JoinedDocumentWriter.WriteAsync(db,"ampedia",pharmacy,sales,
     Batches(first,second),null,CancellationToken.None);
@@ -61,6 +63,8 @@ var change = await JoinedDocumentWriter.WriteAsync(db,"ampedia",pharmacy,sales,
 Check(change.Inserted==0 && change.Updated==1,"Un cambio solo en cabecera debe actualizarla");
 Check(await Count(db,"SELECT count(*) FROM ampedia.fm_ventas_lineas WHERE documento_id='JOIN-VALIDATE-2026'")==2,
     "Se alteró el número de líneas");
+Check(await Count(db,"SELECT count(*) FROM ampedia.fm_ventas_lineas WHERE documento_id='JOIN-VALIDATE-2026' AND importe_bruto=26.15 AND descuento_operacion=1")==1,
+    "Una plantilla anterior no debe borrar el bruto ni el descuento de operación");
 var duplicate = Row(sales,"J-3",doc,"1",14.25m,2,25.15m,"ART-1");
 try {
     await JoinedDocumentWriter.WriteAsync(db,"ampedia",pharmacy,sales,

@@ -26,6 +26,10 @@ BEGIN
   OR to_regclass(format('%I.fm_ventas_lineas',p_esquema)) IS NULL
  THEN RAISE EXCEPTION 'Esquema de ventas no autorizado o incompleto'; END IF;
  q:=format('%I',p_esquema);
+ IF to_regprocedure('farmetrica.activar_vista_pvp(text)') IS NOT NULL THEN
+  PERFORM farmetrica.activar_vista_pvp(p_esquema);
+  RETURN;
+ END IF;
  -- Vistas, no tablas: nunca eliminar o modificar ventas de Farmatic.
  -- Exactamente la misma lista de columnas que la migración 018.
  EXECUTE format($view$
@@ -42,7 +46,8 @@ BEGIN
    h.descuento_global AS descuento_operacion_documento,
    l.coste_historico,h.estado,
    h.total_documento,
-   greatest(h.recibido_en,l.recibido_en) AS sincronizado_en
+   greatest(h.recibido_en,l.recibido_en) AS sincronizado_en,
+   CASE WHEN l.devuelta IS TRUE THEN -abs(l.importe_neto) ELSE l.importe_neto END AS neto_farmatic
  FROM %s.fm_ventas_cabeceras h
  JOIN %s.fm_ventas_lineas l ON l.farmacia_codigo=h.farmacia_codigo
    AND l.sistema_origen=h.sistema_origen AND l.documento_id=h.documento_id
@@ -72,8 +77,8 @@ REVOKE ALL ON FUNCTION farmetrica.aplicar_exclusiones_ventas(text) FROM PUBLIC;
 DO $apply$
 DECLARE schema_row record;
 BEGIN
- FOR schema_row IN SELECT DISTINCT esquema_datos FROM farmetrica.clientes
-  WHERE to_regnamespace(esquema_datos) IS NOT NULL LOOP
+ FOR schema_row IN SELECT DISTINCT esquema_datos FROM farmetrica.clientes c
+  WHERE coalesce(to_jsonb(c)->>'demo_origen_slug','')='' AND to_regnamespace(esquema_datos) IS NOT NULL LOOP
   PERFORM farmetrica.aplicar_exclusiones_ventas(schema_row.esquema_datos);
  END LOOP;
 END $apply$;

@@ -208,6 +208,8 @@ SELECT
     TRY_CONVERT(decimal(20,6), l.DescuentoLinea) AS descuento_linea,
     CAST('importe' AS varchar(20)) AS descuento_linea_tipo,
     TRY_CONVERT(decimal(20,6), l.ImporteNeto) AS importe_neto,
+    TRY_CONVERT(decimal(20,6), l.ImporteBruto) AS importe_bruto,
+    TRY_CONVERT(decimal(20,6), l.DescuentoOpera) AS descuento_operacion,
     CAST(NULL AS decimal(20,6)) AS impuesto_linea,
     CAST(NULL AS decimal(20,6)) AS coste_historico,
     CAST(NULL AS decimal(20,6)) AS bonificacion_unidades,
@@ -215,7 +217,7 @@ SELECT
     CAST(NULL AS bit) AS eliminado_logicamente,
     CAST(NULL AS bit) AS linea_eliminada
 FROM {{TABLE:dbo.Venta}} AS v
-LEFT JOIN {{TABLE:dbo.LineaVenta}} AS l ON l.IdVenta = v.IdVenta
+LEFT JOIN {{TABLE:dbo.vLineaVenta}} AS l ON l.IdVenta = v.IdVenta AND l.Empresa = v.Empresa
 """;
 
 
@@ -226,14 +228,23 @@ LEFT JOIN {{TABLE:dbo.LineaVenta}} AS l ON l.IdVenta = v.IdVenta
         var currentFull = SalesDocuments.TrimEnd();
         var currentIncremental = currentFull +
             "\nWHERE v.FechaHora >= @desde AND v.FechaHora < @hasta";
-        var oldFull = currentFull.Replace(
+        var previous = currentFull.ReplaceLineEndings("\n").Replace(
+            "    TRY_CONVERT(decimal(20,6), l.ImporteBruto) AS importe_bruto,\n" +
+            "    TRY_CONVERT(decimal(20,6), l.DescuentoOpera) AS descuento_operacion,\n", "")
+            .Replace("dbo.vLineaVenta", "dbo.LineaVenta").Replace(" AND l.Empresa = v.Empresa", "");
+        static string WithoutLineType(string text) => text.Replace(
             "NULLIF(LTRIM(RTRIM(CONVERT(varchar(100), l.Codigo))), '') AS articulo_id,\n" +
             "    CONVERT(varchar(100), l.TipoLinea) AS tipo_linea_origen,",
             "CONVERT(varchar(100), l.Codigo) AS articulo_id,");
-        var oldIncremental = oldFull +
-            "\nWHERE v.FechaHora >= @desde AND v.FechaHora < @hasta";
-        return sql.Trim().Equals(oldFull, StringComparison.Ordinal) ? currentFull :
-            sql.Trim().Equals(oldIncremental, StringComparison.Ordinal) ? currentIncremental : sql;
+        var input = sql.Trim().ReplaceLineEndings("\n");
+        foreach (var template in new[] { previous, WithoutLineType(previous), WithoutLineType(currentFull) })
+        {
+            var full = template.ReplaceLineEndings("\n");
+            if (input == full) return currentFull;
+            if (input == full + "\nWHERE v.FechaHora >= @desde AND v.FechaHora < @hasta")
+                return currentIncremental;
+        }
+        return sql;
     }
 
     // dbo.Recep contiene cabeceras; dbo.LINEARECEP tiene el coste de compra
@@ -306,7 +317,7 @@ FROM {{TABLE:dbo.Vendedor}} AS v
     private static readonly IReadOnlyDictionary<string, HashSet<string>> LegacyOptional = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase)
     {
         ["ventas"] = new(StringComparer.OrdinalIgnoreCase) { "descuento_linea", "descuento_operacion" },
-        ["ventas_completas"] = new(StringComparer.OrdinalIgnoreCase) { "tipo_linea_origen" },
+        ["ventas_completas"] = new(StringComparer.OrdinalIgnoreCase) { "tipo_linea_origen", "importe_bruto", "descuento_operacion" },
         ["compras"] = new(StringComparer.OrdinalIgnoreCase) { "hora_recepcion", "fecha_hora_recepcion", "numero_pedido", "albaran_id", "condicion_id", "proveedor_nombre", "descripcion", "vendedor_id", "recepcion_actualizada", "recepcion_demorada" },
         ["articulos"] = new(StringComparer.OrdinalIgnoreCase) { "presentacion", "situacion", "puc", "pmc", "proveedor_habitual_id", "fecha_ultima_entrada", "fecha_ultima_salida", "segmento_comercial", "subcategoria", "clasificacion_origen", "clasificacion_confianza", "cn_normalizado" },
         ["proveedores"] = new(StringComparer.OrdinalIgnoreCase) { "direccion", "codigo_postal", "poblacion", "provincia", "web", "descuento" }

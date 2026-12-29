@@ -113,7 +113,7 @@ export function setupGenericosReales(app,pool,{requireTenantModule}){
     hasSales&&f.ids.length?pool.query(`
       WITH c AS MATERIALIZED (
         SELECT v.farmacia_codigo,v.articulo_id,
-          sum(v.unidades) AS unidades,sum(v.importe) AS importe
+          sum(v.unidades) AS unidades,sum(v.importe) AS importe,sum(v.neto_farmatic) AS basis
         FROM ${schema}.fm_ventas_analitica v
         JOIN farmetrica.farmacias scope ON scope.cliente_slug=$4
           AND upper(btrim(v.farmacia_codigo))=${pharmacyDataCodeSQL("scope")}
@@ -123,7 +123,7 @@ export function setupGenericosReales(app,pool,{requireTenantModule}){
         GROUP BY v.farmacia_codigo,v.articulo_id
       )
       SELECT n.dcpf,n.cn,f.id::int AS "pharmacyId",
-        sum(c.unidades)::float8 AS units,sum(c.importe)::float8 AS revenue
+        sum(c.unidades)::float8 AS units,sum(c.importe)::float8 AS revenue,sum(c.basis)::float8 AS basis
       FROM c ${ph} ${art} ${nJoin}
       WHERE f.id=ANY($3::int[]) ${detail?"AND n.dcpf=$6":""} GROUP BY n.dcpf,n.cn,f.id`,scopedArgs):{rows:[]},
     hasBuys&&f.ids.length?pool.query(`
@@ -246,7 +246,7 @@ export function setupGenericosReales(app,pool,{requireTenantModule}){
     g.salesUnits+=Number(s.units);g.revenue+=Number(s.revenue);
     const k=String(s.pharmacyId)+"|"+s.dcpf;
     const curr=salesPh.get(k)||{units:0,revenue:0};
-    curr.units+=Number(s.units);curr.revenue+=Number(s.revenue);salesPh.set(k,curr);
+    curr.units+=Number(s.units);curr.revenue+=Number(s.basis);salesPh.set(k,curr);
    }
    for(const g of sums.values()){
     g.averagePuc=g.pricedUnits>0?round(g.paidCost/g.pricedUnits):null;

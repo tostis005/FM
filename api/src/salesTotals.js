@@ -14,8 +14,8 @@ export function buildSalesTotalsSql(schema,granularity,hasHistoricalCost=true){
  const product="nullif(btrim(v.articulo_id),'') IS NOT NULL";
  const costValue=hasHistoricalCost?"v.coste_historico":"NULL::numeric";
  const costed=`${product} AND ${costValue} IS NOT NULL AND ${costValue}>=0`;
- const marginExpr=`coalesce(sum(v.importe-v.unidades*${costValue}) FILTER (WHERE ${costed}),0)`;
- const salesCostedExpr=`coalesce(sum(v.importe) FILTER (WHERE ${costed}),0)`;
+ const marginExpr=`coalesce(sum(v.neto_farmatic-v.unidades*${costValue}) FILTER (WHERE ${costed}),0)`;
+ const salesCostedExpr=`coalesce(sum(v.neto_farmatic) FILTER (WHERE ${costed}),0)`;
  const pricedExpr=`count(*) FILTER (WHERE ${costed})`;
  const productCountExpr=`count(*) FILTER (WHERE ${product})`;
  // Para 12/6/3 meses basta un GROUP BY mensual. La ventana suma solo los
@@ -51,8 +51,8 @@ export function buildSalesTotalsSql(schema,granularity,hasHistoricalCost=true){
    SELECT date_trunc('month',v.fecha) AS mes,
      date_trunc('${granularity}',v.fecha) AS periodo,
      v.importe,CASE WHEN ${product} THEN v.unidades ELSE 0 END AS unidades,
-     CASE WHEN ${costed} THEN v.importe-v.unidades*${costValue} ELSE 0 END AS margin,
-     CASE WHEN ${costed} THEN v.importe ELSE 0 END AS sales_with_cost,
+     CASE WHEN ${costed} THEN v.neto_farmatic-v.unidades*${costValue} ELSE 0 END AS margin,
+     CASE WHEN ${costed} THEN v.neto_farmatic ELSE 0 END AS sales_with_cost,
      CASE WHEN ${costed} THEN 1 ELSE 0 END AS costed_count,
      CASE WHEN ${product} THEN 1 ELSE 0 END AS product_count
    FROM ${table}.fm_ventas_analitica v

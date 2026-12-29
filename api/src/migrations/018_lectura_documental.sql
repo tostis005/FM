@@ -15,6 +15,9 @@ BEGIN
     OR to_regclass(format('%I.fm_recepciones_lineas',p_esquema)) IS NULL
  THEN RAISE EXCEPTION 'Modelo documental 016 no aplicado para %',p_esquema; END IF;
  q:=format('%I',p_esquema);
+ IF to_regprocedure('farmetrica.activar_vista_pvp(text)') IS NOT NULL THEN
+  PERFORM farmetrica.activar_vista_pvp(p_esquema);
+ ELSE
  EXECUTE format($sales$
  CREATE OR REPLACE VIEW %s.fm_ventas_analitica AS
  SELECT h.farmacia_codigo,
@@ -29,7 +32,8 @@ BEGIN
    h.descuento_global AS descuento_operacion_documento,
    l.coste_historico,h.estado,
    h.total_documento,
-   greatest(h.recibido_en,l.recibido_en) AS sincronizado_en
+   greatest(h.recibido_en,l.recibido_en) AS sincronizado_en,
+   CASE WHEN l.devuelta IS TRUE THEN -abs(l.importe_neto) ELSE l.importe_neto END AS neto_farmatic
  FROM %s.fm_ventas_cabeceras h
  JOIN %s.fm_ventas_lineas l ON l.farmacia_codigo=h.farmacia_codigo
   AND l.sistema_origen=h.sistema_origen AND l.documento_id=h.documento_id
@@ -37,6 +41,7 @@ BEGIN
   AND NOT l.eliminada_logicamente AND coalesce(l.anulada,false)=false
   AND lower(btrim(h.estado)) NOT IN ('anulado','anulada','cancelado','cancelada','void')
  $sales$,q,q,q);
+ END IF;
  EXECUTE format($buys$
  CREATE OR REPLACE VIEW %s.fm_recepciones_analitica AS
  SELECT h.farmacia_codigo,

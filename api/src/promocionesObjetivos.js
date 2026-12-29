@@ -1,3 +1,4 @@
+import {discountedSaleSQL,saleHeaderFilter} from "./salesAmounts.js";
 // Consulta acotada de catálogo y ventas para el preparador de objetivos.
 // Sólo expone farmacias autorizadas, CN reales y agregados, nunca tickets.
 import {pharmacyDataCodeSQL} from "./pharmacyCodes.js";
@@ -254,7 +255,7 @@ export function setupPromotionObjectives(app,pool,{requireTenantModule}){
        upper(btrim(l.farmacia_codigo::text)) AS pharmacy_code,
        btrim(l.articulo_origen_id::text) AS article_id,
        CASE WHEN l.devuelta IS TRUE THEN -abs(l.cantidad) ELSE l.cantidad END AS unidades,
-       CASE WHEN l.devuelta IS TRUE THEN -abs(l.importe_neto) ELSE l.importe_neto END AS importe
+       ${discountedSaleSQL} AS importe
       FROM "${schema}".fm_ventas_lineas l
       WHERE btrim(l.articulo_origen_id::text)=ANY($${candidateParam}::text[])
         AND NOT l.eliminada_logicamente AND coalesce(l.anulada,false)=false
@@ -270,6 +271,7 @@ export function setupPromotionObjectives(app,pool,{requireTenantModule}){
       SELECT h.fecha FROM "${schema}".fm_ventas_cabeceras h
       WHERE h.farmacia_codigo=v.farmacia_codigo AND h.sistema_origen=v.sistema_origen
         AND h.documento_id=v.documento_id
+        AND ${saleHeaderFilter(schema)}
         AND h.lineas_completas AND NOT h.eliminado_logicamente
         AND lower(btrim(h.estado)) NOT IN ('anulado','anulada','cancelado','cancelada','void')
         AND (${windows.join(" OR ")})

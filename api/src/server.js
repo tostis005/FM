@@ -481,6 +481,8 @@ try {
   } else {
     console.info("Base de datos inicializada: omitiendo DDL histórico al arrancar la API.");
   }
+  const pvp=await pool.query("SELECT to_regnamespace('fm_cierres_antes_pvp') IS NOT NULL AND to_regprocedure('farmetrica.activar_vista_pvp(text)') IS NOT NULL AS ready");
+  if(!pvp.rows[0]?.ready)throw Error("Antes de iniciar esta versión aplica 080, valida el histórico y activa 081 (docs/ventas-pvp.md).");
   // Migración pequeña e independiente de las tablas de ventas.
   const claimsTable=await pool.query("SELECT to_regclass('farmetrica.abonos_laboratorio') IS NOT NULL AS ready");
   if(!claimsTable.rows[0]?.ready)await pool.query(await readFile(new URL("./migrations/077_abonos_laboratorio.sql",import.meta.url),"utf8"));

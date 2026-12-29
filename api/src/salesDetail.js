@@ -81,12 +81,12 @@ export function buildSalesDetailSQL(schema,sortKey="value",sortDir="desc",
     CASE WHEN gc.priced_units>0 THEN gc.cost/gc.priced_units ELSE ${catalogCost("v")} END AS "globalPurchaseCost",
     CASE WHEN gc.priced_units>0 THEN 'Compras ponderadas'
       WHEN v.pmc>0 THEN 'PMC catálogo' ELSE NULL END AS "globalCostSource",
-    CASE WHEN v.units>0 THEN v.value/v.units-
+    CASE WHEN v.units>0 THEN v.basis/v.units-
       (CASE WHEN gc.priced_units>0 THEN gc.cost/gc.priced_units ELSE ${catalogCost("v")} END)
       ELSE NULL END AS "globalUnitMargin",
-    v.value-v.units*(CASE WHEN gc.priced_units>0 THEN gc.cost/gc.priced_units ELSE ${catalogCost("v")} END) AS "globalMargin",
-    100*(v.value-v.units*(CASE WHEN gc.priced_units>0 THEN gc.cost/gc.priced_units ELSE ${catalogCost("v")} END))
-      /NULLIF(v.value,0) AS "globalMarginPct"
+    v.basis-v.units*(CASE WHEN gc.priced_units>0 THEN gc.cost/gc.priced_units ELSE ${catalogCost("v")} END) AS "globalMargin",
+    100*(v.basis-v.units*(CASE WHEN gc.priced_units>0 THEN gc.cost/gc.priced_units ELSE ${catalogCost("v")} END))
+      /NULLIF(v.basis,0) AS "globalMarginPct"
    FROM visible v LEFT JOIN global_costs gc
      ON gc."pharmacyId"=v."pharmacyId" AND gc.cn=v.cn
  ),
@@ -99,7 +99,7 @@ export function buildSalesDetailSQL(schema,sortKey="value",sortDir="desc",
  ),
  raw AS MATERIALIZED (
   SELECT upper(btrim(v.farmacia_codigo)) AS code,v.articulo_id,
-    sum(v.unidades)::float8 AS units,sum(v.importe)::float8 AS value
+    sum(v.unidades)::float8 AS units,sum(v.importe)::float8 AS value,sum(v.neto_farmatic)::float8 AS basis
   FROM ${t}.fm_ventas_analitica v
   WHERE upper(btrim(v.farmacia_codigo))=ANY($3::text[])
     AND v.fecha >= $1::date AND v.fecha < ($2::date+interval '1 day')
@@ -107,7 +107,7 @@ export function buildSalesDetailSQL(schema,sortKey="value",sortDir="desc",
   GROUP BY 1,2
  ),
  catalog AS MATERIALIZED (
-  SELECT pm.pharmacy_id AS "pharmacyId",r.code,r.articulo_id,r.units,r.value,
+  SELECT pm.pharmacy_id AS "pharmacyId",r.code,r.articulo_id,r.units,r.value,r.basis,
     coalesce(nullif(btrim(a.codigo_nacional),''),btrim(r.articulo_id)) AS cn,
     nullif(btrim(a.codigo_nacional),'') AS "nationalCode",
     r.articulo_id AS "sourceId",coalesce(nullif(a.nombre,''),r.articulo_id) AS name,
@@ -118,7 +118,7 @@ export function buildSalesDetailSQL(schema,sortKey="value",sortDir="desc",
  grouped AS MATERIALIZED (
   SELECT "pharmacyId",cn,max("nationalCode") AS "nationalCode",
     max("sourceId") AS "sourceId",max(name) AS name,max(family) AS family,
-    max(pmc) AS pmc,max(pvp) AS pvp,sum(units)::float8 AS units,sum(value)::float8 AS value
+    max(pmc) AS pmc,max(pvp) AS pvp,sum(units)::float8 AS units,sum(value)::float8 AS value,sum(basis)::float8 AS basis
   FROM catalog GROUP BY "pharmacyId",cn HAVING sum(units)>0
  ),
  ranked AS (
@@ -144,7 +144,7 @@ export function buildSalesDetailSQL(schema,sortKey="value",sortDir="desc",
   WHERE ${salesColumnWhereSQL("x","$9",columnFilters)}
  ),
  page AS MATERIALIZED (
-  SELECT "pharmacyId",cn,name,family,units,value,pmc,pvp,"abcdClass",
+  SELECT "pharmacyId",cn,name,family,units,value,basis,pmc,pvp,"abcdClass",
     count(*) OVER()::int AS "__totalFiltered",
     ${sortExpressions[sortKey]} AS "__order"
   FROM filtered
@@ -161,11 +161,11 @@ export function buildSalesDetailSQL(schema,sortKey="value",sortDir="desc",
   CASE WHEN ${unitCost} IS NOT NULL THEN round(${unitCost}::numeric,4)::float8 ELSE NULL END AS "purchaseCost",
   CASE WHEN ${soldPrice} IS NOT NULL THEN round(${soldPrice}::numeric,4)::float8 ELSE NULL END AS "saleUnitPrice",
   CASE WHEN ${soldPrice} IS NOT NULL AND ${unitCost} IS NOT NULL THEN
-    round((${soldPrice}-${unitCost})::numeric,4)::float8 ELSE NULL END AS "unitMargin",
+    round((p.basis/nullif(p.units,0)-${unitCost})::numeric,4)::float8 ELSE NULL END AS "unitMargin",
   CASE WHEN ${unitCost} IS NOT NULL THEN
-    round((p.value-p.units*${unitCost})::numeric,2)::float8 ELSE NULL END AS margin,
-  CASE WHEN p.value<>0 AND ${unitCost} IS NOT NULL THEN
-    round((100*(p.value-p.units*${unitCost})/p.value)::numeric,2)::float8 ELSE NULL END AS "marginPct"
+    round((p.basis-p.units*${unitCost})::numeric,2)::float8 ELSE NULL END AS margin,
+  CASE WHEN p.basis<>0 AND ${unitCost} IS NOT NULL THEN
+    round((100*(p.basis-p.units*${unitCost})/p.basis)::numeric,2)::float8 ELSE NULL END AS "marginPct"
  FROM page p LEFT JOIN costs co
    ON co."pharmacyId"=p."pharmacyId" AND co.cn=p.cn
  ORDER BY p."__order" ${directions} NULLS LAST,p."pharmacyId",p.cn`;

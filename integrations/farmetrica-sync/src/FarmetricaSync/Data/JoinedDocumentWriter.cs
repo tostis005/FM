@@ -123,14 +123,19 @@ SELECT
     EXISTS (SELECT 1 FROM information_schema.columns
             WHERE table_schema=@schema AND table_name='fm_ventas_lineas'
               AND column_name='tipo_linea_origen')
+    AND (SELECT count(*) FROM information_schema.columns
+         WHERE table_schema=@schema AND table_name='fm_ventas_lineas'
+          AND column_name IN ('importe_bruto','descuento_operacion'))=2
 """, conn);
             schemaCheck.Parameters.AddWithValue("schema", schema);
             if (!(bool)(await schemaCheck.ExecuteScalarAsync(ct) ?? false))
                 throw new InvalidOperationException(
-                    "Falta la migración 019 de líneas de venta sin artículo en PostgreSQL. " +
+                    "Falta la migración 080 o la 019 de líneas de venta sin artículo en PostgreSQL. " +
                     "Aplicarla antes de lanzar una carga histórica; no se ha leído Farmatic.");
         }
 
+        bool pvpActive = sales && await ScalarAsync(conn,
+            "SELECT CASE WHEN to_regnamespace('fm_cierres_antes_pvp') IS NULL THEN 0 ELSE 1 END", ct) == 1;
         string stage = Validation.Q("fs_doc_" + Guid.NewGuid().ToString("N"));
         var cols = new[] { "farmacia_codigo" }.Concat(entity.Columns.Select(c => c.Name)).ToArray();
         string fields = string.Join(", ", cols.Select(Validation.Q));
@@ -258,6 +263,22 @@ SELECT
         if (badEmpty > 0)
             throw new InvalidOperationException($"JOIN incompleto: {badEmpty} registros sin claves o cantidad.");
 
+        if (pvpActive)
+        {
+            long invalidAmounts = await ScalarAsync(conn, $@"
+                SELECT count(*) FROM (
+                    SELECT documento_id FROM {stage}
+                    WHERE linea_id IS NOT NULL AND NOT coalesce(linea_eliminada,false)
+                      AND NOT coalesce(eliminado_logicamente,false)
+                    GROUP BY documento_id
+                    HAVING bool_or(precio_unitario IS NULL OR importe_neto IS NULL
+                        OR (coalesce(descuento_linea,0)<>0 AND descuento_linea_tipo IS DISTINCT FROM 'importe'))
+                       OR abs(sum(coalesce(descuento_operacion,0))-coalesce(max(descuento_global),0))>=0.005
+                ) invalid", ct);
+            if (invalidAmounts > 0)
+                throw new InvalidOperationException($"PVP incompleto o descuento sin conciliar en {invalidAmounts} documentos. No se ha publicado el lote.");
+        }
+
         // All staging is private and complete. Only now open a transaction
         // for live tables, where regular SELECTs remain MVCC-nonblocking.
         progress?.Invoke(new("Publicando cabeceras y líneas (transacción)", rows, batches, 0, 0, 0, 0));
@@ -306,7 +327,7 @@ SELECT
             DO UPDATE SET {headerUpdates} WHERE {headerChanges}", ct, tx, source);
 
         string lineCols = sales
-            ? "articulo_origen_id,cantidad,precio_unitario,descuento_linea,descuento_linea_tipo,importe_neto,impuestos,coste_historico,eliminada_logicamente,modificado_origen,tipo_linea_origen"
+            ? "articulo_origen_id,cantidad,precio_unitario,descuento_linea,descuento_linea_tipo,importe_neto,impuestos,coste_historico,eliminada_logicamente,modificado_origen,tipo_linea_origen,importe_bruto,descuento_operacion"
             : "articulo_origen_id,cantidad,precio_unitario_bruto,descuento_comercial,descuento_tipo,bonificacion_unidades,coste_neto,impuestos,eliminada_logicamente,modificado_origen";
         string[] lineFields = lineCols.Split(',');
         string colsForLine = string.Join(",",new[] { "farmacia_codigo","sistema_origen","documento_id","linea_id" }
@@ -314,7 +335,7 @@ SELECT
         string lineSelect = sales
             ? @"s.articulo_id,s.unidades,s.precio_unitario,s.descuento_linea,
                 s.descuento_linea_tipo,s.importe_neto,s.impuesto_linea,s.coste_historico,
-                coalesce(s.linea_eliminada,false),s.modificado_origen,s.tipo_linea_origen"
+                coalesce(s.linea_eliminada,false),s.modificado_origen,s.tipo_linea_origen,s.importe_bruto,s.descuento_operacion"
             : @"s.articulo_id,s.unidades,s.precio_unitario,s.descuento_linea,
                 s.descuento_linea_tipo,s.bonificacion_unidades,s.importe_neto,s.impuesto_linea,
                 coalesce(s.linea_eliminada,false),s.modificado_origen";
@@ -326,13 +347,19 @@ SELECT
                AND t.documento_id=s.documento_id AND t.linea_id=s.linea_id
             WHERE nullif(btrim(s.linea_id),'') IS NOT NULL AND t.linea_id IS NULL", ct, tx, source);
         progress?.Invoke(new("Insertando o actualizando líneas", rows, batches, 0, 0, 0, 0));
+        // Una consulta personalizada antigua no debe borrar campos ya sincronizados.
+        string UpdateValue(string col) => col == "importe_bruto" || (!pvpActive && col == "descuento_operacion")
+            ? $"coalesce(EXCLUDED.{Validation.Q(col)},current.{Validation.Q(col)})"
+            : $"EXCLUDED.{Validation.Q(col)}";
+        var lineUpdates = string.Join(", ", lineFields.Select(col => $"{Validation.Q(col)} = {UpdateValue(col)}"));
+        var lineChanges = string.Join(" OR ", lineFields.Select(col => $"current.{Validation.Q(col)} IS DISTINCT FROM {UpdateValue(col)}"));
         long updatedLines = await ExecuteAsync(conn, $@"
             INSERT INTO {detail} AS current ({colsForLine})
             SELECT s.farmacia_codigo,@source,s.documento_id,s.linea_id,{lineSelect}
             FROM {stage} s WHERE nullif(btrim(s.linea_id),'') IS NOT NULL
             ON CONFLICT (farmacia_codigo,sistema_origen,documento_id,linea_id)
-            DO UPDATE SET {SetValues(lineFields)}, recibido_en=now()
-            WHERE {ChangePredicate(lineFields)}", ct, tx, source);
+            DO UPDATE SET {lineUpdates}, recibido_en=now()
+            WHERE {lineChanges}", ct, tx, source);
         progress?.Invoke(new("Confirmando transacción documental", rows, batches, 0, 0, 0, 0));
         await tx.CommitAsync(ct);
         long added = newHeaders + newLines;

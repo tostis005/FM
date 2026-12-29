@@ -27,9 +27,9 @@ export function buildAnalysis(tables,filters={},asOf=new Date()){
   [id,sum(items,p=>p.unidades*p.puc)/sum(items,"unidades")]));
  const saleGroups=group(sales,v=>key(v.farmaciaId,v.cn));
  const salesRows=[...saleGroups].map(([id,items])=>{
-  const [pharmacyId,cn]=id.split("|"),a=articleMap.get(cn),units=sum(items,"unidades"),revenue=round(sum(items,"importeNeto")),cost=costs.get(id);
-  return {id,pharmacyId,cn,name:a.descripcion,family:a.familia,pvp:a.pvp,units,value:revenue,
-   margin:cost==null?null:round(revenue-units*cost),marginPct:cost==null||!revenue?null:round((revenue-units*cost)/revenue*100),
+  const [pharmacyId,cn]=id.split("|"),a=articleMap.get(cn),units=sum(items,"unidades"),revenue=round(sum(items,"pvpConDescuento")),net=round(sum(items,"importeNeto")),cost=costs.get(id);
+  return {id,pharmacyId,cn,name:a.descripcion,family:a.familia,pvp:a.pvp,units,value:revenue,net,
+   margin:cost==null?null:round(net-units*cost),marginPct:cost==null||!net?null:round((net-units*cost)/net*100),
    purchaseCost:cost==null?null:round(cost,4)};
  }).sort((a,b)=>b.value-a.value);
  const buyGroups=group(purchases,p=>key(p.farmaciaId,p.cn,p.proveedorId));
@@ -92,13 +92,13 @@ export function buildAnalysis(tables,filters={},asOf=new Date()){
    const cost=costs.get(key(v.farmaciaId,v.cn));
    return cost==null?0:v.importeNeto-v.unidades*cost;
   });
-  return {month,ventas:round(sum(ms,"importeNeto")),compras:round(sum(mp,"total")),
+  return {month,ventas:round(sum(ms,"pvpConDescuento")),compras:round(sum(mp,"total")),
    margen:round(estimatedMargin),genericos:round(sum(mp.filter(v=>articleMap.get(v.cn)?.generico),"total")),
    unidades:sum(ms,"unidades")};
  });
  const coveredSales=salesRows.filter(r=>r.margin!=null);
  const kpis={
-  ventas:round(sum(sales,"importeNeto")),unidades:sum(sales,"unidades"),
+  ventas:round(sum(sales,"pvpConDescuento")),unidades:sum(sales,"unidades"),
   compras:round(sum(purchases,"total")),proveedores:supplierRows.length,
   articulosVendidos:new Set(sales.filter(v=>v.unidades>0).map(v=>v.cn)).size,
   articulosComprados:new Set(purchases.filter(v=>v.unidades>0).map(v=>v.cn)).size,
@@ -109,7 +109,7 @@ export function buildAnalysis(tables,filters={},asOf=new Date()){
   reposicionCoste:round(sum(replenishmentRows,"needValue")),
   potencialCompra:round(sum(buyRows,"potential")),
   margen:round(sum(coveredSales,"margin")),
-  margenPct:sum(coveredSales,"value")>0?round(100*sum(coveredSales,"margin")/sum(coveredSales,"value")):null,
+  margenPct:sum(coveredSales,"net")>0?round(100*sum(coveredSales,"margin")/sum(coveredSales,"net")):null,
   coberturaCostes:salesRows.length?round(100*coveredSales.length/salesRows.length):0,
   compraGenericos:round(sum(genericRows,"value")),
   potencialGenericos:round(sum(genericRows,"potential")),

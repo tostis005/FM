@@ -28,7 +28,7 @@ BEGIN
    farmacia_codigo text NOT NULL, sistema_origen text NOT NULL, documento_id text NOT NULL,
    linea_id text NOT NULL, articulo_origen_id text,
    cantidad numeric(20,6) NOT NULL, precio_unitario numeric(20,6),
-   tipo_linea_origen text,
+   tipo_linea_origen text, importe_bruto numeric(20,6), descuento_operacion numeric(20,6),
    descuento_linea numeric(20,6), descuento_linea_tipo text,
    importe_neto numeric(20,6), impuestos numeric(20,6),
    coste_historico numeric(20,6), devuelta boolean, anulada boolean,

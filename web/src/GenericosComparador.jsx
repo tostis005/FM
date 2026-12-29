@@ -601,7 +601,7 @@ export default function GenericosComparador({clientSlug,pharmacies=[],canEdit=fa
     history&&<div className="fm-gof-history-kpis">
      <div><small>Unidades vendidas · período seleccionado</small>
       <strong>{history.salesAvailable?integers(history.soldUnits):"—"}</strong></div>
-     <div><small>Venta neta histórica</small><strong>{history.salesAvailable?euros(history.salesRevenue):"—"}</strong></div>
+     <div><small>PVP histórico con descuento</small><strong>{history.salesAvailable?euros(history.salesRevenue):"—"}</strong></div>
      <div><small>PUC origen ponderado · sin IVA</small>
       <strong>{opportunityDetailBusy?"Calculando…":euros(currentNet)}</strong></div>
      <div><small>Ahorro máximo teórico · 100 %</small><strong>{opportunityDetailBusy?"Calculando…":euros(maximumSaving)}</strong></div>

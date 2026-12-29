@@ -36,19 +36,19 @@ export function buildSalesSummarySql(schema,granularity,hasProductFilters=false)
  return `
  WITH sales_scope AS MATERIALIZED (
   SELECT f.id::text AS pharmacy_id,upper(btrim(v.farmacia_codigo)) AS source_code,
-    v.articulo_id,v.fecha,v.unidades,v.importe
+    v.articulo_id,v.fecha,CASE WHEN nullif(btrim(v.articulo_id),'') IS NOT NULL THEN v.unidades ELSE 0 END unidades,
+    v.importe,v.neto_farmatic
   FROM ${tbl}.fm_ventas_analitica v JOIN farmetrica.farmacias f
     ON f.cliente_slug=$4 AND upper(btrim(v.farmacia_codigo))=${pharmacyDataCodeSQL("f")}
   WHERE f.id=ANY($3::int[]) AND v.fecha >= $1::date AND v.fecha < $2::date+interval '1 day'
-    AND nullif(btrim(v.articulo_id),'') IS NOT NULL
  ),
  raw_products AS MATERIALIZED (
   SELECT pharmacy_id,source_code,articulo_id,
-   sum(unidades)::float8 AS units,sum(importe)::float8 AS value
-  FROM sales_scope GROUP BY pharmacy_id,source_code,articulo_id
+   sum(unidades)::float8 AS units,sum(importe)::float8 AS value,sum(neto_farmatic)::float8 AS basis
+  FROM sales_scope WHERE nullif(btrim(articulo_id),'') IS NOT NULL GROUP BY pharmacy_id,source_code,articulo_id
  ),
  catalog AS MATERIALIZED (
-  SELECT k.pharmacy_id,k.source_code,k.articulo_id,k.units,k.value,
+  SELECT k.pharmacy_id,k.source_code,k.articulo_id,k.units,k.value,k.basis,
     coalesce(nullif(btrim(a.codigo_nacional),''),btrim(k.articulo_id)) AS cn,
     coalesce(nullif(a.nombre,''),k.articulo_id) AS name,
     coalesce(a.familia,'') AS family,a.pmc::float8 AS pmc
@@ -77,12 +77,12 @@ export function buildSalesSummarySql(schema,granularity,hasProductFilters=false)
  series AS (${seriesSql}),
  product_groups AS MATERIALIZED (
   SELECT pharmacy_id AS "pharmacyId",cn,max(name) AS name,max(family) AS family,max(pmc) AS pmc,
-    sum(units)::float8 AS units,sum(value)::float8 AS value
+    sum(units)::float8 AS units,sum(value)::float8 AS value,sum(basis)::float8 AS basis
   FROM catalog GROUP BY pharmacy_id,cn
  ),
  visible_groups AS MATERIALIZED (
   SELECT pharmacy_id AS "pharmacyId",cn,max(name) AS name,max(family) AS family,max(pmc) AS pmc,
-    sum(units)::float8 AS units,sum(value)::float8 AS value
+    sum(units)::float8 AS units,sum(value)::float8 AS value,sum(basis)::float8 AS basis
   FROM active_products GROUP BY pharmacy_id,cn
  ),
  ranking AS (
@@ -100,7 +100,7 @@ export function buildSalesSummarySql(schema,granularity,hasProductFilters=false)
   FROM ranking r
  ),
  top_products AS (
-  SELECT v."pharmacyId",v.cn,v.name,v.family,v.units,v.value,
+  SELECT v."pharmacyId",v.cn,v.name,v.family,v.units,v.value,v.basis,
     c."abcdClass",v.pmc
   FROM visible_groups v JOIN classified c
     ON c."pharmacyId"=v."pharmacyId" AND c.cn=v.cn
@@ -127,9 +127,9 @@ export function buildSalesSummarySql(schema,granularity,hasProductFilters=false)
  products_with_margin AS (
   SELECT t."pharmacyId",t.cn,t.name,t.family,t.units,t.value,t."abcdClass",
     CASE WHEN pc.priced_units>0
-      THEN round((t.value-t.units*(pc.cost/pc.priced_units))::numeric,2)::float8
+      THEN round((t.basis-t.units*(pc.cost/pc.priced_units))::numeric,2)::float8
       WHEN t.pmc IS NOT NULL
-      THEN round((t.value-t.units*t.pmc)::numeric,2)::float8
+      THEN round((t.basis-t.units*t.pmc)::numeric,2)::float8
       ELSE NULL END AS margin
   FROM top_products t LEFT JOIN purchase_cns pc
    ON pc.pharmacy_id=t."pharmacyId" AND pc.cn=t.cn

@@ -87,6 +87,7 @@ test("SQL utiliza índices por farmacia y fecha y respeta documentos completos",
   assert.doesNotMatch(sql,/upper\(btrim\(h\.farmacia_codigo\)\)/i);
  }
  const sale=buildDashboardMonthSQL("ampedia","ventas");
+ assert.match(sale,/sum\(coalesce\(l\.pvp_con_dto,farmetrica\.pvp_con_dto/);
  assert.match(sale,/l\.importe_neto/);
  assert.match(sale,/coalesce\(l\.anulada,false\)=false/);
  const purchase=buildDashboardMonthSQL("ampedia","compras");

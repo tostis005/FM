@@ -52,3 +52,28 @@ jobs:
           FROM pg_stat_progress_create_index
           WHERE relid=to_regclass('ampedia.ventas');
           SQL
+      - name: Verificar cierres Sell Out y estado del proceso (solo lectura)
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/id_fm -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" \
+            'cd /opt/farmawao && docker compose exec -T db psql -X -P pager=off -v ON_ERROR_STOP=1 -U farmawao -d farmawao' <<'SQL'
+          SET default_transaction_read_only=on;
+          SET statement_timeout='12s';
+          SELECT to_regclass('ampedia.fm_sellout_history_v4') AS datos_v4,
+                 to_regclass('ampedia.fm_sellout_months_v4') AS cobertura_v4,
+                 to_regclass('ampedia.fm_sellout_history_v3') AS datos_v3,
+                 to_regclass('ampedia.fm_sellout_coverage_v3') AS cobertura_v3;
+          SELECT CASE WHEN to_regclass('ampedia.fm_sellout_months_v4') IS NULL THEN 'SELECT ''sin v4'' AS estado'
+            ELSE 'SELECT count(*) AS meses, min(mon) AS desde, max(mon) AS hasta, min(built) AS mas_antiguo, max(built) AS mas_reciente FROM ampedia.fm_sellout_months_v4 WHERE tenant=''ampedia''' END
+          \gexec
+          SELECT CASE WHEN to_regclass('ampedia.fm_sellout_coverage_v3') IS NULL THEN 'SELECT ''sin v3'' AS estado'
+            ELSE 'SELECT lo,hi,built,cardinality(codes) AS farmacias FROM ampedia.fm_sellout_coverage_v3 WHERE tenant=''ampedia''' END
+          \gexec
+          SELECT relname,n_live_tup,n_dead_tup,last_analyze,last_autoanalyze
+          FROM pg_stat_user_tables WHERE schemaname='ampedia' AND relname LIKE 'fm_sellout%' ORDER BY relname;
+          SELECT CASE WHEN to_regclass('ampedia.fm_sellout_history_v4') IS NULL THEN 'SELECT ''sin v4'' AS estado'
+            ELSE 'EXPLAIN (ANALYZE, BUFFERS, SUMMARY) SELECT site,mon,sum(units) FROM ampedia.fm_sellout_history_v4 WHERE tenant=''ampedia'' AND is_total GROUP BY site,mon' END
+          \gexec
+          SQL
+          ssh -i ~/.ssh/id_fm -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" \
+            'cd /opt/farmawao && docker compose logs --since=3h --tail=3000 --no-color api 2>&1 | grep -E "SO_MONTH|SO_HISTORY|SO_RECENT|SO_CATALOG|sell-out" | tail -n 45 || true'

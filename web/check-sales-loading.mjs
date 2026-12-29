@@ -18,7 +18,7 @@ await page.route("**/api/**",async route=>{
  const url=new URL(route.request().url()),p=url.pathname;
  let body={};
  if(p==="/api/auth/me")body={user};
- else if(p==="/api/tenant/context")body=context;
+ else if(p==="/api/tenant/context")body={sections:{dashboard:true},...context};
  else if(p==="/api/tenant/promociones")body={promotions:[]};
  else if(p==="/api/tenant/farmacias")body=pharmacies;
  else if(p==="/api/analytics/ventas/totales"){

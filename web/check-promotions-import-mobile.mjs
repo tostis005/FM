@@ -44,7 +44,7 @@ await page.route("**/api/**",async route=>{
  const path=new URL(route.request().url()).pathname;
  let body={};
  if(path==="/api/auth/me")body={user};
- else if(path==="/api/tenant/context")body={
+ else if(path==="/api/tenant/context")body={sections:{promociones:true,"seguimiento-global":true},
   user,client:{slug:"ampedia",name:"Ampedia",schema:"ampedia"},
   clients:[{slug:"ampedia",name:"Ampedia"}],role:"superadministrador",
   modules:{promociones:true,dashboard:true},pharmacies:[pharmacy],allowedPharmacyIds:[1]};

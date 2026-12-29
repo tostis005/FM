@@ -119,15 +119,23 @@ export function laboratoryMetadataSQL(s,sql){
 const cnExpression=(a="a")=>validCN(a+".codigo_nacional");
 // CN/EAN de la ficha, nunca del ID ERP. Maestro explícito de artículos
 // también cubre parafarmacia. Una compra no determina el fabricante.
-const productIdentitySQL=s=>pharmacies+", local AS MATERIALIZED (SELECT DISTINCT ON(f.code,a.origen_id) f.code,a.origen_id::text AS article,"+cnExpression()+" AS cn,CASE WHEN btrim(coalesce((to_jsonb(a)->>'ean'),''))~'^[0-9]{8,14}$' THEN btrim((to_jsonb(a)->>'ean')) END AS ean,a.nombre AS name,a.laboratorio AS laboratory FROM "+s.schema+".articulos a JOIN pharmacies f ON upper(btrim(a.farmacia_codigo))=f.code WHERE nullif(a.origen_id::text,'') IS NOT NULL ORDER BY f.code,a.origen_id,a.sincronizado_en DESC NULLS LAST), "+
+// El EAN es opcional. Evitar serializar dos veces la ficha completa de cada artículo.
+async function articleEAN(pool,s){
+ try{
+  const {rows:[row]}=await pool.query({text:"SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=$1 AND table_name='articulos' AND column_name='ean') AS available",values:[s.context.client.schema],query_timeout:1500});
+  return row?.available;
+ }catch{return undefined}
+}
+const eanSQL=available=>available===true?"a.ean::text":available===false?"NULL::text":"(to_jsonb(a)->>'ean')";
+const productIdentitySQL=(s,ean)=>pharmacies+", local AS MATERIALIZED (SELECT DISTINCT ON(f.code,a.origen_id) f.code,a.origen_id::text AS article,"+cnExpression()+" AS cn,CASE WHEN btrim(coalesce("+eanSQL(ean)+",''))~'^[0-9]{8,14}$' THEN btrim("+eanSQL(ean)+") END AS ean,a.nombre AS name,a.laboratorio AS laboratory FROM "+s.schema+".articulos a JOIN pharmacies f ON upper(btrim(a.farmacia_codigo))=f.code WHERE nullif(a.origen_id::text,'') IS NOT NULL ORDER BY f.code,a.origen_id,a.sincronizado_en DESC NULLS LAST), "+
  "master AS MATERIALIZED (SELECT codigo,array_agg(DISTINCT "+norm("laboratorio_nombre")+") AS labs FROM farmetrica.articulos_laboratorio_maestro WHERE nullif(btrim(laboratorio_nombre),'') IS NOT NULL GROUP BY codigo), "+
  "identified AS MATERIALIZED (SELECT a.*,n.nombre AS official_name,n.dcpf,n.generico AS generic,"+norm(official("n"))+" AS official_lab,"+norm("a.laboratory")+" AS erp_lab,ARRAY(SELECT DISTINCT x FROM unnest(coalesce(mc.labs,ARRAY[]::text[])||coalesce(me.labs,ARRAY[]::text[])) x WHERE x<>'') AS master_labs FROM local a LEFT JOIN farmetrica.nomenclator_presentaciones n ON n.cn=a.cn LEFT JOIN master mc ON mc.codigo=a.cn LEFT JOIN master me ON me.codigo=a.ean), "+
  "resolved AS MATERIALIZED (SELECT a.*,CASE WHEN official_lab<>'' THEN official_lab WHEN cardinality(master_labs)=1 THEN master_labs[1] WHEN cardinality(master_labs)>1 THEN NULL ELSE nullif(erp_lab,'') END AS lab,CASE WHEN official_lab<>'' THEN 'nomenclator' WHEN cardinality(master_labs)=1 THEN 'maestro' WHEN cardinality(master_labs)>1 THEN 'conflicto' WHEN erp_lab<>'' THEN 'erp' ELSE 'sin_identificar' END AS identity_source FROM identified a), "+
  "selected_cn AS MATERIALIZED (SELECT cn,min(lab) AS lab FROM resolved WHERE cn IS NOT NULL GROUP BY cn HAVING count(DISTINCT lab)=1 AND NOT bool_or(identity_source='conflicto')), "+
  "selected_ean AS MATERIALIZED (SELECT ean,min(lab) AS lab FROM resolved WHERE ean IS NOT NULL GROUP BY ean HAVING count(DISTINCT lab)=1 AND NOT bool_or(identity_source='conflicto')) ";
 const resolvedLab="CASE WHEN a.cn IS NOT NULL THEN sc.lab WHEN a.ean IS NOT NULL THEN se.lab ELSE a.lab END";
-export function laboratoryKeysSQL(s,native){
- return productIdentitySQL(s)+"SELECT a.code,a.article,a.cn,coalesce(a.official_name,nullif(btrim(a.name),''),a.article) AS name,a.dcpf,a.generic,a.official_lab AS manufacturer FROM resolved a LEFT JOIN selected_cn sc ON sc.cn=a.cn LEFT JOIN selected_ean se ON se.ean=a.ean WHERE "+resolvedLab+"=$3";
+export function laboratoryKeysSQL(s,ean){
+ return productIdentitySQL(s,ean)+"SELECT a.code,a.article,a.cn,a.ean,a.name AS \"erpName\",coalesce(a.official_name,nullif(btrim(a.name),''),a.article) AS name,a.dcpf,a.generic,a.official_lab AS manufacturer FROM resolved a LEFT JOIN selected_cn sc ON sc.cn=a.cn LEFT JOIN selected_ean se ON se.ean=a.ean WHERE "+resolvedLab+"=$3";
 }
 export function commercialKeysSQL(s){
  // Cartera comercial independiente: referencias compradas al proveedor
@@ -278,7 +286,14 @@ export function setupSalesLaboratories(app,pool,{requireTenantModule,plannerList
  const periodKey=(s,lab)=>JSON.stringify([scopeKey(s),lab,s.from,s.to]);
  const directFor=(s,lab)=>directCache(periodKey(s,lab),()=>timed("direct",()=>pool.query({text:directQuery(s,plannerKey(lab)),values:[s.tenant,s.ids,plannerKey(lab)?lab.slice(2):lab,s.from,s.to],query_timeout:35000})));
  const verifiedKeys=(s,lab)=>keysCache(scopeKey(s)+"|"+lab,async()=>{
-  return (await pool.query({text:laboratoryMetadataSQL(s,laboratoryKeysSQL(s,false)),values:[s.tenant,s.ids,lab],query_timeout:18000})).rows;
+  // La identidad ya incluye el último artículo por farmacia. Reutilizarlo para la familia.
+  const keys=laboratoryKeysSQL(s,await articleEAN(pool,s));
+  const text=`WITH lab_keys AS MATERIALIZED (${keys})
+    SELECT k.*,g.id::text AS "familyId",g.nombre AS "familyName"
+    FROM lab_keys k LEFT JOIN farmetrica.familias_globales_articulos l
+      ON l.cliente_slug=$1 AND l.farmacia_codigo=k.code AND l.articulo_origen_id=k.article
+    LEFT JOIN farmetrica.familias_globales g ON g.cliente_slug=$1 AND g.id=l.familia_id AND g.activo`;
+  return (await pool.query({text,values:[s.tenant,s.ids,lab],query_timeout:18000})).rows;
  });
  const sharedKeys=(s,lab,pairsOnly=false)=>keysCache(periodKey(s,lab)+(pairsOnly?"|pairs":"|catalogue"),async()=>{
   // El catálogo del preparador no depende del período. Reutilizar las dos categorías y no esperar a terminar el catálogo para iniciar las recepciones.
@@ -332,7 +347,7 @@ export function setupSalesLaboratories(app,pool,{requireTenantModule,plannerList
    if(req.query.modo!=="identidad"){const items=await plannerOptions(s);return res.json({items:items.map(({key,name})=>({key,name})),partial:false});}
    const result=await namesCache(scopeKey(s),async()=>{
    // El selector usa la misma identidad verificable que el informe.
-   const q=[pool.query({text:productIdentitySQL(s)+" SELECT DISTINCT "+resolvedLab+" AS name FROM resolved a LEFT JOIN selected_cn sc ON sc.cn=a.cn LEFT JOIN selected_ean se ON se.ean=a.ean WHERE "+resolvedLab+" IS NOT NULL",values:[s.tenant,s.ids],query_timeout:18000})];
+   const q=[pool.query({text:productIdentitySQL(s,await articleEAN(pool,s))+" SELECT DISTINCT "+resolvedLab+" AS name FROM resolved a LEFT JOIN selected_cn sc ON sc.cn=a.cn LEFT JOIN selected_ean se ON se.ean=a.ean WHERE "+resolvedLab+" IS NOT NULL",values:[s.tenant,s.ids],query_timeout:18000})];
    if(s.canBuy)q.push(pool.query({text:pharmacies+" SELECT DISTINCT p.nombre AS name FROM farmetrica.proveedores_unificados p JOIN farmetrica.proveedores_unificados_alias a ON a.cliente_slug=p.cliente_slug AND a.proveedor_id=p.id JOIN pharmacies f ON upper(btrim(a.farmacia_codigo))=f.code WHERE p.cliente_slug=$1 AND p.clase IN ('DIRECTO','VACUNAS','FÓRMULAS','SIN_CLASIFICAR')",values:[s.tenant,s.ids],query_timeout:8000}));
    if(s.canTariff)q.push(pool.query({text:"SELECT DISTINCT laboratorio_fuente AS name FROM farmetrica.genericos_ofertas_laboratorios WHERE cliente_slug=$1",values:[s.tenant],query_timeout:8000}));
    const results=await Promise.allSettled(q),names=new Map();

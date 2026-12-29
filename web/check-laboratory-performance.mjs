@@ -12,7 +12,7 @@ const common={salesAvailable:false,purchasesAvailable:false,tariffsAvailable:fal
 await page.route("**/api/**",async route=>{
  const u=new URL(route.request().url()),part=u.searchParams.get("parte");let body={};
  if(u.pathname==="/api/auth/me")body={user};
- else if(u.pathname==="/api/tenant/context")body=context;
+ else if(u.pathname==="/api/tenant/context")body={sections:{dashboard:true},...context};
  else if(u.pathname==="/api/tenant/farmacias")body=pharmacies;
  else if(u.pathname==="/api/analytics/ventas/laboratorios")body={items:[{key:"P:10",name:"Laboratorio prueba"}]};
  else if(u.pathname==="/api/analytics/ventas/laboratorios/analisis"){

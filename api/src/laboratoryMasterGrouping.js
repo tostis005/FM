@@ -95,7 +95,9 @@ export function groupLaboratoriesByMaster(evidence,master){
   if(!canonical)continue;
   if(blockedTargets.has(canonical)&&!visibleTargets.has(canonical))continue;
   const previous=resolved.get(canonical);
-  const preferName=!previous||normalizeLabName(entry.name)===canonical.slice(2);
+  const preferred=name=>String(name).trim().toUpperCase()===canonical.slice(2)?2:
+   normalizeLabName(name)===canonical.slice(2)?1:0;
+  const preferName=!previous||preferred(entry.name)>preferred(previous.name);
   resolved.set(canonical,{
    key:canonical,
    name:preferName?entry.name:previous.name,

@@ -7,7 +7,7 @@ const user={email:"qa@example.com",role:"superadministrador",name:"QA"};
 const modules={promociones:true,ventas:true,dashboard:true,genericos:true};
 const pharmacies=[{id:"1",name:"Farmacia Centro",sourceCode:"ABA",active:true},{id:"2",name:"Farmacia Norte",sourceCode:"NOR",active:true}];
 const context={user,client:{slug:"ampedia",name:"Ampedia",schema:"ampedia"},
- clients:[{slug:"ampedia",name:"Ampedia"}],pharmacies,modules,role:"superadministrador"};
+ clients:[{slug:"ampedia",name:"Ampedia"}],pharmacies,modules,sections:{genericos:true,ventas:true,dashboard:true,promociones:true},role:"superadministrador"};
 let headerSeen=false;
 let listRequests=0,detailRequests=0,catalogRequests=0,movementsRequests=0,failMetrics=false;
 let genericSalesRequests=0,opportunityRequests=0,offerCatalogRequests=0,offerStatusRequests=0,facetRequests=0,moleculeRequests=0,failGenericSales=false;

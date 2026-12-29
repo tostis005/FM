@@ -13,7 +13,7 @@ await page.route("**/api/**",async route=>{
  const r=route.request(),url=new URL(r.url()),path=url.pathname;
  let body={};
  if(path==="/api/auth/me")body={user};
- else if(path==="/api/tenant/context")body=ctx;
+ else if(path==="/api/tenant/context")body={sections:{dashboard:true},...ctx};
  else if(path==="/api/tenant/farmacias")body=pharmacies;
  else if(path==="/api/tenant/promociones")body={promotions:[]};
  else if(path==="/api/analytics/pantallas/compras-recepciones"){

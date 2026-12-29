@@ -35,7 +35,7 @@ async function mockApi(route){
  const path=url.pathname;
  let payload={};
  if(path==="/api/auth/me")payload={user};
- else if(path==="/api/tenant/context")payload={...context,
+ else if(path==="/api/tenant/context")payload={sections:{dashboard:true},...context,
    client:url.searchParams.get("cliente")==="cliente_demo"
     ? {slug:"cliente_demo",name:"Cliente de pruebas",schema:"cliente_demo"}:context.client,
    modules:url.searchParams.get("cliente")==="cliente_demo"

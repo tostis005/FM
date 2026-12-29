@@ -9,7 +9,7 @@ La columna `importe` de `fm_ventas_analitica` procedía de `importe_neto`. Sell 
 | PVP sin descuento | Cantidad × PVP histórico de la línea | Sell Out inicial, campo gross |
 | Descuentos | DescuentoLinea + DescuentoOpera de la línea | Reconciliación, sin volver a restar la cabecera |
 | PVP con descuento | PVP sin descuento − descuentos | Ventas, campo importe de la vista y net de Sell Out |
-| Neto Farmatic | ImporteNeto | Opción farmatic, rentabilidad y comprobantes |
+| Neto Farmatic | ImporteNeto | Campo interno farmatic, rentabilidad y comprobantes |
 | Bruto Farmatic | ImporteBruto | Control del origen, independiente del PVP |
 
 Los importes se agregan en decimal antes de redondear. Se respetan las cantidades y descuentos firmados. Cuando el ERP indica expresamente devolución se normaliza el signo con −abs para evitar una segunda inversión. Los descuentos nulos se consideran cero. Una cantidad negativa con descuento positivo requiere revisar el signo en origen. No se infiere el descuento de la diferencia entre PVP y neto. Las líneas sin artículo aportan su importe al total, aunque no sean unidades de producto para el dashboard. Sell Out conserva las cantidades de origen. Las anulaciones y los traspasos excluidos pueden explicar diferencias respecto de una extracción sin filtros.
@@ -18,7 +18,7 @@ Los importes se agregan en decimal antes de redondear. Se respetan las cantidade
 
 - Las funciones de 080 calculan ambos PVP y el descuento. El disparador mantiene los importes por línea al escribir. La vista instalada en 080 y activada por 081 y las consultas rápidas usan las mismas funciones si aún no hay precálculo. Las migraciones 018 y 021 respetan la activación en reaplicaciones. Las vistas de demo enlazadas directamente al origen se amplían con las columnas nuevas.
 - La vista alimenta resumen, actividad y detalle, evolución, familias, vendedores, productos, tickets, laboratorios, genéricos, ahorro, informes del portal, asistente y enlaces compartidos. Las consultas directas del dashboard, mapa de calor y preparación de objetivos de promociones utilizan salesAmounts.js. Los cálculos de evolución, crecimiento y ticket medio conservan sus períodos y divisores. No se convierten retrospectivamente objetivos monetarios sin conocer su base.
-- Sell Out entrega los tres importes en la misma respuesta. Cambiar de criterio reutiliza la consulta. Resumen, meses, marca, laboratorio, producto, comparación y exportaciones comparten selección. Los ingresos del informe de rentabilidad y las bases de los márgenes estimados conservan el neto Farmatic y los costes previos. No se ha acreditado la comparabilidad fiscal entre PVP y PMC, PUC o coste histórico.
+- Sell Out muestra siempre tres tablas en orden fijo (unidades, PVP con descuento y PVP sin descuento) con sus referencias y exportaciones independientes. Los indicadores cambian los gráficos y productos sin modificar las tablas ni repetir consultas. El neto Farmatic se conserva en la API para controles. Los ingresos del informe de rentabilidad y las bases de los márgenes estimados conservan el neto Farmatic y los costes previos. No se ha acreditado la comparabilidad fiscal entre PVP y PMC, PUC o coste histórico.
 - El detalle original de promociones, simulaciones basadas en el comprobante, devoluciones documentales y traspasos conservan su base de origen. Compras, abonos, cobros, tarifas, stock y preparador basado en unidades o coste conservan sus criterios. La tabla heredada de ventas no se reescribe.
 
 ## Activación controlada

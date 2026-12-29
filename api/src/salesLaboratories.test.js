@@ -326,3 +326,14 @@ test("combined purchase response reconciles site totals and both indicators",asy
  assert.ok(!sql.includes("upper(btrim(ia.farmacia_codigo))=k.code"));
 });
 
+
+test("Identidad de laboratorio sin serializar artículos cuando se conoce el esquema",()=>{
+ const s={schema:'"ampedia"'};
+ for(const available of [true,false]){
+  const sql=laboratoryKeysSQL(s,available);
+  assert.equal(sql.includes("a.ean::text"),available);
+  assert.ok(!sql.includes("to_jsonb(a)"));
+  assert.ok(sql.includes('a.name AS "erpName"'));
+ }
+ assert.match(laboratoryKeysSQL(s),/to_jsonb/);
+});

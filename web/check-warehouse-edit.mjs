@@ -10,7 +10,7 @@ const pharmacy={id:"1",name:"Farmacia Abadía",city:"",active:true,sourceCode:"A
  sourceHost:"",sourceDatabase:"Farmatic",establishmentType:"farmacia"};
 const context={user,role:"superadministrador",client:{slug:"ampedia",name:"Ampedia",schema:"ampedia"},
  clients:[{slug:"ampedia",name:"Ampedia"}],pharmacies:[pharmacy],
- establishments:[pharmacy,warehouse],
+ establishments:[pharmacy,warehouse],sections:{farmacias:true},
  modules:{dashboard:true,stock:true,ventas:true,compras:true}};
 let saved=[],errors=[];
 page.on("pageerror",e=>errors.push(e.message));

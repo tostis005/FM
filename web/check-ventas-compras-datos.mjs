@@ -11,7 +11,7 @@ let purchaseDetailRequest=0,salesDetailRequest=0;
 await page.route("**/api/**",async route=>{
  const url=new URL(route.request().url()),p=url.pathname;let data={};
  if(p==="/api/auth/me")data={user};
- else if(p==="/api/tenant/context")data=context;
+ else if(p==="/api/tenant/context")data={sections:{dashboard:true},...context};
  else if(p==="/api/tenant/farmacias")data=pharmacies;
  else if(p==="/api/analytics/reportes"){
   purchaseDetailRequest++;

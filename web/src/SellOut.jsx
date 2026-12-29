@@ -20,9 +20,9 @@ const periods=SALES_PERIODS.filter(([id])=>!["all","60"].includes(id));
 import "./sellOut.css";
 import {loadSellOut} from "./sellOutPeriods.js";
 
-const amounts={gross:"PVP sin descuento",net:"PVP con descuento",farmatic:"Importe neto Farmatic"};
-const descriptions={gross:"Cantidad por PVP unitario de la venta.",net:"PVP menos descuentos de línea y operación.",farmatic:"Importe neto registrado por Farmatic en la línea."};
-const metrics={...amounts,units:"Unidades",cost:"Compras externas"};
+const tableMetrics=["units","net","gross"];
+const metrics={units:"Unidades",net:"PVP con descuento",gross:"PVP sin descuento",cost:"Compras externas"};
+const descriptions={gross:"Cantidad por PVP unitario de la venta.",net:"PVP menos descuentos de línea y operación."};
 const fmt=(n,k)=>k==="units"?decimal(n):euro(n);
 const pct=n=>percentage(n==null?null:n*100);
 const exportTitle=(label,k)=>k==="units"?label:label+" (€)";
@@ -112,13 +112,7 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
  const [progress,showProgress]=useState("");
  const [options,setOptions]=useState([]);
  const [rows,save]=useState(null),[error,fail]=useState("");
- const [allMetrics,showAll]=useState(false);
- const [amount,setAmount]=useState("gross");
  const [metric,selectMetric]=useState("gross"),[preferredMode,view]=useState("mon"),[bySite,split]=useState(false);
- function choose(k){
-  if(amounts[k])setAmount(k);
-  selectMetric(k);
- }
  const [search,find]=useState(""),[limit,more]=useState(10);
  const [detailStatus,detail]=useState(""),[detailError,detailFail]=useState("");
  const [refreshKey,force]=useState("");
@@ -213,7 +207,7 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
   }
   return [point(site)||"Total",a,b,diff(a,b),a!=null&&b>0?diff(a,b)/b:null,...keys.map(k=>sum(buckets.get(k)||[],metric))];
  })]}
- const ranked=useMemo(()=>(rows||[]).filter(r=>r.product&&!r.p&&r[metric]!=null&&(r.units||r.net||r.gross||r.farmatic||metric==="cost")&&
+ const ranked=useMemo(()=>(rows||[]).filter(r=>r.product&&!r.p&&r[metric]!=null&&(r.units||r.net||r.gross||metric==="cost")&&
   searchText(r.product+" "+r.name).includes(searchText(search).trim())).sort((a,b)=>b[metric]-a[metric]),[rows,metric,search]);
  const change=(k,v)=>set({...form,[k]:v,...(k==="lab"?{brand:[]}:{})});
  return <div className="fm-demo fm-demo-v2 fm-sell-out">
@@ -227,12 +221,6 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
   onCustomFromChange={v=>dates(v,form.period==="custom"?form.customTo:period.to)}
   onCustomToChange={v=>dates(form.period==="custom"?form.customFrom:period.from,v)}/>
  <ReportFilterBar showPeriod={false} showPharmacies={false}>
-  <label className="fm-unified-filter" data-report-filter={"Importe: "+amounts[amount]} title={descriptions[amount]}>
-   <span>Criterio de importe</span>
-   <select value={amount} onChange={e=>choose(e.target.value)}>
-    {Object.entries(amounts).map(([key,label])=><option key={key} value={key}>{label}</option>)}
-   </select>
-  </label>
   <div className="fm-unified-filter" data-report-filter={form.lab.length?"Laboratorios: "+form.lab.map(key=>items.find(item=>item.key===key)?.name||"Laboratorio seleccionado").join(", "):"Todos los laboratorios"}><span>Laboratorio</span>
    <LaboratoryPicker laboratories={items.filter(item=>!form.lab.includes(item.key))}
     loading={labs.loading} selected="" showAllOnFocus emptySelectionAsPlaceholder
@@ -259,11 +247,11 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
  </ReportFilterBar>
  {invalid||error?<p className="fm-inline-status" role="alert">{invalid||error}</p>:!rows?<><LoadingPanel kind="chart" label={"Consultando ventas y compras…"+progress}/>
  {visiblePreview.length>0&&<MonthlyPreview rows={visiblePreview} metric={metric}/>}</>:!series.length?<p className="fm-inline-status">Sin movimientos en los períodos seleccionados.</p>:<>
- {total==null&&metric==="net"&&<p role="status" className="fm-inline-status">Hay descuentos de operación pendientes de conciliar. El PVP con descuento está incompleto.</p>}
- <div className="fm-demo-kpis">{[amount,"units","cost"].map(k=>{
+ {series.some(r=>r.net==null)&&<p role="status" className="fm-inline-status">El guion en PVP con descuento indica que faltan datos para calcular el importe completo. Revisa los precios y descuentos de operación del período y la referencia.</p>}
+ <div className="fm-demo-kpis">{[...tableMetrics,"cost"].map(k=>{
   const title=metrics[k];
   const a=sum(current,k),b=sum(previous,k);
-  return <button key={k} type="button" title={descriptions[k]} className={"card fm-demo-kpi fm-kpi-link "+(metric===k?"fm-kpi-active":"")} aria-pressed={metric===k} onClick={()=>choose(k)}>
+  return <button key={k} type="button" title={descriptions[k]} className={"card fm-demo-kpi fm-kpi-link "+(metric===k?"fm-kpi-active":"")} aria-pressed={metric===k} onClick={()=>selectMetric(k)}>
    <span>{title}</span><KpiValue loading={false} label={title} value={fmt(a,k)}/>
    <small className="fm-kpi-caption">{fmt(diff(a,b),k)} · {growth(a,b)} · Ref. {fmt(b,k)}</small>
   </button>})}</div>
@@ -307,18 +295,17 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
   <SalesCardHeading icon={BarChart3} title="Desglose por punto de venta"/>
   <div className="fm-so-controls">
    <Segments label="Desglose" options={[["mon","Por mes"],["lab","Por laboratorio"],...(availableBrands?[["brand","Por marca"]]:[])]} value={mode} onChange={view}/>
-   <Segments label="Indicadores de la tabla" options={[[true,"Todos los indicadores"],[false,"Solo "+metrics[metric]]]} value={allMetrics} onChange={showAll}/>
   </div>
   {mode==="mon"&&<div className="fm-so-list-meta">
    <span>{now.length===1?"El período seleccionado incluye un solo mes.":now.length+" meses · "+monthLabel(now[0])+" – "+monthLabel(now.at(-1))}</span>
    <div className="fm-period-shortcuts" role="group" aria-label="Períodos del desglose">{[["12","Últimos 12 meses"],["last_year","Año pasado"],["this_year","Este año"]].map(([key,title])=>
     <button type="button" aria-pressed={form.period===key} className={"fm-period-shortcut "+(form.period===key?"is-selected":"")} key={key} onClick={()=>pickPeriod(key)}>{title}</button>)}</div>
   </div>}
-  {mode!=="mon"&&(detailStatus||detailError)?<p className="fm-inline-status" role="status">{detailStatus||detailError}</p>:(allMetrics?[metric,...Object.keys(metrics).filter(k=>k!==metric)]:[metric]).map(k=>{
+  {mode!=="mon"&&(detailStatus||detailError)?<p className="fm-inline-status" role="status">{detailStatus||detailError}</p>:tableMetrics.map(k=>{
    const table=matrix(k);
    return <div key={mode+k} className="sell-matrix">
-    <h3>{metrics[k]}</h3>
-    <ListTable showExport={true} rows={table.slice(1)} columns={breakdown(table[0],k)}
+    <h3 title={descriptions[k]}>{metrics[k]}</h3>
+    <ListTable showExport={true} exportFileName={"Sell Out · "+metrics[k]} rows={table.slice(1)} columns={breakdown(table[0],k)}
      rowKey={r=>r[0]} label={"puntos de venta · "+metrics[k]} tableClass="sell-breakdown" initialPageSize={25}
      summaryRow={totals} emptyText="No hay puntos de venta con estos filtros."/>
    </div>;

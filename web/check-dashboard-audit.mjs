@@ -23,7 +23,7 @@ await page.route("**/api/**",async route=>{
  const count=Number(url.searchParams.get("farmacias")?.split(",").filter(Boolean).length||2);
  let body={};
  if(p==="/api/auth/me")body={user};
- else if(p==="/api/tenant/context")body=context;
+ else if(p==="/api/tenant/context")body={sections:{dashboard:true},...context};
  else if(p==="/api/tenant/promociones")body={promotions:[]};
  else if(p==="/api/tenant/farmacias")body=pharmacies;
  else if(p==="/api/analytics/dashboard/consolidados")body={
@@ -70,11 +70,16 @@ await page.route("**/api/**",async route=>{
     total:469.12}
   }
  };
- else if(p==="/api/analytics/ventas/horarios-tickets")body={
-  cells:[{weekday:1,hour:9,tickets:2,units:7,sales:81.5},
-   {weekday:5,hour:12,tickets:3,units:10,sales:120.25}],
-  total:5,totalUnits:17,totalSales:201.75
- };
+ else if(p==="/api/analytics/ventas/horarios-tickets"){
+  // Cada tramo devuelve totales. El mapa muestra la media de todos los lunes.
+  const days=Array(7).fill(0);
+  for(let t=Date.parse(url.searchParams.get("desde"));t<=Date.parse(url.searchParams.get("hasta"));t+=86400000)
+   days[new Date(t).getUTCDay()]++;
+  const m=days[1],f=days[5];
+  body={cells:[{weekday:1,hour:9,tickets:2*m,units:7*m,sales:81.5*m},
+   {weekday:5,hour:12,tickets:3*f,units:10*f,sales:120.25*f}],
+   total:2*m+3*f,totalUnits:7*m+10*f,totalSales:81.5*m+120.25*f};
+ }
  else if(p==="/api/analytics/ventas/ticket-medio-rapido")body={
   tickets:5,pharmacies:[{id:"1",name:"Farmacia Centro",tickets:3},
    {id:"2",name:"Farmacia Europa",tickets:2}]
@@ -226,7 +231,11 @@ try{
  // Histórico de cinco años: cero llamadas monolíticas y todos los KPI terminan.
  const beforeSales=by("/api/analytics/ventas/totales").length;
  const beforePurchases=by("/api/analytics/dashboard/compras").length;
- await page.locator(".fm-unified-filters select").first().selectOption("60");
+ const beforeHistory=by("/api/analytics/dashboard/consolidados").length;
+ await Promise.all([
+  page.waitForResponse(r=>new URL(r.url()).pathname==="/api/analytics/dashboard/consolidados"&&new URL(r.url()).searchParams.get("desde")<dashboardYear),
+  page.locator(".fm-unified-filters select").first().selectOption("60")
+ ]);
  // Las respuestas simuladas pueden llegar antes del primer repintado:
  // no exigir que un estado transitorio de carga permanezca visible.
  const loadingTexts=await page.locator(".fm-demo-kpi").allTextContents();
@@ -241,7 +250,11 @@ try{
   "El dashboard consolidado evita lanzar agregaciones anuales de ventas");
  assert.equal(purchaseWindows.length,0,
   "El dashboard consolidado evita lanzar agregaciones anuales de compras");
- assert.ok(by("/api/analytics/dashboard/consolidados").some(r=>r.query.desde?.startsWith("2021")),
+ const history=by("/api/analytics/dashboard/consolidados").slice(beforeHistory).filter(r=>r.query.desde<dashboardYear);
+ assert.equal(history.length,1);
+ const end=new Date(history[0].query.hasta);
+ const start=new Date(Date.UTC(end.getUTCFullYear(),end.getUTCMonth()-59,1));
+ assert.equal(history[0].query.desde,start.toISOString().slice(0,10),
   "El histórico de cinco años se resuelve en una sola petición consolidada");
  await page.waitForFunction(()=>{
   const cards=[...document.querySelectorAll(".fm-demo-kpi")];

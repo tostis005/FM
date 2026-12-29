@@ -1,3 +1,4 @@
+import BusinessOverview from "./BusinessOverview.jsx";
 import {ReportExport,ExportScope} from "./ReportExport.jsx";
 import React,{useMemo,useState,useEffect} from "react";
 import {BarChart,Bar,XAxis,YAxis,Tooltip,ResponsiveContainer,CartesianGrid} from "recharts";
@@ -806,15 +807,8 @@ export default function ModuloDemo({module,pharmacies=[],clientSlug="ampedia",an
    {salesMonths.length>1&&<div>Mayor venta mensual · {bestMonth.month}<strong>{euro(bestMonth.ventas)}</strong></div>}
    {pairedMonths.length===salesMonths.length&&<div>Meses con ventas superiores a compras<strong>{pairedMonths.filter(r=>Number(r.ventas)>Number(r.compras)).length} de {pairedMonths.length}</strong></div>}
   </section>}
-  {isDashboard&&<section className="fm-module-links" aria-label="Acciones principales">
-   {[
-    ["acciones","Gestionar oportunidades y ahorro"],
-    ["compras-preparador","Preparar pedidos"],
-    ["promociones","Gestionar promociones"],
-    ["stock-sin-recepciones","Revisar stock inmovilizado"]
-   ].filter(([id])=>canNavigate(id)).map(([id,title])=><button key={id} type="button"
-    className="card fm-module-link" onClick={()=>go(id)}><strong>{title}</strong><ArrowRight size={17}/></button>)}
-  </section>}
+  {isDashboard&&fastSales?.sites?.length>0&&<BusinessOverview key={fastScope}
+   sales={fastSales} pharmacies={pharmacies} clientSlug={clientSlug} reloadKey={reloadKey}/>}
   {(salesError||reportError||isDashboard&&fastFailed||isDashboard&&purchaseSummaryError)&&
     <p role="alert" className="fm-inline-status">{reportError||salesError||fastFailed||purchaseSummaryError}</p>}
   {module==="compras"&&purchaseSummaryError&&<p role="alert" className="fm-inline-status">Los indicadores rápidos no se pudieron cargar: {purchaseSummaryError}</p>}
@@ -879,6 +873,7 @@ export default function ModuloDemo({module,pharmacies=[],clientSlug="ampedia",an
   {!isAssistant&&(chart.length>0||chartLoading||salesModule)&&<section className={"card fm-demo-graph"+(module==="ventas"?" fm-sales-graph":"")} aria-busy={chartLoading}><ReportExport name={chartSeries[2]} disabled={chartLoading||!chart.length} data={()=>[["Período",...chartSeries.slice(0,2).filter(Boolean)],...chart.map(r=>[r.month,...chartSeries.slice(0,2).filter(Boolean).map(k=>r[k])])]}/>
     {module==="ventas"?<SalesCardHeading icon={TrendingUp} title={chartSeries[2]}/>:
      <div className="section-heading"><h2>{chartSeries[2]}</h2></div>}
+    {isDashboard&&<div className="fm-home-legend"><span>Ventas</span><span>Compras</span></div>}
     {module==="ventas"&&<div className="fm-so-controls fm-heat-controls">
      <div className="fm-so-segment" role="group" aria-label="Indicador de evolución de ventas">
       <button type="button" aria-pressed={salesChartMode==="sales"}
@@ -912,6 +907,15 @@ export default function ModuloDemo({module,pharmacies=[],clientSlug="ampedia",an
    enabled={Boolean(fastSales||fastFailed)} tickets={salesTickets}
    ticketActivity={ticketActivity} onRequestTickets={()=>setNeedTicketActivity(true)}
    onNavigate={onNavigate} canNavigate={canNavigate}/>} 
+  {isDashboard&&<section className="fm-module-links" aria-label="Acciones principales">
+   {[
+    ["acciones","Gestionar oportunidades y ahorro"],
+    ["compras-preparador","Preparar pedidos"],
+    ["promociones","Gestionar promociones"],
+    ["stock-sin-recepciones","Revisar stock inmovilizado"]
+   ].filter(([id])=>canNavigate(id)).map(([id,title])=><button key={id} type="button"
+    className="card fm-module-link" onClick={()=>go(id)}><strong>{title}</strong><ArrowRight size={17}/></button>)}
+  </section>}
   {isDashboard&&<ImpactoVerificado period={period} reloadKey={reloadKey} clientSlug={clientSlug} pharmacies={pharmacies}
    pharmacyIds={filters.pharmacyIds} onNavigate={onNavigate} canNavigate={canNavigate}/>}
   {module==="compras"&&<DashboardInsights mode="compras" clientSlug={clientSlug} period={period}

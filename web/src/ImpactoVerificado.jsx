@@ -25,13 +25,13 @@ export default function ImpactoVerificado({clientSlug,period,reloadKey,pharmacie
  if(!permitted||!ids||!period.valid)return null;
  const current=data?.scope===scope?data:null;
  const items=current?.items||[];
+ if(!current||(!current.error&&!items.length))return null;
  return <section className="card fm-verified-impact">
   <div className="section-heading"><h2 title="Resultados por fecha de cierre de la comparación">Impacto verificado</h2>
    <button type="button" className="btn btn-secondary" onClick={()=>onNavigate?.("rentabilidad-retorno")}>
     Consultar evidencia <ArrowRight size={16}/></button>
   </div>
-  {!current?<p role="status">Consultando…</p>:current.error?<p role="alert">Resultados no disponibles</p>:
-   !items.length?<p>Sin resultados verificados en el período</p>:
+  {current.error?<p role="alert">Resultados no disponibles</p>:
    <div className="kpi-grid small-kpis">
     {items.map(item=><div key={item.tipo} className="card"><span>{labels[item.tipo]}</span>
      <strong>{euro(item.importe)}</strong></div>)}

@@ -104,6 +104,19 @@ export function createRetailDashboard(pool,clock=madridDay){
   const params={...scope,farms};
   const [sale,buy]=await Promise.all([sales(params,days,today),salesOnly?[]:purchases(params,days,today)]);
   const result=summarizeConsolidations([...sale.rows,...buy],from,to);
+  if(scope.bySite){
+   const byCode=new Map(farms.map(f=>[f.code,[]]));
+   const byId=new Map(farms.map(f=>[Number(f.id),byCode.get(f.code)]));
+   for(const row of sale.rows)byCode.get(row.code)?.push(row);
+   for(const row of buy)byId.get(Number(row.farmacia_id))?.push(row);
+   result.sales.sites=farms.map(f=>{
+    const rows=byCode.get(f.code);
+    const {sales,purchases}=summarizeConsolidations(rows,from,to);
+    return {id:f.id,ventas:sales.kpis.ventas,unidades:sales.kpis.unidades,
+     hasSales:rows.some(r=>r.fuente==="ventas"&&Number(r.filas)>0),
+     ...(salesOnly?{}:{compras:purchases.kpis.compras})};
+   });
+  }
   result.sales.basis="pvp_con_descuento";
   return {...result,cachedSalesDays:sale.cached};
  };
@@ -121,7 +134,7 @@ export function warmRetailDashboard(service){
    for(const scope of await service.sourceScopes()){
     const farms=scope.farms.filter(f=>f.code);
     if(!farms.length)continue;
-    for(let i=0;i<6;i++){
+    for(const i of [0,1,2,3,4,5,12,13,14,15,16,17]){
      const start=new Date(today.slice(0,7)+"-01T00:00:00Z");
      start.setUTCMonth(start.getUTCMonth()-i);
      const from=start.toISOString().slice(0,10);

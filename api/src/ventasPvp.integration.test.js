@@ -65,7 +65,9 @@ test("PVP en vistas, cierres, tickets, detalle y Sell Out", {skip:!process.env.P
   const allocated=await run("SELECT articulo_id,venta,prorrateada FROM "+retailLines("ejemplo","$1","$2","$3")+" r ORDER BY articulo_id",[["AA"],"2026-02-02","2026-02-02"]);
   assert.deepEqual(allocated.map(r=>[r.articulo_id,+r.venta,r.prorrateada]),[["p",9.666667,true],["q",19.333333,true]]);
   const extended={...scope,farms:[...scope.farms,{id:2,code:"BB"}],from:"2026-02-01",to:"2026-02-10"};
-  const both=await dashboard(extended);
+  const both=await dashboard({...extended,bySite:true});
+  assert.deepEqual(both.sales.sites.map(x=>[x.id,x.ventas,x.hasSales]),[[1,25,true],[2,19,true]]);
+  assert.equal(both.sales.sites.reduce((n,r)=>n+r.compras,0),both.purchases.kpis.compras);
   assert.equal(both.sales.kpis.ventas,44);
   assert.equal((await dashboard(extended)).cachedSalesDays,18);
   assert.equal((await dashboard({...extended,refresh:true})).cachedSalesDays,0);
@@ -124,12 +126,18 @@ test("PVP en vistas, cierres, tickets, detalle y Sell Out", {skip:!process.env.P
    }
    for(const parte of ["resumen","detalle","productos"]){
    const req={context:{role:"superadministrador",client:{slug:"test",schema:"ejemplo"},allowedPharmacyIds:[1,2]},
-    query:{refrescar:cached?"1":"0",desde:period[0],hasta:period[1],base:"2025-01-01",end:"2025-01-31",parte}};
+    query:{refrescar:cached?undefined:"1",desde:period[0],hasta:period[1],base:"2025-01-01",end:"2025-01-31",parte}};
    let rows;
    await handler(req,{set(){return this},status(){return this},json(value){rows=value}});
    assert.ok(Array.isArray(rows),JSON.stringify(rows));
    if(parte==="productos"){
     assert.ok(rows.every(r=>!r.mon&&r.p!==1));
+    assert.equal(rows.find(r=>r.product).product,"123456");
+    assert.equal(rows.find(r=>r.product).name,"Producto");
+    let compact;
+    await handler({...req,query:{...req.query,compacto:"1"}},{set(){return this},status(){return this},json(v){compact=v}});
+    assert.deepEqual(compact.find(r=>r.product),{p:0,product:"123456",name:"Producto",gross:20,net:17,units:2,cost:0});
+    assert.ok(rows.some(r=>r.brand==="Marca"&&r.lab==="Lab"));
     for(const key of ["brand","lab","product"]){
      const r=rows.find(r=>r.p===0&&r[key]);
      assert.deepEqual([r.gross,r.net,r.farmatic,r.units],[20,17,9,2]);

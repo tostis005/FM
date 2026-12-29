@@ -155,7 +155,7 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
    try{
     let data;
     if(!filtered){
-     const products=loadSellOut({...query,parte:"productos",base:query.desde,end:query.hasta},request,()=>{},null,366)
+     const products=loadSellOut({...query,parte:"productos",compacto:"1",base:query.desde,end:query.hasta},request,()=>{},null,366)
       .then(rows=>({rows}),error=>({error}));
      const summary=await loadSellOut({...query,parte:"resumen"},request,update,preview,366);
      ctrl.signal.throwIfAborted();

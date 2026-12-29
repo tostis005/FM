@@ -29,6 +29,9 @@ export async function loadSellOut(query,request,progress,preview,size=28){
    if(size<=28||![502,504].includes(e.status))throw e;
    rows=await loadSellOut(part,request,()=>{},null,size>100?84:28);
   }
+  // El panel ya entrega un único registro por producto o dimensión.
+  // Sólo hacen falta claves y copias para combinar varios tramos.
+  if(length===1&&query.parte==="productos")return rows;
   for(const row of rows){
    if(row.p===0&&!a[i]||row.p===1&&!b[i])continue;
    const key=JSON.stringify([row.p,row.site,row.mon,row.brand,row.product,row.lab]);

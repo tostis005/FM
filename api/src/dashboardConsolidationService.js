@@ -250,9 +250,11 @@ export function setupDashboardConsolidations(app,pool,{requireTenant}){
    const farms=origin?.farms||unique.map(id=>({id,code:codeById.get(id)}));
    if(farms.some(f=>!f.code))return res.status(503).json({error:"Falta código ERP de farmacia"});
    const read=app.locals?.dashboardPvp?service.readRetail:service.read;
-   res.json(await read({refresh:req.query.refrescar==="1",slug:origin?.slug||context.client.slug,
+   const comparison=req.query.soloVentas==="1"&&Boolean(app.locals?.dashboardPvp);
+   const data=await read({bySite:Boolean(app.locals?.dashboardPvp&&!origin),refresh:req.query.refrescar==="1",slug:origin?.slug||context.client.slug,
     schema:origin?.schema||context.client.schema,
-    ids:origin?.ids||unique,farms,from,to,granularity}));
+    ids:origin?.ids||unique,farms,from,to,granularity},comparison);
+   res.json(comparison?{available:data.available,sales:data.sales}:data);
   }catch(e){next(e)}
  });
  return service;

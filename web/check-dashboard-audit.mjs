@@ -30,10 +30,12 @@ await page.route("**/api/**",async route=>{
  else if(p==="/api/tenant/farmacias")body=pharmacies;
  else if(p==="/api/analytics/dashboard/consolidados")body={
   available:true,cachedMonths:36,liveCurrentMonth:true,
-  sales:{granularity:"month",
+  sales:{granularity:"month",from:url.searchParams.get("desde"),to:url.searchParams.get("hasta"),
+   sites:[{id:1,ventas:url.searchParams.has("soloVentas")?1000000:2000000,compras:1000000,unidades:1543,hasSales:true},
+    {id:2,ventas:2046412.26,compras:1696250.36,unidades:1543,hasSales:true}],
    monthly:[{month:"2026-10",ventas:4046412.26,unidades:1543*count}],
    series:[{bucket:"2026-10",ventas:4046412.26,unidades:1543*count}],
-   kpis:{ventas:4046412.26,unidades:1543*count},
+   kpis:{ventas:url.searchParams.has("soloVentas")?3046412.26:4046412.26,unidades:1543*count},
    costBasis:{products:100,priced,coveredSales:4046412.26,margin:825000}},
   purchases:{available:true,hasAmounts:true,hasArticleLines:true,
    sourceRows:1304,amountRows:1304,amountCoveragePct:100,
@@ -152,6 +154,14 @@ try{
   impactLayout.footLeft>=impactLayout.left+13&&
   impactLayout.footRight<=impactLayout.right-13,
   "La cabecera o la nota invaden el borde de la tarjeta: "+JSON.stringify(impactLayout));
+ await page.locator(".fm-home-change").getByText(/1.000.000,00/).waitFor({timeout:5000});
+ const sites=page.locator(".fm-home-site");
+ assert.equal(await sites.count(),2);
+ assert.match(await sites.first().innerText(),/Farmacia Europa/);
+ assert.match(await sites.last().innerText(),/\+100,00 % interanual/);
+ await page.setViewportSize({width:360,height:800});
+ assert.ok(await page.locator(".fm-home-sites").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+ await page.setViewportSize({width:1100,height:820});
  const dashboardLabels=await page.locator(".fm-demo-kpi>span").allTextContents();
  assert.deepEqual(dashboardLabels.slice(0,4),["Ventas","Compras","Margen bruto estimado","Diferencia ventas − compras"]);
  const moneyMetrics=await page.locator(".fm-demo-kpi strong").evaluateAll(els=>els.slice(0,2).map(el=>{
@@ -177,7 +187,7 @@ try{
   .getAttribute("aria-pressed"),"true","El atajo seleccionado debe quedar destacado");
  await page.waitForTimeout(200);
  await page.locator(".fm-demo-kpi").filter({hasText:"Unidades vendidas"}).waitFor();
- const dashboardYear=by("/api/analytics/dashboard/consolidados").at(-1)?.query.desde;
+ const dashboardYear=by("/api/analytics/dashboard/consolidados").filter(x=>!x.query.soloVentas).at(-1)?.query.desde;
  assert.ok(/^\d{4}-01-01$/.test(dashboardYear||""),"Este año debe empezar en enero");
  await page.getByRole("button",{name:/Ventas: abrir Ventas/}).first().click();
  await page.getByRole("heading",{name:"Ventas",exact:true}).waitFor({timeout:12000});
@@ -239,7 +249,7 @@ try{
  const beforePurchases=by("/api/analytics/dashboard/compras").length;
  const beforeHistory=by("/api/analytics/dashboard/consolidados").length;
  await Promise.all([
-  page.waitForResponse(r=>new URL(r.url()).pathname==="/api/analytics/dashboard/consolidados"&&new URL(r.url()).searchParams.get("desde")<dashboardYear),
+  page.waitForResponse(r=>new URL(r.url()).pathname==="/api/analytics/dashboard/consolidados"&&!new URL(r.url()).searchParams.has("soloVentas")&&new URL(r.url()).searchParams.get("desde")<dashboardYear),
   page.locator(".fm-unified-filters select").first().selectOption("60")
  ]);
  // Las respuestas simuladas pueden llegar antes del primer repintado:
@@ -256,7 +266,7 @@ try{
   "El dashboard consolidado evita lanzar agregaciones anuales de ventas");
  assert.equal(purchaseWindows.length,0,
   "El dashboard consolidado evita lanzar agregaciones anuales de compras");
- const history=by("/api/analytics/dashboard/consolidados").slice(beforeHistory).filter(r=>r.query.desde<dashboardYear);
+ const history=by("/api/analytics/dashboard/consolidados").slice(beforeHistory).filter(r=>!r.query.soloVentas&&r.query.desde<dashboardYear);
  assert.equal(history.length,1);
  const end=new Date(history[0].query.hasta);
  const start=new Date(Date.UTC(end.getUTCFullYear(),end.getUTCMonth()-59,1));

@@ -407,6 +407,38 @@ export function setupSalesLaboratories(app,pool,{requireTenantModule,plannerList
  });
 }
 
+async function sellOutBrand(pool,schema){
+ const {rows}=await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema=$1 AND table_name='articulos' AND column_name IN ('marca','marca_comercial')",[schema]);
+ return ["marca","marca_comercial"].filter(k=>rows.some(c=>c.column_name===k))
+  .map(k=>"nullif(btrim(a."+k+"::text),'')");
+}
+
+// El índice de catálogo sólo guarda identidades. Las cantidades y los importes
+// siguen saliendo de los mismos movimientos y cierres que el resumen mensual.
+async function refreshSellOutCatalog(db,schema,tenant,codes){
+ const table=schema+".fm_sellout_catalog_v1",meta=schema+".fm_sellout_catalog_status_v1";
+ await db.query(`CREATE UNLOGGED TABLE IF NOT EXISTS ${table}(
+  tenant text,site text,sku text,cn text,name text,brand text,lab text,PRIMARY KEY(tenant,site,sku));
+  CREATE UNLOGGED TABLE IF NOT EXISTS ${meta}(tenant text PRIMARY KEY,codes text[],built timestamptz)`);
+ const fresh=await db.query(`SELECT 1 FROM ${meta} WHERE tenant=$1 AND codes=$2 AND built>now()-interval '50 minutes'`,[tenant,codes]);
+ if(fresh.rowCount)return;
+ const brand=await sellOutBrand(db,schema.slice(1,-1));
+ await db.query("DELETE FROM "+table+" WHERE tenant=$1",[tenant]);
+ await db.query({text:`WITH articles AS MATERIALIZED (
+  SELECT DISTINCT ON (upper(btrim(a.farmacia_codigo)),a.origen_id::text)
+   upper(btrim(a.farmacia_codigo)) site,a.origen_id::text sku,${cnExpression()} cn,
+   a.nombre name,coalesce(${[...brand,"NULL::text"].join(",")}) brand,nullif(btrim(a.laboratorio),'') erp_lab
+  FROM ${schema}.articulos a WHERE upper(btrim(a.farmacia_codigo))=ANY($2) AND a.origen_id IS NOT NULL
+  ORDER BY 1,2,a.sincronizado_en DESC NULLS LAST
+ ) INSERT INTO ${table}
+ SELECT $1,a.site,a.sku,a.cn,a.name,a.brand,coalesce(${official("n")},a.erp_lab)
+ FROM articles a LEFT JOIN farmetrica.nomenclator_presentaciones n ON n.cn=a.cn`,
+ values:[tenant,codes],query_timeout:120000});
+ await db.query("ANALYZE "+table);
+ await db.query(`INSERT INTO ${meta} VALUES ($1,$2,clock_timestamp()) ON CONFLICT(tenant)
+  DO UPDATE SET codes=excluded.codes,built=excluded.built`,[tenant,codes]);
+}
+
 // Aggregate before joining the article master. Preserve unmatched ticket lines.
 function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
  const summaries=shortCache(180000,60),details=shortCache(120000,6),catalogues=shortCache(300000,12);
@@ -437,9 +469,14 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
    }
    const panel=req.query.parte==="productos"&&filters.every(f=>!f.length);
    const summary=req.query.parte==="resumen"&&filters.every(f=>!f.length);
-   const {rows:columns}=summary?{rows:[]}:await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema=$1 AND table_name='articulos' AND column_name IN ('marca','marca_comercial')",[s.context.client.schema]);
-   const brand=["marca","marca_comercial"].filter(k=>columns.some(c=>c.column_name===k))
-    .map(k=>"nullif(btrim(a."+k+"::text),'')");
+   let catalog=null;
+   if(panel&&!s.refresh){
+    const meta=s.schema+".fm_sellout_catalog_status_v1";
+    if((await pool.query("SELECT to_regclass($1) IS NOT NULL ok",[meta])).rows[0].ok){
+     catalog=(await pool.query("SELECT built::text FROM "+meta+" WHERE tenant=$1 AND codes @> $2::text[] AND built>now()-interval '75 minutes'",[s.tenant,codes])).rows[0]?.built;
+    }
+   }
+   const brand=summary||catalog?[]:await sellOutBrand(pool,s.context.client.schema);
    if(req.query.parte==="catalogo"){
     if(!brand.length)return res.set("Cache-Control","no-store").json([]);
     const rows=await catalogues(JSON.stringify([scopeKey(s),codes]),async()=>{
@@ -497,11 +534,10 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
    const prefix=exclusions+`, dates AS (SELECT $3::date,$4::date,$5::date,$6::date), sales AS MATERIALIZED (
     ${movements}
    )`;
-   const sql=summary?prefix+`
-    SELECT p,site,mon,sum(units)::float8 units,CASE WHEN NOT bool_or(missing_net) THEN sum(net)::float8 END net,sum(farmatic)::float8 farmatic,
-     CASE WHEN NOT bool_or(missing) THEN sum(gross)::float8 END gross,sum(cost)::float8 cost
-    FROM sales WHERE cardinality($7::text[])=0 AND cardinality($8::text[])=0 GROUP BY p,site,mon`:
-   prefix+`, scoped_sales AS NOT MATERIALIZED (SELECT * FROM ${scopedSales} AS scoped), local_articles AS MATERIALIZED (
+   const products=catalog?`products AS NOT MATERIALIZED (
+    SELECT site,sku,cn,name,brand,lab FROM ${s.schema}.fm_sellout_catalog_v1
+    WHERE tenant=$1 AND site=ANY($9::text[])
+   )`:`local_articles AS MATERIALIZED (
     SELECT DISTINCT ON (k.site,k.sku) k.site,k.sku,${cnExpression()} cn,a.nombre name,
      nullif(btrim(a.laboratorio),'') erp_lab,coalesce(${[...brand,"NULL::text"].join(",")}) brand
     FROM (SELECT ${panel?"":"DISTINCT"} site,sku FROM scoped_sales WHERE sku IS NOT NULL) k
@@ -510,7 +546,12 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
    ), products AS MATERIALIZED (
     SELECT a.site,a.sku,a.cn,a.name,a.brand,coalesce(${official("n")},a.erp_lab) lab
     FROM local_articles a LEFT JOIN farmetrica.nomenclator_presentaciones n ON n.cn=a.cn
-  ), detail AS MATERIALIZED (
+  )`;
+   const sql=summary?prefix+`
+    SELECT p,site,mon,sum(units)::float8 units,CASE WHEN NOT bool_or(missing_net) THEN sum(net)::float8 END net,sum(farmatic)::float8 farmatic,
+     CASE WHEN NOT bool_or(missing) THEN sum(gross)::float8 END gross,sum(cost)::float8 cost
+    FROM sales WHERE cardinality($7::text[])=0 AND cardinality($8::text[])=0 GROUP BY p,site,mon`:
+   prefix+`, scoped_sales AS NOT MATERIALIZED (SELECT * FROM ${scopedSales} AS scoped), ${products}, detail AS MATERIALIZED (
    SELECT p,site,mon,coalesce(lab,'Sin laboratorio') lab,coalesce(brand,'Sin marca') brand,
     coalesce(cn,site||' · '||sku,'Sin código') product,name,units,net,gross,farmatic,missing,missing_net,cost
    FROM scoped_sales LEFT JOIN products USING(site,sku)
@@ -528,7 +569,7 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
   FROM detail d GROUP BY d.brand,d.lab`;
 
    const cache=summary?summaries:details;
-   const key=JSON.stringify([scopeKey(s),panel,...values]);
+   const key=JSON.stringify([scopeKey(s),panel,catalog,...values]);
    const rows=await cache(key,async()=>{
     const conn=await pool.connect();
     try{
@@ -543,6 +584,15 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
      throw error;
     }finally{conn.release()}
    });
+   if(panel&&req.query.compacto==="1"){
+    // Evitar columnas vacías y nombres de producto repetidos en las dimensiones.
+    return res.set("Cache-Control","no-store").json(rows.map(r=>{
+     if(r.p==null)return {p:null,brand:r.brand,lab:r.lab};
+     const {units,net,gross,cost}=r;
+     const key=r.product!=null?{product:r.product,name:r.name}:{site:r.site,brand:r.brand,lab:r.lab};
+     return {p:0,...key,units,net,gross,cost};
+    }));
+   }
    res.set("Cache-Control","no-store").json(rows);
   }catch(e){
    console.error("sell-out",e.code,e.position,e.message?.slice(0,180));
@@ -606,6 +656,14 @@ export function startSellOutHistory(pool,sourceScopes,{once=false}={}){
      await db.query("SET LOCAL max_parallel_workers_per_gather=1");
      const lock=await db.query("SELECT pg_try_advisory_xact_lock(hashtext($1)) ok",["sell-out-history:"+source.schema]);
      if(!lock.rows[0].ok){await db.query("ROLLBACK");continue}
+     // Un fallo de catálogo no debe detener la consolidación de ventas.
+     await db.query("SAVEPOINT catalog_refresh");
+     try{await refreshSellOutCatalog(db,schema,tenant,codes)}
+     catch(e){
+      await db.query("ROLLBACK TO SAVEPOINT catalog_refresh");
+      if(once)throw e;
+      console.warn("SO_CATALOG",e.code);
+     }
      const history=schema+".fm_sellout_history_v3",meta=schema+".fm_sellout_coverage_v3";
      await db.query(`CREATE UNLOGGED TABLE IF NOT EXISTS ${history}(
        tenant text,site text,mon text,sku text,units numeric,net numeric,gross numeric,farmatic numeric,missing boolean,missing_net boolean,cost numeric,is_total boolean);

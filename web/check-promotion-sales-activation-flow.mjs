@@ -41,7 +41,7 @@ await page.route("**/api/**",async route=>{
  }else if(path==="/api/ventas/objetivos/historico"){
   const body=route.request().postDataJSON();
   response={periods:Object.fromEntries(body.periods.map(p=>[p.id,{"1":3,"2":1}])),
-   stock:{"1":8,"2":2},amounts:{}};
+   stock:{"1":8,"2":2},stockUnavailable:false,amounts:Object.fromEntries(body.periods.map(p=>[p.id,{"1":30,"2":10}]))};
  }else if(path==="/api/ventas/detalle")response={rows:[],total:0};
  else if(path==="/api/tenant/promociones/"+campaign.id&&method==="PUT"){
   const body=route.request().postDataJSON();

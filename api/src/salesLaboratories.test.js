@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {laboratoryAllowedSites,aggregateLaboratorySites,setupSalesLaboratories,laboratoryMovementSQL,laboratoryKeysSQL,mergeLaboratoryMovements,summarizeDirectLaboratory,supplierCodeSQL,plannerReferences,plannerLaboratoryKeysSQL,parseLaboratoryFilters,filterLaboratoryKeys,aggregateLaboratoryFamilies,filteredDirectRows,laboratoryFamilyOptions,laboratoryCatalogueMatches} from "./salesLaboratories.js";
+import {laboratoryAllowedSites,aggregateLaboratorySites,setupSalesLaboratories,laboratoryMovementSQL,laboratoryKeysSQL,mergeLaboratoryMovements,summarizeDirectLaboratory,supplierCodeSQL,completePlannerReferences,plannerReferences,plannerLaboratoryKeysSQL,parseLaboratoryFilters,filterLaboratoryKeys,aggregateLaboratoryFamilies,filteredDirectRows,laboratoryFamilyOptions,laboratoryCatalogueMatches} from "./salesLaboratories.js";
 const context={role:"gestor",client:{slug:"demo_prueba",schema:"demo_prueba"},allowedPharmacyIds:[7],modules:{ventas:true,compras:true,genericos:true},sections:{ventas:true,compras:true,genericos:true}};
 const query={laboratorio:"CINFA",farmacias:"7",desde:"2026-10-01",hasta:"2026-11-24"};
 function fixture(withAmounts=false){
@@ -336,4 +336,17 @@ test("Identidad de laboratorio sin serializar artículos cuando se conoce el esq
   assert.ok(sql.includes('a.name AS "erpName"'));
  }
  assert.match(laboratoryKeysSQL(s),/to_jsonb/);
+});
+
+test("Reintenta solo la categoría incompleta sin aceptar referencias parciales",async()=>{
+ const calls=[];
+ const refs=await completePlannerReferences(async type=>{
+  calls.push(type);
+  if(type==="medicacion")return {rows:[{referencia:"700000",cn:"700000"}]};
+  if(calls.length===2)return {warning:"Parcial",rows:[{referencia:"123456",cn:"123456"}]};
+  return {rows:[{referencia:"222222",cn:"222222"}]};
+ });
+ assert.deepEqual(calls,["medicacion","parafarmacia","parafarmacia"]);
+ assert.deepEqual(refs.map(x=>x.cn).sort(),["222222","700000"]);
+ await assert.rejects(completePlannerReferences(async()=>({warning:"Parcial"})),/incompleto/);
 });

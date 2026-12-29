@@ -64,6 +64,7 @@ await page.route("**/api/**",async route=>{
  await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(body)});
 });
 try{
+ await page.clock.install({time:new Date("2026-11-15T12:00:00Z")});
  await page.goto(BASE+"/promociones",{waitUntil:"domcontentloaded"});
  await page.getByRole("button",{name:"Importar Excel"}).waitFor({timeout:15000});
  assert.equal(await page.getByLabel("Seleccionar mes y año de promociones").inputValue(),"2026-11");

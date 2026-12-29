@@ -77,7 +77,7 @@ try{
   window.scrollTo({top:1050,left:0,behavior:"instant"});
   const scrollY=window.scrollY;
   const link=[...document.querySelectorAll('nav[aria-label="Módulos"] button.side-link')]
-   .find(button=>button.textContent.trim()==="Ventas");
+   .find(button=>button.getAttribute("aria-label")==="Facturación global");
   if(!link)throw Error("No se encontró Ventas en el menú");
   link.click();
   return scrollY;

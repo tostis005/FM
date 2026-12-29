@@ -195,10 +195,13 @@ try{
        await page.waitForTimeout(100);
        if(path==="ventas-sell-out"){
          const tables=page.locator(".fm-sell-out table.sell-breakdown");
-         await tables.nth(3).locator("tfoot").waitFor({state:"attached",timeout:10000});
+         await tables.nth(2).locator("tfoot").waitFor({state:"attached",timeout:10000});
          const report=page.locator(".fm-sell-out");
          await report.locator(".fm-export-chart").nth(2).waitFor({state:"visible"});
-         if(await report.locator(".fm-export-table").count()!==4||await report.locator(".fm-table-toolbar").count())
+         const titles=await report.locator(".sell-matrix h3").allTextContents();
+         if(titles.join("|")!=="Unidades|PVP con descuento|PVP sin descuento"||await tables.count()!==3)
+          throw Error("Desglose de Sell Out incorrecto: "+titles.join(", "));
+         if(await report.locator(".fm-export-table").count()!==3||await report.locator(".fm-table-toolbar").count())
           throw Error("Se esperaba un único menú de exportación por tabla");
          for(const [selector,formats] of [[".fm-export-chart",["CSV","Excel","PNG","PDF"]],[".fm-export-table",["CSV","Excel"]]]){
           await report.locator(selector).first().click();
@@ -373,9 +376,9 @@ try{
           throw Error("Aparecen CN provisionales antes de recuperar sus nombres: "+duringPaste);
          await page.locator("#simulator-paste-panel .fm-load-status")
           .waitFor({state:"hidden",timeout:8000});
-         await page.locator(".fm-objectives-loading-frame .fm-loading-overlay")
+         await page.locator(".fm-objectives-loading-frame[aria-busy=true]")
            .waitFor({state:"visible",timeout:5000});
-         await page.locator(".fm-objectives-loading-frame .fm-loading-overlay")
+         await page.locator(".fm-objectives-loading-frame[aria-busy=true]")
            .waitFor({state:"hidden",timeout:12000});
          if(await page.getByText("Selecciona productos para cargar las ventas").count())
            throw Error("Sobra el texto explicativo de la tabla del Simulador");
@@ -405,7 +408,7 @@ try{
              hasExplanation:Boolean(extract?.querySelector(".fm-sales-period-info,.lab-detail-money-help")),
              dateColumn:[...(extract?.querySelectorAll(".data-table thead tr:first-child th")||[])]
                .some(th=>th.textContent.includes("Fecha y hora")),
-             exportCount:exports?.querySelectorAll("button").length||0,
+             exportCount:exports?.querySelectorAll("button:not(.fm-export-table)").length||0,
              exportAligned:Boolean(exports&&exports.getBoundingClientRect().right<=
                extract.getBoundingClientRect().right+1)
            };
@@ -465,17 +468,17 @@ try{
          // Al faltar stock para la selección, el objetivo es editable y
          // "Continuar" debe seguir disponible sin mensajes técnicos.
          await page.getByRole("button",{name:"Quitar 123456"}).click();
-         await page.locator(".fm-objectives-loading-frame .fm-loading-overlay")
+         await page.locator(".fm-objectives-loading-frame[aria-busy=true]")
            .waitFor({state:"visible",timeout:5000});
-         await page.locator(".fm-objectives-loading-frame .fm-loading-overlay")
+         await page.locator(".fm-objectives-loading-frame[aria-busy=true]")
            .waitFor({state:"hidden",timeout:12000});
-         if(await stockGoal.inputValue()!=="0")
-           throw Error("Sin stock, el objetivo manual debe partir de 0");
-         if(await page.getByRole("button",{name:"Crear promoción con esta propuesta",exact:true}).isDisabled())
-           throw Error("El modo stock sin datos no debe bloquear la campaña");
+         if(await stockGoal.inputValue()!=="")
+           throw Error("Sin stock, el objetivo manual debe empezar vacío");
+         if(!await page.getByRole("button",{name:"Crear promoción con esta propuesta",exact:true}).isDisabled())
+           throw Error("Se deben completar los objetivos manuales antes de continuar");
          if(await page.getByText(/El objetivo se rellena con las existencias|Datos sincronizados desde Farmatic|stock de Farmatic no está disponible/i).count())
            throw Error("El modo stock sigue mostrando explicaciones que deben eliminarse");
-         await stockGoal.fill("3");
+         for(const input of await page.locator(".fm-objectives-goal-cell input").all())await input.fill("3");
          await page.getByRole("button",{name:"Crear promoción con esta propuesta",exact:true}).click();
          await page.locator(".drawer").waitFor({state:"visible",timeout:10000});
          if(await page.locator(".drawer .target-row input").first().inputValue()!=="3")

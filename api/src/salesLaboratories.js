@@ -156,6 +156,16 @@ export function plannerLaboratoryKeysSQL(s,native){
  "matched AS MATERIALIZED (SELECT a.code,a.article,r.cn,coalesce(nullif(r.name,''),a.name,a.article) AS name,n.dcpf,coalesce(n.generico,false) AS generic,"+official("n")+" AS manufacturer FROM mapped a JOIN commercial_cn r ON r.cn=a.lookup_cn LEFT JOIN farmetrica.nomenclator_presentaciones n ON n.cn=r.cn UNION ALL SELECT a.code,a.article,NULL::text,coalesce(nullif(r.name,''),a.name,a.article),NULL::text,false,NULL::text FROM mapped a JOIN refs r ON r.cn IS NULL AND r.reference='ERP:'||a.id::text||':'||a.article WHERE NOT EXISTS(SELECT 1 FROM commercial_cn known WHERE known.cn=a.lookup_cn) UNION ALL SELECT f.code,r.cn,r.cn,coalesce(r.name,n.nombre,r.cn),n.dcpf,true,"+official("n")+" FROM pharmacies f CROSS JOIN commercial_cn r JOIN farmetrica.nomenclator_presentaciones n ON n.cn=r.cn AND n.generico=true WHERE NOT EXISTS(SELECT 1 FROM local a WHERE a.code=f.code AND a.article=r.cn)) "+
  "SELECT * FROM matched UNION ALL SELECT d.code,d.article,NULL::text,coalesce(nullif(a.name,''),'Artículo ERP '||d.article),NULL::text,false,NULL::text FROM direct_articles d JOIN pharmacies f ON f.code=d.code LEFT JOIN mapped a ON a.code=d.code AND a.article=d.article WHERE NOT EXISTS(SELECT 1 FROM matched m WHERE m.code=d.code AND m.article=d.article)";
 }
+// Las dos categorías se solicitan en paralelo. Si una quedó parcial por
+// saturación, reintentar solo esa categoría después de liberar las conexiones.
+export async function completePlannerReferences(read){
+ const types=["medicacion","parafarmacia"];
+ const catalogues=await Promise.all(types.map(type=>read(type)));
+ for(const [i,type] of types.entries()){
+  if(catalogues[i].warning)catalogues[i]=await read(type);
+ }
+ return plannerReferences(catalogues);
+}
 export function plannerReferences(catalogues){
  const map=new Map();
  for(const catalog of catalogues){
@@ -298,7 +308,7 @@ export function setupSalesLaboratories(app,pool,{requireTenantModule,plannerList
  const sharedKeys=(s,lab,pairsOnly=false)=>keysCache(periodKey(s,lab)+(pairsOnly?"|pairs":"|catalogue"),async()=>{
   // El catálogo del preparador no depende del período. Reutilizar las dos categorías y no esperar a terminar el catálogo para iniciar las recepciones.
   const [refs,receipts,options,native]=await Promise.all([
-   catalogueCache(scopeKey(s)+"|"+lab,async()=>plannerReferences(await Promise.all(["medicacion","parafarmacia"].map(type=>plannerCatalogue(pool,s.context,{key:lab,pharmacies:s.ids,type,search:""}))))),
+   catalogueCache(scopeKey(s)+"|"+lab,()=>completePlannerReferences(type=>plannerCatalogue(pool,s.context,{key:lab,pharmacies:s.ids,type,search:""}))),
    s.canBuy?directFor(s,lab):Promise.resolve({rows:[]}),plannerOptions(s),nativeCN(pool,s.context.client.schema).catch(()=>false)
   ]);
   const directRefs=receipts.rows.filter(r=>r.code&&String(r.article??"").trim()).map(({code,article})=>({code,article}));

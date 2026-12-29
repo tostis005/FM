@@ -305,7 +305,7 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
    const table=matrix(k);
    return <div key={mode+k} className="sell-matrix">
     <h3 title={descriptions[k]}>{metrics[k]}</h3>
-    <ListTable showExport={true} exportFileName={"Sell Out · "+metrics[k]} rows={table.slice(1)} columns={breakdown(table[0],k)}
+    <ListTable showExport={false} exportFileName={"Sell Out · "+metrics[k]} rows={table.slice(1)} columns={breakdown(table[0],k)}
      rowKey={r=>r[0]} label={"puntos de venta · "+metrics[k]} tableClass="sell-breakdown" initialPageSize={25}
      summaryRow={totals} emptyText="No hay puntos de venta con estos filtros."/>
    </div>;

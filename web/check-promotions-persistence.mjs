@@ -54,6 +54,7 @@ await page.route("**/api/**",async route=>{
  await route.fulfill({status,contentType:"application/json",body:JSON.stringify(body)});
 });
 try{
+ await page.clock.install({time:new Date("2026-11-15T12:00:00Z")});
  await page.goto(BASE+"/promociones",{waitUntil:"domcontentloaded"});
  await page.getByRole("heading",{name:"No se pudieron consultar las promociones"}).waitFor({timeout:12000});
  assert.equal(await page.getByText(cached.name,{exact:true}).count(),0,

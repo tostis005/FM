@@ -85,7 +85,7 @@ try{
  await page.waitForFunction(()=>document.querySelector(".list-pagination")?.textContent.includes("Página 2"));
  assert.ok(requests.length>before);
  assert.equal(requests.at(-1).query.pagina,"2","paginación en servidor");
- await page.getByRole("button",{name:/Venta neta/}).click();
+ await page.locator("thead").getByRole("button",{name:"Ventas",exact:true}).click();
  await page.waitForTimeout(350);
  assert.equal(requests.at(-1).query.orden,"amount","orden global en API");
  const after=requests.length;
@@ -98,7 +98,7 @@ try{
  // La última sección con maqueta muestra movimientos de documentos completos.
  await page.goto(BASE+"/stock-historico",{waitUntil:"domcontentloaded"});
  await page.getByRole("heading",{name:"Histórico de stock",exact:true}).waitFor({timeout:15000});
- await page.getByRole("columnheader",{name:/Variación documental/}).waitFor();
+ await page.getByRole("columnheader",{name:"Variación documental",exact:true}).waitFor();
  await page.getByText(/No representa el stock histórico/).waitFor();
  assert.ok(requests.some(r=>r.section==="stock-historico"),
   "El histórico consulta el origen documental");

@@ -71,7 +71,7 @@ try{
  await page.getByRole("button",{name:"Desplegar menú lateral"}).click();
  const menu=page.getByRole("navigation",{name:"Módulos"});
  assert.equal(await menu.locator(".side-nav-caret,.side-nav-submenu,.side-settings-children").count(),0);
- for(const label of ["Ventas","Compras","Stock","Promociones","Configuración","Administración"])
+ for(const label of ["Facturación global","Análisis por laboratorio","Compras","Stock","Promociones","Configuración","Administración"])
   assert.equal(await menu.getByRole("button",{name:label,exact:true}).count(),1);
  await menu.getByRole("button",{name:"Compras",exact:true}).click();
  const purchase=page.getByRole("navigation",{name:"Vistas de Compras"});
@@ -81,16 +81,16 @@ try{
  await page.reload({waitUntil:"domcontentloaded"});
  await purchase.getByRole("link",{name:"Preparador de pedidos",exact:true}).waitFor({timeout:15000});
  assert.equal(await purchase.getByRole("link",{name:"Preparador de pedidos",exact:true}).getAttribute("aria-current"),"page");
- await menu.getByRole("button",{name:"Ventas",exact:true}).click();
- const sales=page.getByRole("navigation",{name:"Vistas de Ventas"});
- assert.deepEqual(await sales.getByRole("link").allTextContents(),["Resumen de ventas","Tickets","Devoluciones y anulaciones","Análisis por laboratorio"]);
- await sales.getByRole("link",{name:"Análisis por laboratorio"}).click();
+ await menu.getByRole("button",{name:"Facturación global",exact:true}).click();
+ const sales=page.getByRole("navigation",{name:"Vistas de Facturación global"});
+ assert.deepEqual(await sales.getByRole("link").allTextContents(),["Resumen de ventas","Tickets","Devoluciones y anulaciones","Sell out"]);
+ await menu.getByRole("button",{name:"Análisis por laboratorio"}).click();
  await page.waitForURL("**/ventas-laboratorios");
  await page.getByRole("heading",{name:"Ventas · Análisis por laboratorio",exact:true}).first().waitFor({timeout:15000});
  assert.equal(await page.locator(".fm-sl-tabs,.fm-generics-view-switch").count(),0);
  await page.reload({waitUntil:"domcontentloaded"});
- await sales.getByRole("link",{name:"Análisis por laboratorio"}).waitFor({timeout:15000});
- assert.equal(await sales.getByRole("link",{name:"Análisis por laboratorio"}).getAttribute("aria-current"),"page");
+ await menu.getByRole("button",{name:"Análisis por laboratorio"}).waitFor({timeout:15000});
+ assert.equal(await menu.getByRole("button",{name:"Análisis por laboratorio"}).getAttribute("aria-current"),"page");
  await page.goto(BASE+"/promociones",{waitUntil:"domcontentloaded"});
  const promos=page.getByRole("navigation",{name:"Vistas de Promociones"});
  await promos.getByRole("link",{name:"Seguimiento",exact:true}).waitFor();

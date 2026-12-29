@@ -26,7 +26,7 @@ try{
  stage="salesBasis";
  const {rows:[control]}=await pool.query(`SELECT count(*)=25067 AS lines,
    sum(unidades)=25056 AS units,round(sum(neto_farmatic),2)=231079.01 AS original,
-   count(importe_bruto)=count(*) AND round(sum(importe_bruto),2)=236524.59 AS source_gross,
+   count(importe_bruto)=count(*) AS gross_complete, count(importe_bruto)=count(*) AND round(sum(importe_bruto),2)=236524.59 AS source_gross,
    round(sum(descuentos),2)=5445.58 AS discounts,
    count(pvp_sin_descuento)=count(*) AND round(sum(pvp_sin_descuento),2)=349943.90 AS retail,
    count(pvp_con_descuento)=count(*) AND round(sum(pvp_con_descuento),2)=344498.32 AS discounted,
@@ -35,15 +35,21 @@ try{
    WHERE farmacia_codigo='ABA' AND fecha>=date '2026-01-01' AND fecha<date '2026-02-01'`);
  console.log("FM_PVP_CONTROL",JSON.stringify(control));
  stage="otherSalesPeriods";
+ // Muestrear dos periodos acotados para respetar el límite del diagnóstico.
  const {rows:[other]}=await pool.query(`WITH checks AS (
   SELECT farmacia_codigo,date_trunc('month',fecha) AS month,
-   count(pvp_con_descuento)=count(*) AND count(pvp_sin_descuento)=count(*)
-    AND sum(pvp_con_descuento)=sum(pvp_sin_descuento)-sum(descuentos) AS matches
+   bool_or(pvp_sin_descuento IS NULL) AS missing_price,
+   bool_or(pvp_con_descuento IS NULL AND pvp_sin_descuento IS NOT NULL) AS missing_distribution,
+   bool_or(importe_bruto IS NULL) AS missing_gross,
+   bool_and(pvp_con_descuento=pvp_sin_descuento-descuentos) AS matches
   FROM "${tenant.schema}".fm_ventas_analitica
-  WHERE farmacia_codigo<>'ABA' AND fecha>=date '2026-01-01' AND fecha<date '2026-03-01'
+  WHERE farmacia_codigo<>'ABA' AND
+   ((fecha>=date '2026-01-01' AND fecha<date '2026-01-08') OR
+    (fecha>=date '2026-02-01' AND fecha<date '2026-02-08'))
   GROUP BY 1,2)
   SELECT count(DISTINCT farmacia_codigo)>1 AS multiple_sites,count(DISTINCT month)=2 AS both_months,
-   bool_and(matches IS TRUE) AS consistent FROM checks`);
+   bool_or(missing_price) AS missing_price,bool_or(missing_distribution) AS missing_distribution,
+   bool_or(missing_gross) AS missing_gross,bool_and(matches IS TRUE) AS available_consistent FROM checks`);
  console.log("FM_PVP_PERIODS",JSON.stringify(other));
  stage="sellOutReference";
  const {rows:[site]}=await pool.query("SELECT id FROM farmetrica.farmacias WHERE cliente_slug='ampedia' AND codigo_origen='ABA' AND activo");
@@ -171,7 +177,15 @@ try{
  }
  output.ok=true;
 }catch(e){output.ok=false;output.stage=stage;output.code=e.code||e.name;process.exitCode=1}
-finally{console.log("FM_GENERIC_PRODUCTION_CHECK",JSON.stringify(output));await pool.end()}
+finally{
+ console.log("FM_GENERIC_PRODUCTION_CHECK",JSON.stringify(output));
+ // Una consulta secundaria que excedió el límite puede seguir reteniendo
+ // un cliente. No dejar el CLI de solo lectura esperando indefinidamente.
+ const deadline=setTimeout(()=>{console.warn("FM_CHECK_POOL_DRAIN_TIMEOUT");process.exit(process.exitCode||0)},10000);
+ deadline.unref();
+ await pool.end();
+ clearTimeout(deadline);
+}
 
 // This CLI has finished its checks and closed the pool. Ignore pending cache timers.
 process.exit(process.exitCode||0);

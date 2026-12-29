@@ -5,7 +5,7 @@ test("each page belongs to exactly one top-level module; ventas is flat",()=>{
  const ids=NAVIGATION_GROUPS.flatMap(g=>g.tabs.map(([id])=>id));
  assert.equal(new Set(ids).size,ids.length);
  assert.equal(groupForPage("ventas-laboratorios").id,"ventas-laboratorios");
- assert.deepEqual(groupForPage("ventas-sell-out").tabs.map(([id])=>id),["ventas","ventas-tickets","ventas-devoluciones","ventas-sell-out"]);
+ assert.deepEqual(groupForPage("ventas-sell-out").tabs.map(([id])=>id),["ventas","ventas-tickets","ventas-devoluciones","ventas-sell-out","ventas-empleados"]);
  assert.equal(groupForPage("stock-inmovilizado").id,"stock");
  assert.equal(groupForPage("alertas-inteligentes").id,"acciones");
  assert.equal(groupForPage("seguimiento-global").id,"promociones");

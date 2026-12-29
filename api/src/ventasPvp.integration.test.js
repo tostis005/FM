@@ -116,18 +116,21 @@ test("PVP en vistas, cierres, tickets, detalle y Sell Out", {skip:!process.env.P
   for(const cached of [false,true,"recent"]){
    if(cached){
     await startSellOutHistory(db,async()=>[{slug:"test",schema:"ejemplo",farms:[{id:1},{id:2}]}],{once:true});
-    // El intervalo de prueba fijo debe poder leerse en caché aunque cambie el reloj.
-    await run(`TRUNCATE ejemplo.fm_sellout_history_v3;
-     INSERT INTO ejemplo.fm_sellout_history_v3
+    assert.equal((await run("SELECT count(*)::int n FROM ejemplo.fm_sellout_months_v4"))[0].n,48);
+    assert.equal((await run("SELECT relpersistence FROM pg_class WHERE oid='ejemplo.fm_sellout_history_v4'::regclass"))[0].relpersistence,"p");
+    // Fechas fijas: sembrar los meses de prueba si quedan fuera del reloj real.
+    await run(`TRUNCATE ejemplo.fm_sellout_history_v4,ejemplo.fm_sellout_months_v4;
+     INSERT INTO ejemplo.fm_sellout_history_v4
      SELECT 'test',farmacia_codigo,to_char(fecha,'YYYY-MM'),articulo_id,sum(unidades),
        sum(importe),sum(pvp_sin_descuento),sum(neto_farmatic),false,false,0,grouping(articulo_id)=1
      FROM ejemplo.fm_ventas_analitica GROUP BY GROUPING SETS ((2,3,4),(2,3));
-     UPDATE ejemplo.fm_sellout_coverage_v3 SET lo='2025-01-01',hi='2026-01-31'`);
+     INSERT INTO ejemplo.fm_sellout_months_v4 VALUES
+      ('test','2025-01',ARRAY['AA','BB'],now()),('test','2026-01',ARRAY['AA','BB'],now())`);
    }
    if(cached==="recent"){
     await run(`TRUNCATE ejemplo.fm_sellout_recent_rows_v1,ejemplo.fm_sellout_recent_v1;
      INSERT INTO ejemplo.fm_sellout_recent_rows_v1 SELECT h.*,'2026-01-01','2026-01-20'
-      FROM ejemplo.fm_sellout_history_v3 h WHERE mon='2026-01';
+      FROM ejemplo.fm_sellout_history_v4 h WHERE mon='2026-01';
      INSERT INTO ejemplo.fm_sellout_recent_v1 VALUES('test',ARRAY['AA','BB'],'2026-01-01','2026-01-20',now())`);
    }
    for(const parte of ["resumen","detalle","productos"]){

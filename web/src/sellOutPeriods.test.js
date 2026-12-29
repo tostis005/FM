@@ -50,3 +50,20 @@ test("Los reintentos trimestrales preservan los cierres de cada mes",async()=>{
  },()=>{},null,84);
  assert.deepEqual(parts.map(p=>p.hasta),["2026-03-31","2026-06-30","2026-09-30","2026-12-28"]);
 });
+test("Los tramos largos no dividen meses completos ni pierden días al comparar",async()=>{
+ const parts=[];
+ const result=await loadSellOut({desde:"2023-12-29",hasta:"2026-12-28",base:"2022-12-29",end:"2025-12-28"},async q=>{
+  parts.push(q);
+  return [{p:0,product:"p",units:(Date.parse(q.hasta)-Date.parse(q.desde))/86400000+1},
+   {p:1,product:"p",units:(Date.parse(q.end)-Date.parse(q.base))/86400000+1}];
+ },()=>{},null,366);
+ assert.equal(result[0].units,1096);
+ assert.equal(result[1].units,1096);
+ assert.equal(parts[0].desde,"2023-12-29");
+ assert.equal(parts.at(-1).hasta,"2026-12-28");
+ for(let i=1;i<parts.length;i++){
+  assert.match(parts[i].desde,/-01$/);
+  assert.match(parts[i].base,/-01$/);
+  assert.equal(Date.parse(parts[i].desde)-Date.parse(parts[i-1].hasta),86400000);
+ }
+});

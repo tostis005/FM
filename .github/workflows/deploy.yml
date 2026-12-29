@@ -35,7 +35,7 @@ jobs:
           npm install --prefix api --no-audit --no-fund
           # Validate all imported modules before touching the VPS (node --check does not follow imports).
           find api/src -type f \( -name '*.js' -o -name '*.mjs' \) -print0 | xargs -0 -n 1 node --check
-          node --test api/src/salesLaboratories.test.js api/src/salesLaboratoryModel.test.js api/src/activityAudit.test.js api/src/profilePolicy.test.js api/src/profileManagementPolicy.test.js
+          node --test api/src/salesLaboratories.test.js api/src/sellOutHistory.test.js api/src/salesLaboratoryModel.test.js api/src/activityAudit.test.js api/src/profilePolicy.test.js api/src/profileManagementPolicy.test.js
           node --check api/src/server.js
           node --check api/src/laboratoryCrossSearch.js
           node --test api/src/laboratoryCrossSearch.test.js
@@ -165,7 +165,7 @@ jobs:
           node --test src/businessAnalytics.test.js
           node --test src/promotionMetrics.test.js src/promotionTicketRules.test.js src/promotionMonthFilter.test.js src/simuladorLogic.test.js src/simuladorProductSelection.test.js
           node --test src/promotionLaboratories.test.js src/promotionClaimsModel.test.js
-          node --test src/salesPeriods.test.js src/salesTicketWindows.test.js
+          node --test src/salesPeriods.test.js src/sellOutPeriods.test.js src/salesTicketWindows.test.js
           node --test src/loadingProgress.test.js src/historicalSummaries.test.js
           node --test src/laboratoryLoadAll.test.js src/asyncBatches.test.js
           node --test src/laboratoryOrderSheet.test.js src/laboratoryOrderGrouping.test.js src/orderExcelImport.test.js src/preparadorBulkCodes.test.js

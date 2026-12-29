@@ -1,4 +1,6 @@
 import {retailLines} from "./retailSales.js";
+import {sellOutSegments,sellOutMonthEnd,planSellOutMonths} from "./sellOutHistory.js";
+export {sellOutSegments} from "./sellOutHistory.js";
 import {normalizeLabName,normalizedLabSQL as norm} from "./laboratoryIdentity.js";
 import {pharmacyDataCodeSQL} from "./pharmacyCodes.js";
 import {validSalesDateRange} from "./salesAnalysisPeriod.js";
@@ -494,9 +496,21 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
    // can otherwise force a scan of all years before filtering the dates.
    const {movement,exclusions}=sellOutSource(s,summary);
    const meta=s.schema+".fm_sellout_coverage_v3";
-   let coverage=null;
-   if(s.ids.length&&(await pool.query("SELECT to_regclass($1) IS NOT NULL ok",[meta])).rows[0].ok){
-    coverage=(await pool.query("SELECT lo::text,hi::text FROM "+meta+" WHERE tenant=$1 AND codes @> $2::text[] AND built>now()-interval '36 hours'",[s.tenant,codes])).rows[0];
+   const monthlyMeta=s.schema+".fm_sellout_months_v4";
+   const {rows:[tables]}=await pool.query(
+    "SELECT to_regclass($1) IS NOT NULL AND to_regclass($2) IS NOT NULL legacy,"+
+    " to_regclass($3) IS NOT NULL AND to_regclass($4) IS NOT NULL monthly",
+    [meta,s.schema+".fm_sellout_history_v3",monthlyMeta,s.schema+".fm_sellout_history_v4"]);
+   let coverage=null,closedMonths=[];
+   if(tables.legacy){
+    coverage=(await pool.query("SELECT lo::text,hi::text,built::text FROM "+meta+" WHERE tenant=$1 AND codes @> $2::text[] AND built>now()-interval '36 hours'",[s.tenant,codes])).rows[0];
+   }
+   if(tables.monthly){
+    closedMonths=(await pool.query(`SELECT mon,built::text FROM ${monthlyMeta}
+     WHERE tenant=$1 AND codes @> $2::text[]
+      AND mon BETWEEN left(least($3::text,$4::text),7) AND left(greatest($5::text,$6::text),7)
+      AND built>now()-interval '72 hours' ORDER BY mon`,
+      [s.tenant,codes,s.from,base,s.to,end])).rows;
    }
    // Match the same pharmacy/article pairs as Análisis por laboratorio, including
    // direct receipts from either interval. Deduplicate before joining to sales.
@@ -525,14 +539,14 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
      WHERE tenant=$1 AND codes @> $2::text[] AND built>now()-interval '90 minutes'
      ORDER BY hi DESC LIMIT 1`,[s.tenant,codes])).rows[0];
    }
-   const scans=(p,from,to)=>sellOutSegments(from,to,coverage,recent).map(part=>{
+   const scans=(p,from,to)=>sellOutSegments(from,to,coverage,recent,closedMonths).map(part=>{
 
     const lo="$"+values.push(part.from),hi="$"+values.push(part.to);
     if(part.recent)return `SELECT ${p} AS p,site,mon,sku,units,net,gross,farmatic,missing,missing_net,cost
      FROM ${s.schema}.fm_sellout_recent_rows_v1 WHERE tenant=$1 AND site=ANY($9::text[])
       AND is_total=${summary?"true":"false"} AND lo=${lo}::date AND hi=${hi}::date`;
     if(!part.cached)return movement(p,lo,hi);
-    return `SELECT ${p} AS p,site,mon,sku,units,net,gross,farmatic,missing,missing_net,cost FROM ${s.schema}.fm_sellout_history_v3
+    return `SELECT ${p} AS p,site,mon,sku,units,net,gross,farmatic,missing,missing_net,cost FROM ${s.schema}.fm_sellout_history_v${part.version||3}
      WHERE tenant=$1 AND site=ANY($9::text[]) AND is_total=${summary?"true":"false"}
       AND mon BETWEEN left(${lo}::text,7) AND left(${hi}::text,7)`;
    }).join(" UNION ALL ");
@@ -580,7 +594,7 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
   FROM detail d GROUP BY d.brand,d.lab`;
 
    const cache=summary?summaries:details;
-   const key=JSON.stringify([scopeKey(s),panel,catalog,recent?.built,...values]);
+   const key=JSON.stringify([scopeKey(s),panel,catalog,coverage?.built,closedMonths,recent?.built,...values]);
    const rows=await cache(key,async()=>{
     const conn=await pool.connect();
     try{
@@ -668,8 +682,25 @@ async function refreshRecent(db,schema,tenant,ids,codes,history){
  await db.query("ANALYZE "+table);
 }
 
-// Two years of closed months. Amounts remain numeric until the final report.
-// A single transaction publishes detail, monthly totals and coverage together.
+// Las tablas v4 son persistentes y la publicación es atómica por mes; no
+// truncar la caché anterior mientras se completan las nuevas coberturas.
+async function sellOutTransaction(pool,schema,work){
+ const db=await pool.connect();
+ try{
+  await db.query("BEGIN");
+  await db.query("SET LOCAL lock_timeout='2s'");
+  await db.query("SET LOCAL statement_timeout='120s'");
+  await db.query("SET LOCAL jit=off");
+  await db.query("SET LOCAL work_mem='24MB'");
+  await db.query("SET LOCAL max_parallel_workers_per_gather=1");
+  const lock=await db.query("SELECT pg_try_advisory_xact_lock(hashtext($1)) ok",["sell-out-history:"+schema]);
+  if(!lock.rows[0].ok){await db.query("ROLLBACK");return null}
+  const result=await work(db);
+  await db.query("COMMIT");
+  return result;
+ }catch(e){await db.query("ROLLBACK").catch(()=>{});throw e}
+ finally{db.release()}
+}
 export function startSellOutHistory(pool,sourceScopes,{once=false}={}){
  let busy=false;
  async function rebuild(){
@@ -679,81 +710,67 @@ export function startSellOutHistory(pool,sourceScopes,{once=false}={}){
    for(const source of await sourceScopes()){
     if(!/^[a-z][a-z0-9_]{1,62}$/.test(source.schema))continue;
     const schema='"'+source.schema+'"',tenant=source.slug;
-    const ids=source.farms.map(f=>Number(f.id));
-    const {rows}=await pool.query(pharmacies+" SELECT DISTINCT code FROM pharmacies WHERE NOT is_warehouse OR code='ALMACEN'",[tenant,ids]);
-    const codes=rows.map(r=>r.code).filter(Boolean).sort();
-    if(!codes.length)continue;
-    const db=await pool.connect();
     try{
-     await db.query("BEGIN");
-     await db.query("SET LOCAL lock_timeout='2s'");
-     await db.query("SET LOCAL statement_timeout='480s'");
-     await db.query("SET LOCAL jit=off");
-     await db.query("SET LOCAL work_mem='32MB'");
-     await db.query("SET LOCAL max_parallel_workers_per_gather=1");
-     const lock=await db.query("SELECT pg_try_advisory_xact_lock(hashtext($1)) ok",["sell-out-history:"+source.schema]);
-     if(!lock.rows[0].ok){await db.query("ROLLBACK");continue}
-     // Un fallo de catálogo no debe detener la consolidación de ventas.
-     await db.query("SAVEPOINT catalog_refresh");
-     try{await refreshSellOutCatalog(db,schema,tenant,codes)}
-     catch(e){
-      await db.query("ROLLBACK TO SAVEPOINT catalog_refresh");
-      if(once)throw e;
-      console.warn("SO_CATALOG",e.code);
+     const ids=source.farms.map(f=>Number(f.id));
+     const {rows}=await pool.query(pharmacies+" SELECT DISTINCT code FROM pharmacies WHERE NOT is_warehouse OR code='ALMACEN'",[tenant,ids]);
+     const codes=rows.map(r=>r.code).filter(Boolean).sort();
+     if(!codes.length)continue;
+     const history=schema+".fm_sellout_history_v4",meta=schema+".fm_sellout_months_v4",legacy=schema+".fm_sellout_coverage_v3";
+     const months=await sellOutTransaction(pool,source.schema,async db=>{
+      await db.query(`CREATE TABLE IF NOT EXISTS ${history}(
+       tenant text NOT NULL,site text NOT NULL,mon text NOT NULL,sku text,units numeric,net numeric,gross numeric,farmatic numeric,missing boolean,missing_net boolean,cost numeric,is_total boolean NOT NULL);
+       CREATE TABLE IF NOT EXISTS ${meta}(
+       tenant text NOT NULL,mon text NOT NULL,codes text[] NOT NULL,built timestamptz NOT NULL,PRIMARY KEY(tenant,mon));
+       CREATE INDEX IF NOT EXISTS fm_sellout_totals_v4 ON ${history} (tenant,mon,site) WHERE is_total;
+       CREATE INDEX IF NOT EXISTS fm_sellout_products_v4 ON ${history} (tenant,mon,site) WHERE NOT is_total;
+       CREATE INDEX IF NOT EXISTS fm_sellout_refresh_v4 ON ${history} (tenant,mon)`);
+      const old=(await db.query("SELECT to_regclass($1) IS NOT NULL ok",[legacy])).rows[0].ok?
+       (await db.query("SELECT lo::text,hi::text FROM "+legacy+" WHERE tenant=$1 AND codes @> $2::text[] AND built>now()-interval '36 hours'",[tenant,codes])).rows[0]:null;
+      const {rows:plan}=await db.query(`WITH d AS (SELECT date_trunc('month',now() AT TIME ZONE 'Europe/Madrid') m),
+       calendar AS (SELECT to_char(month,'YYYY-MM') mon FROM d CROSS JOIN LATERAL
+        generate_series(m-interval '48 months',m-interval '1 month',interval '1 month') month)
+       SELECT c.mon,m.codes=$2::text[] matches,extract(epoch FROM (now()-m.built))/3600 age
+       FROM calendar c LEFT JOIN ${meta} m ON m.tenant=$1 AND m.mon=c.mon ORDER BY c.mon DESC`,[tenant,codes]);
+      return planSellOutMonths(plan.map(m=>({...m,legacy:Boolean(old&&m.mon+"-01">=old.lo&&sellOutMonthEnd(m.mon)<=old.hi)})),{once});
+     });
+     if(!months){if(once)throw Error("Sell Out: consolidación en curso");continue}
+     // Actualizar las identidades y el mes abierto por separado, sin bloquear
+     // la publicación de los cierres si una de estas tareas falla.
+     for(const [label,job] of [["CATALOG",db=>refreshSellOutCatalog(db,schema,tenant,codes)],
+      ["RECENT",db=>refreshRecent(db,schema,tenant,ids,codes,history)]]){
+      try{await sellOutTransaction(pool,source.schema,job)}
+      catch(e){if(once)throw e;console.warn("SO_"+label,e.code||e.name)}
      }
-     const history=schema+".fm_sellout_history_v3",meta=schema+".fm_sellout_coverage_v3";
-     await db.query(`CREATE UNLOGGED TABLE IF NOT EXISTS ${history}(
-       tenant text,site text,mon text,sku text,units numeric,net numeric,gross numeric,farmatic numeric,missing boolean,missing_net boolean,cost numeric,is_total boolean);
-      CREATE UNLOGGED TABLE IF NOT EXISTS ${meta}(
-       tenant text PRIMARY KEY,codes text[],lo date,hi date,built timestamptz)`);
-     await db.query("SAVEPOINT recent_refresh");
-     try{await refreshRecent(db,schema,tenant,ids,codes,history)}
-     catch(e){
-      await db.query("ROLLBACK TO SAVEPOINT recent_refresh");
-      if(once)throw e;
-      console.warn("SO_RECENT",e.code);
+     for(const mon of months){
+      try{
+       const published=await sellOutTransaction(pool,source.schema,async db=>{
+        // No borrar otros códigos: una petición concurrente puede estar usando
+        // la cobertura anterior. Los lectores siempre limitan el acceso por site.
+        await db.query("DELETE FROM "+history+" WHERE tenant=$1 AND mon=$2 AND site=ANY($3::text[])",[tenant,mon,codes]);
+        await db.query({text:rollupSQL(schema,history,false),values:[tenant,ids,mon+"-01",sellOutMonthEnd(mon),codes],query_timeout:125000});
+        await db.query(`INSERT INTO ${meta} VALUES($1,$2,$3,clock_timestamp())
+         ON CONFLICT(tenant,mon) DO UPDATE SET codes=excluded.codes,built=excluded.built`,[tenant,mon,codes]);
+        return true;
+       });
+       if(published)console.info("SO_MONTH",tenant,mon);
+       else if(once)throw Error("Sell Out: consolidación en curso");
+      }catch(e){if(once)throw e;console.warn("SO_MONTH",tenant,mon,e.code||e.name)}
      }
-     const {rows:[range]}=await db.query(`WITH d AS (SELECT date_trunc('month',now() AT TIME ZONE 'Europe/Madrid')::date m)
-      SELECT (m-interval '24 months')::date::text lo,(m-1)::text hi,
-      EXISTS(SELECT 1 FROM ${meta} WHERE tenant=$1 AND codes=$2::text[] AND hi=m-1 AND built>now()-interval '24 hours') fresh FROM d`,[tenant,codes]);
-     if(range.fresh){await db.query("COMMIT");continue}
-     await db.query("DELETE FROM "+history+" WHERE tenant=$1",[tenant]);
-     await db.query({text:rollupSQL(schema,history,false),values:[tenant,ids,range.lo,range.hi,codes],query_timeout:485000});
-     await db.query("CREATE INDEX IF NOT EXISTS fm_sellout_totals_v3 ON "+history+" (tenant,mon,site) WHERE is_total");
-     await db.query(`INSERT INTO ${meta} VALUES($1,$2,$3,$4,clock_timestamp())
-      ON CONFLICT(tenant) DO UPDATE SET codes=excluded.codes,lo=excluded.lo,hi=excluded.hi,built=excluded.built`,[tenant,codes,range.lo,range.hi]);
-     await db.query("COMMIT");
-    }catch(e){await db.query("ROLLBACK").catch(()=>{});if(once)throw e;console.warn("SO_HISTORY",e.code,e.position)}
-    finally{db.release()}
+     // Acotar almacenamiento; nunca eliminar un mes mientras todavía tenga
+     // cobertura utilizable por una consulta en curso. Fuera de 48 meses se
+     // conserva la consulta directa.
+     await sellOutTransaction(pool,source.schema,async db=>{
+      const boundary="to_char(date_trunc('month',now() AT TIME ZONE 'Europe/Madrid')-interval '49 months','YYYY-MM')";
+      await db.query(`DELETE FROM ${meta} WHERE tenant=$1 AND mon<${boundary}`,[tenant]);
+      await db.query(`DELETE FROM ${history} WHERE tenant=$1 AND mon<${boundary}`,[tenant]);
+      if(months.length)await db.query("ANALYZE "+history);
+     });
+    }catch(e){if(once)throw e;console.warn("SO_HISTORY",e.code||e.name,e.position)}
    }
-  }catch(e){if(once)throw e;console.warn("SO_HISTORY_INIT",e.code)}
+  }catch(e){if(once)throw e;console.warn("SO_HISTORY_INIT",e.code||e.name)}
   finally{busy=false}
  }
  if(once)return rebuild();
  setTimeout(rebuild,3000).unref();
- setInterval(rebuild,3600000).unref();
-}
-
-export function sellOutSegments(from,to,coverage,recent){
- return monthlySegments(from,to,coverage).flatMap(part=>{
-  if(!recent||part.cached||part.from>recent.lo||part.to<recent.hi)return [part];
-  const shift=(d,n)=>new Date(Date.parse(d)+n*86400000).toISOString().slice(0,10);
-  return [...(part.from<recent.lo?[{from:part.from,to:shift(recent.lo,-1)}]:[]),
-   {from:recent.lo,to:recent.hi,recent:true},
-   ...(part.to>recent.hi?[{from:shift(recent.hi,1),to:part.to}]:[])];
- });
-}
-
-function monthlySegments(from,to,coverage){
- if(!coverage)return [{from,to}];
- const iso=t=>new Date(t).toISOString().slice(0,10);
- const first=new Date(from);
- if(first.getUTCDate()!==1)first.setUTCMonth(first.getUTCMonth()+1,1);
- const after=new Date(Date.parse(to)+86400000);
- after.setUTCDate(1);
- const lo=[iso(first),coverage.lo].sort()[1];
- const hi=[iso(+after-86400000),coverage.hi].sort()[0];
- if(lo>hi)return [{from,to}];
- return [...(from<lo?[{from,to:iso(Date.parse(lo)-86400000)}]:[]),
-  {from:lo,to:hi,cached:true},...(to>hi?[{from:iso(Date.parse(hi)+86400000),to}]:[])];
+ setInterval(rebuild,1800000).unref();
 }

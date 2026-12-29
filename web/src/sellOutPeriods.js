@@ -6,7 +6,8 @@ function windows(from,to,size){
  // Keep historical months intact on retries so the API can reuse their aggregates.
  for(let t=start;t<=end;){
   const first=new Date(t);
-  const stop=size===84?Date.UTC(first.getUTCFullYear(),first.getUTCMonth()+3,1):t+size*DAY;
+  const stop=size===366?Date.UTC(first.getUTCFullYear(),first.getUTCMonth()+12,1):
+   size===84?Date.UTC(first.getUTCFullYear(),first.getUTCMonth()+3,1):t+size*DAY;
   list.push([iso(t),iso(Math.min(stop-DAY,end))]);
   t=stop;
  }

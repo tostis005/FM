@@ -350,3 +350,31 @@ test("Reintenta solo la categoría incompleta sin aceptar referencias parciales"
  assert.deepEqual(refs.map(x=>x.cn).sort(),["222222","700000"]);
  await assert.rejects(completePlannerReferences(async()=>({warning:"Parcial"})),/incompleto/);
 });
+
+test("Sell Out: el resumen de tres años usa únicamente los cierres cubiertos por farmacia",async()=>{
+ const months=Array.from({length:48},(_,i)=>({mon:new Date(Date.UTC(2023,i,1)).toISOString().slice(0,7),built:"2027-01-01"}));
+ const sql=[];
+ const conn={query:async q=>{
+  if(typeof q==="object"){sql.push(q);return {rows:[{p:0,site:"AA",mon:"2026-01",net:17,gross:20,units:2,cost:5}]}}
+  return {rows:[]};
+ },release(){}};
+ const db={connect:async()=>conn,query:async(q,args)=>{
+  if(q.includes(" SELECT DISTINCT code FROM pharmacies"))return {rows:[{code:"AA"}]};
+  if(q.includes("to_regclass($4)"))return {rows:[{legacy:false,monthly:true}]};
+  if(q.includes("fm_sellout_months_v4")){assert.deepEqual(args[1],["AA"]);return {rows:months}}
+  if(q.includes("to_regclass($1)"))return {rows:[{ok:false}]};
+  throw Error("unexpected query "+q);
+ }};
+ const routes=new Map();
+ setupSalesLaboratories({get:(p,...h)=>routes.set(p,h.at(-1))},db,{requireTenantModule:()=>[]});
+ const request={context:{role:"superadministrador",client:{slug:"test",schema:"ejemplo"},allowedPharmacyIds:[1]},query:{desde:"2024-01-01",hasta:"2026-12-31",base:"2023-01-01",end:"2025-12-31",parte:"resumen"}};
+ const response={statusCode:200,set(){return this},status(n){this.statusCode=n;return this},json(rows){this.rows=rows;return this}};
+ await routes.get("/api/analytics/ventas/sell-out")(request,response);
+ assert.equal(response.statusCode,200);
+ assert.equal(response.rows[0].net,17);
+ assert.equal(sql.length,1);
+ assert.equal((sql[0].text.match(/fm_sellout_history_v4/g)||[]).length,2);
+ assert.doesNotMatch(sql[0].text,/fm_ventas_analitica|fm_recepciones_analitica|fm_sellout_history_v3/);
+ assert.match(sql[0].text,/site=ANY\(\$9::text\[\]\)/);
+ assert.deepEqual(sql[0].values.slice(9),["2024-01-01","2026-12-31","2023-01-01","2025-12-31"]);
+});

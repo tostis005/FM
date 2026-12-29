@@ -96,6 +96,14 @@ export function setupSalesTotals(app,pool,{requireTenant,consolidations=null}){
    if(!ids.length)return res.json({from,to,granularity,monthly:[],series:[],
      costBasis:{products:0,priced:0,coveredSales:0,margin:0},
      kpis:{ventas:0,unidades:0,margen:null,margenPct:null,coberturaCostes:null}});
+   // Incluso si faltan cierres o el período se divide en años, Inicio jamás
+   // debe recurrir a las ventas netas de las estadísticas anteriores.
+   if(req.query.base==="pvp_con_descuento"){
+    const result=await consolidations.readRetail({slug:req.context.client.slug,schema,
+     farms:ids.map(id=>({id,code:codeById.get(id)})),from,to,refresh:req.query.refrescar==="1"},true);
+    if(!result.available)return res.status(400).json({error:"Intervalo de ventas demasiado largo"});
+    return res.json(result.sales);
+   }
    // Los meses naturales cerrados proceden del mismo histórico permanente
    // que Inicio. El servicio suma solo extremos abiertos y genera los cierres
    // ausentes sin bloquear esta respuesta. Si falta alguno, seguimos con SQL.

@@ -294,11 +294,10 @@ export default function ModuloDemo({module,pharmacies=[],clientSlug="ampedia",an
  const period=resolveSalesPeriod(filters.period,asOf,{from:filters.customFrom,to:filters.customTo},tz);
  const fastEligible=["ventas","dashboard"].includes(module)&&period.valid;
  const effectiveAnalysisMonths=[3,6,12,24,36].includes(Number(analysisMonths))?Number(analysisMonths):12;
- const fastScope=[clientSlug,period.from,period.to,period.granularity,filters.pharmacyIds.join(","),reloadKey].join("|");
+ const fastScope=[module,clientSlug,period.from,period.to,period.granularity,filters.pharmacyIds.join(","),reloadKey].join("|");
  // También aprovechar meses cerrados completos cuando el filtro empieza o
  // termina a mitad de mes: el servidor calcula solo los extremos en vivo.
- const dashboardCacheEligible=module==="dashboard"&&period.valid&&
-  ["day","month"].includes(period.granularity);
+ const dashboardCacheEligible=module==="dashboard"&&period.valid&&filters.period!=="all";
  const purchaseSummaryScope=[clientSlug,period.from,period.to,
    filters.pharmacyIds.join(","),reloadKey].join("|");
  const [dashboardCache,setDashboardCache]=useState(null);
@@ -309,7 +308,8 @@ export default function ModuloDemo({module,pharmacies=[],clientSlug="ampedia",an
   if(!dashboardCacheEligible)return;
   const controller=new AbortController();
   const params=new URLSearchParams({desde:period.from,hasta:period.to,
-   granularidad:period.granularity});
+   granularidad:period.granularity==="hour"?"day":period.granularity});
+  if(reloadKey)params.set("refrescar","1");
   if(filters.pharmacyIds.length)params.set("farmacias",filters.pharmacyIds.join(","));
   fetch("/api/analytics/dashboard/consolidados?"+params,{
    credentials:"same-origin",cache:"no-store",
@@ -359,6 +359,10 @@ export default function ModuloDemo({module,pharmacies=[],clientSlug="ampedia",an
   const load=async window=>{
    const query=new URLSearchParams({desde:window.from,hasta:window.to,granularidad:period.granularity});
    if(filters.pharmacyIds.length)query.set("farmacias",filters.pharmacyIds.join(","));
+   if(module==="dashboard"){
+    query.set("base","pvp_con_descuento");
+    if(reloadKey)query.set("refrescar","1");
+   }
    const response=await fetch("/api/analytics/ventas/totales?"+query,{
     credentials:"same-origin",cache:"no-store",
     headers:{"X-Farmetrica-Cliente":clientSlug},signal:boundedSignal(controller)});
@@ -738,6 +742,7 @@ export default function ModuloDemo({module,pharmacies=[],clientSlug="ampedia",an
    posibles movimientos internos; la comparabilidad fiscal necesita verificarse.
   </p>}
 
+  {isDashboard&&fastSales?.hasAmounts===false&&<p role="status" className="fm-inline-status">Hay ventas sin precio o descuento verificable. No se muestra un total parcial.</p>}
   <div className="fm-demo-kpis">{cards.map(c=>{
    const active=Boolean(c.link&&canNavigate(c.link));
    const kpiLoading=isDashboard?(["resultadoComercial","resultadoComercialPct"].includes(c.key)?

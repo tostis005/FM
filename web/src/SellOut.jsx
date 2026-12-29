@@ -22,7 +22,7 @@ import {loadSellOut} from "./sellOutPeriods.js";
 
 const tableMetrics=["units","net","gross"];
 const metrics={units:"Unidades",net:"PVP con descuento",gross:"PVP sin descuento",cost:"Compras externas"};
-const descriptions={gross:"Cantidad por PVP unitario de la venta.",net:"PVP menos descuentos de línea y operación."};
+const descriptions={gross:"Cantidad por PVP unitario de la venta.",net:"PVP menos descuentos de línea y operación. Si falta el desglose histórico, se reparte el descuento del ticket proporcionalmente al importe de las líneas."};
 const fmt=(n,k)=>k==="units"?decimal(n):euro(n);
 const pct=n=>percentage(n==null?null:n*100);
 const exportTitle=(label,k)=>k==="units"?label:label+" (€)";
@@ -247,7 +247,8 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
  </ReportFilterBar>
  {invalid||error?<p className="fm-inline-status" role="alert">{invalid||error}</p>:!rows?<><LoadingPanel kind="chart" label={"Consultando ventas y compras…"+progress}/>
  {visiblePreview.length>0&&<MonthlyPreview rows={visiblePreview} metric={metric}/>}</>:!series.length?<p className="fm-inline-status">Sin movimientos en los períodos seleccionados.</p>:<>
- {series.some(r=>r.net==null)&&<p role="status" className="fm-inline-status">El guion en PVP con descuento indica que faltan datos para calcular el importe completo. Revisa los precios y descuentos de operación del período y la referencia.</p>}
+ {series.some(r=>r.gross==null)&&<p role="status" className="fm-inline-status">Faltan precios históricos. Los importes incompletos se muestran con un guion.</p>}
+ {series.some(r=>r.net==null&&r.gross!=null)&&<p role="status" className="fm-inline-status">El guion en PVP con descuento indica que faltan datos para calcular el importe completo. Revisa los precios y descuentos de operación del período y la referencia.</p>}
  <div className="fm-demo-kpis">{[...tableMetrics,"cost"].map(k=>{
   const title=metrics[k];
   const a=sum(current,k),b=sum(previous,k);

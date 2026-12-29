@@ -1,3 +1,5 @@
+import {createRetailDashboard} from "./dashboardPvp.js";
+import {retailLines} from "./retailSales.js";
 import {loadSalesBasis} from "./salesAmounts.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -43,6 +45,43 @@ test("PVP en vistas, cierres, tickets, detalle y Sell Out", {skip:!process.env.P
   assert.equal(await loadSalesBasis(db),false);
   const [legacy]=await run(buildDashboardMonthSQL("ejemplo","ventas"),[JSON.stringify([{id:1,code:"AA"}]),"2026-01-01","2026-02-01","2026-01-01"]);
   assert.equal(+legacy.importe,9);
+  await migrate("082_inicio_pvp");
+  const dashboard=createRetailDashboard(db,()=>"2026-02-10");
+  const scope={slug:"test",schema:"ejemplo",farms:[{id:1,code:"AA"}],from:"2026-01-01",to:"2026-01-31"};
+  const first=await dashboard(scope);
+  assert.equal(first.sales.kpis.ventas,17);
+  assert.equal(first.sales.kpis.margen,5);
+  assert.equal(first.purchases.kpis.compras,50);
+  assert.equal((await dashboard(scope)).cachedSalesDays,31);
+  await run(`INSERT INTO ejemplo.fm_ventas_cabeceras(farmacia_codigo,sistema_origen,documento_id,fecha,lineas_completas,descuento_global,descuento_global_tipo)
+    VALUES ('AA','erp','2','2026-02-02',true,1,'importe'),('BB','erp','2','2026-02-02',true,1,'importe'),
+    ('AA','erp','3','2026-02-03',true,-1,'importe');
+   INSERT INTO ejemplo.fm_ventas_lineas(farmacia_codigo,sistema_origen,documento_id,linea_id,articulo_origen_id,cantidad,precio_unitario,importe_neto,descuento_linea,descuento_linea_tipo,descuento_operacion,devuelta)
+    VALUES ('AA','erp','2','1','p',1,11,2,1,'importe',null,false),
+           ('AA','erp','2','2','q',1,20,5,0,'importe',null,false),
+           ('BB','erp','2','1','p',1,10,3,0,'importe',0.3,false),
+           ('BB','erp','2','2','q',1,10,3,0,'importe',null,false),
+           ('AA','erp','3','1','p',-1,5,-2,0,'importe',null,true)`);
+  const allocated=await run("SELECT articulo_id,venta,prorrateada FROM "+retailLines("ejemplo","$1","$2","$3")+" r ORDER BY articulo_id",[["AA"],"2026-02-02","2026-02-02"]);
+  assert.deepEqual(allocated.map(r=>[r.articulo_id,+r.venta,r.prorrateada]),[["p",9.666667,true],["q",19.333333,true]]);
+  const extended={...scope,farms:[...scope.farms,{id:2,code:"BB"}],from:"2026-02-01",to:"2026-02-10"};
+  const both=await dashboard(extended);
+  assert.equal(both.sales.kpis.ventas,44);
+  assert.equal((await dashboard(extended)).cachedSalesDays,18);
+  assert.equal((await dashboard({...extended,refresh:true})).cachedSalesDays,0);
+  let sellOut;
+  setupSalesLaboratories({get(path,...handlers){if(path.endsWith("/sell-out"))sellOut=handlers.at(-1)}},db,{requireTenantModule:()=>[]});
+  for(const parte of ["resumen","detalle"]){
+   const request={context:{role:"superadministrador",client:{slug:"test",schema:"ejemplo"},allowedPharmacyIds:[1,2]},
+    query:{desde:extended.from,hasta:extended.to,base:"2026-01-01",end:"2026-01-31",parte}};
+   let data;
+   await sellOut(request,{set(){return this},status(){return this},json(value){data=value}});
+   const cells=data.filter(r=>r.p===0&&r.mon);
+   assert.deepEqual(cells.map(r=>r.net).sort((a,b)=>a-b),[19,25]);
+   assert.equal(cells.reduce((n,r)=>n+r.net,0),both.sales.kpis.ventas);
+   if(parte==="detalle")assert.equal(data.filter(r=>r.p===0&&r.product).reduce((n,r)=>n+r.net,0),44);
+  }
+  await run("DELETE FROM ejemplo.fm_ventas_lineas WHERE documento_id IN ('2','3');DELETE FROM ejemplo.fm_ventas_cabeceras WHERE documento_id IN ('2','3')");
   const [pending]=await run("SELECT sum(importe) old,sum(pvp_con_descuento) discounted,sum(pvp_sin_descuento) gross FROM ejemplo.fm_ventas_analitica WHERE farmacia_codigo='AA'");
   assert.deepEqual([+pending.old,+pending.discounted,+pending.gross],[9,17,20]);
   await run("UPDATE ejemplo.fm_ventas_lineas SET descuento_operacion=3 WHERE farmacia_codigo='AA' AND linea_id IN ('1','2')");
@@ -76,12 +115,12 @@ test("PVP en vistas, cierres, tickets, detalle y Sell Out", {skip:!process.env.P
    if(cached){
     await startSellOutHistory(db,async()=>[{slug:"test",schema:"ejemplo",farms:[{id:1},{id:2}]}],{once:true});
     // El intervalo de prueba fijo debe poder leerse en caché aunque cambie el reloj.
-    await run(`TRUNCATE ejemplo.fm_sellout_history_v2;
-     INSERT INTO ejemplo.fm_sellout_history_v2
+    await run(`TRUNCATE ejemplo.fm_sellout_history_v3;
+     INSERT INTO ejemplo.fm_sellout_history_v3
      SELECT 'test',farmacia_codigo,to_char(fecha,'YYYY-MM'),articulo_id,sum(unidades),
        sum(importe),sum(pvp_sin_descuento),sum(neto_farmatic),false,false,0,grouping(articulo_id)=1
      FROM ejemplo.fm_ventas_analitica GROUP BY GROUPING SETS ((2,3,4),(2,3));
-     UPDATE ejemplo.fm_sellout_coverage_v2 SET lo='2025-01-01',hi='2026-01-31'`);
+     UPDATE ejemplo.fm_sellout_coverage_v3 SET lo='2025-01-01',hi='2026-01-31'`);
    }
    for(const parte of ["resumen","detalle"]){
    const req={context:{role:"superadministrador",client:{slug:"test",schema:"ejemplo"},allowedPharmacyIds:[1,2]},

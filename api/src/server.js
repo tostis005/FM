@@ -1,3 +1,4 @@
+import {warmRetailDashboard} from "./dashboardPvp.js";
 import {installAuditMiddleware,setupActivityAudit,purgeActivityAudit} from "./activityAudit.js";
 import express from "express";
 import helmet from "helmet";
@@ -494,6 +495,8 @@ try {
     }
   }
   app.locals.salesPvp=await loadSalesBasis(pool);
+  await pool.query(await readFile(new URL("./migrations/082_inicio_pvp.sql",import.meta.url),"utf8"));
+  app.locals.dashboardPvp=true;
   // Migración pequeña e independiente de las tablas de ventas.
   const claimsTable=await pool.query("SELECT to_regclass('farmetrica.abonos_laboratorio') IS NOT NULL AS ready");
   if(!claimsTable.rows[0]?.ready)await pool.query(await readFile(new URL("./migrations/077_abonos_laboratorio.sql",import.meta.url),"utf8"));
@@ -557,6 +560,7 @@ try {
   app.listen(Number(PORT), "0.0.0.0", () => console.log(`Farmetrica API en puerto ${PORT}`));
   salesCache.start();
   dashboardCache.start();
+  warmRetailDashboard(dashboardCache);
   startSellOutHistory(pool,dashboardCache.sourceScopes);
   startWorkDigestNotifications(pool);
   startPickingListPolling(pool);

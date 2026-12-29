@@ -502,6 +502,14 @@ jobs:
             timeout 150 docker compose -f compose.yaml -f compose.farmacias.yml exec -T api node src/checkGenericSalesProduction.mjs
           '
 
+      - name: Contrastar Inicio y Sell Out con el histórico
+        if: contains(github.event.head_commit.message, 'INICIO_PVP_CHECK')
+        run: |
+          ssh -i ~/.ssh/id_fm -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" '
+            cd /opt/farmawao
+            timeout 300 docker compose -f compose.yaml -f compose.farmacias.yml exec -T api node src/checkRetailProduction.mjs
+          '
+
       - name: Comprobar que la versión publicada coincide con este commit
         run: |
           set -euo pipefail

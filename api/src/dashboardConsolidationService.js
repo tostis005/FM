@@ -1,3 +1,4 @@
+import {createRetailDashboard} from "./dashboardPvp.js";
 import pg from "pg";
 import {buildDashboardMonthSQL,compatibleConsolidatedRange,
  summarizeConsolidations,madridDay} from "./dashboardConsolidations.js";
@@ -223,6 +224,7 @@ export function createDashboardConsolidationService(pool,{now=DEFAULT_NOW,logger
 }
 export function setupDashboardConsolidations(app,pool,{requireTenant}){
  const service=createDashboardConsolidationService(pool);
+ service.readRetail=createRetailDashboard(pool);
  app.get("/api/analytics/dashboard/consolidados",...requireTenant(),async(req,res,next)=>{
   const context=req.context;
   if(context.role!=="superadministrador"&&!context.modules?.dashboard)
@@ -247,7 +249,8 @@ export function setupDashboardConsolidations(app,pool,{requireTenant}){
     Number(f.id),String(f.databaseCode||f.sourceCode||"").trim().toUpperCase()]));
    const farms=origin?.farms||unique.map(id=>({id,code:codeById.get(id)}));
    if(farms.some(f=>!f.code))return res.status(503).json({error:"Falta código ERP de farmacia"});
-   res.json(await service.read({slug:origin?.slug||context.client.slug,
+   const read=app.locals?.dashboardPvp?service.readRetail:service.read;
+   res.json(await read({refresh:req.query.refrescar==="1",slug:origin?.slug||context.client.slug,
     schema:origin?.schema||context.client.schema,
     ids:origin?.ids||unique,farms,from,to,granularity}));
   }catch(e){next(e)}

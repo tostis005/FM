@@ -1,3 +1,4 @@
+import {retailLines} from "./retailSales.js";
 import {normalizeLabName,normalizedLabSQL as norm} from "./laboratoryIdentity.js";
 import {pharmacyDataCodeSQL} from "./pharmacyCodes.js";
 import {validSalesDateRange} from "./salesAnalysisPeriod.js";
@@ -454,7 +455,7 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
    // Bound each scan with its own constants. A join to a two-row calendar
    // can otherwise force a scan of all years before filtering the dates.
    const {movement,exclusions}=sellOutSource(s,summary);
-   const meta=s.schema+".fm_sellout_coverage_v2";
+   const meta=s.schema+".fm_sellout_coverage_v3";
    let coverage=null;
    if(s.ids.length&&(await pool.query("SELECT to_regclass($1) IS NOT NULL ok",[meta])).rows[0].ok){
     coverage=(await pool.query("SELECT lo::text,hi::text FROM "+meta+" WHERE tenant=$1 AND codes @> $2::text[] AND built>now()-interval '36 hours'",[s.tenant,codes])).rows[0];
@@ -482,7 +483,7 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
    const scans=(p,from,to)=>sellOutSegments(from,to,coverage).map(part=>{
     const lo="$"+values.push(part.from),hi="$"+values.push(part.to);
     if(!part.cached)return movement(p,lo,hi);
-    return `SELECT ${p} AS p,site,mon,sku,units,net,gross,farmatic,missing,missing_net,cost FROM ${s.schema}.fm_sellout_history_v2
+    return `SELECT ${p} AS p,site,mon,sku,units,net,gross,farmatic,missing,missing_net,cost FROM ${s.schema}.fm_sellout_history_v3
      WHERE tenant=$1 AND site=ANY($9::text[]) AND is_total=${summary?"true":"false"}
       AND mon BETWEEN left(${lo}::text,7) AND left(${hi}::text,7)`;
    }).join(" UNION ALL ");
@@ -549,11 +550,10 @@ function sellOutSource(s,summary){
    const skuGroup=summary?"":",v.articulo_id";
    const movement=(index,lo,hi)=>`
     SELECT ${index} AS p,v.farmacia_codigo site,to_char(date_trunc('month',v.fecha),'YYYY-MM') mon,
-     ${sku} sku,sum(v.unidades) units,sum(v.pvp_con_descuento) net,
+     ${sku} sku,sum(v.unidades) units,sum(v.venta) net,
      sum(v.pvp_sin_descuento) gross,sum(v.neto_farmatic) farmatic,
-     bool_or(v.pvp_sin_descuento IS NULL) missing,bool_or(v.pvp_con_descuento IS NULL) missing_net,0 cost
-    FROM ${s.schema}.fm_ventas_analitica v
-    WHERE v.farmacia_codigo=ANY($9::text[]) AND v.fecha>=${lo}::date AND v.fecha<${hi}::date+interval '1 day'
+     bool_or(v.pvp_sin_descuento IS NULL) missing,bool_or(v.venta IS NULL) missing_net,0 cost
+    FROM ${retailLines(s.schema.slice(1,-1),"$9",lo,hi)} v
     GROUP BY v.farmacia_codigo,date_trunc('month',v.fecha)${skuGroup}
     UNION ALL
     SELECT ${index},v.farmacia_codigo,to_char(date_trunc('month',v.fecha),'YYYY-MM'),${sku},
@@ -599,7 +599,7 @@ export function startSellOutHistory(pool,sourceScopes,{once=false}={}){
      await db.query("SET LOCAL max_parallel_workers_per_gather=1");
      const lock=await db.query("SELECT pg_try_advisory_xact_lock(hashtext($1)) ok",["sell-out-history:"+source.schema]);
      if(!lock.rows[0].ok){await db.query("ROLLBACK");continue}
-     const history=schema+".fm_sellout_history_v2",meta=schema+".fm_sellout_coverage_v2";
+     const history=schema+".fm_sellout_history_v3",meta=schema+".fm_sellout_coverage_v3";
      await db.query(`CREATE UNLOGGED TABLE IF NOT EXISTS ${history}(
        tenant text,site text,mon text,sku text,units numeric,net numeric,gross numeric,farmatic numeric,missing boolean,missing_net boolean,cost numeric,is_total boolean);
       CREATE UNLOGGED TABLE IF NOT EXISTS ${meta}(
@@ -616,7 +616,7 @@ export function startSellOutHistory(pool,sourceScopes,{once=false}={}){
       SELECT $1,site,mon,sku,sum(units),sum(net),sum(gross),sum(farmatic),bool_or(missing),bool_or(missing_net),sum(cost),grouping(sku)=1
       FROM moves GROUP BY GROUPING SETS ((site,mon,sku),(site,mon))`).replaceAll("$9","$5");
      await db.query({text,values:[tenant,ids,range.lo,range.hi,codes],query_timeout:485000});
-     await db.query("CREATE INDEX IF NOT EXISTS fm_sellout_totals_v2 ON "+history+" (tenant,mon,site) WHERE is_total");
+     await db.query("CREATE INDEX IF NOT EXISTS fm_sellout_totals_v3 ON "+history+" (tenant,mon,site) WHERE is_total");
      await db.query(`INSERT INTO ${meta} VALUES($1,$2,$3,$4,clock_timestamp())
       ON CONFLICT(tenant) DO UPDATE SET codes=excluded.codes,lo=excluded.lo,hi=excluded.hi,built=excluded.built`,[tenant,codes,range.lo,range.hi]);
      await db.query("COMMIT");

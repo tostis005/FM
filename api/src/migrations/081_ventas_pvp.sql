@@ -56,8 +56,8 @@ BEGIN
  END LOOP;
  FOR s IN SELECT DISTINCT esquema_datos FROM farmetrica.clientes c
   WHERE coalesce(to_jsonb(c)->>'demo_origen_slug','')=''
-  AND to_regclass(format('%I.fm_sellout_coverage_v2',esquema_datos)) IS NOT NULL LOOP
-  EXECUTE format('DELETE FROM %I.fm_sellout_coverage_v2',s);
+  AND to_regclass(format('%I.fm_sellout_coverage_v3',esquema_datos)) IS NOT NULL LOOP
+  EXECUTE format('DELETE FROM %I.fm_sellout_coverage_v3',s);
  END LOOP;
  FOREACH tab IN ARRAY ARRAY['ventas_analitica_cache','ventas_analitica_estado'] LOOP
   IF to_regclass('farmetrica.'||tab) IS NOT NULL THEN EXECUTE format('DELETE FROM farmetrica.%I',tab); END IF;

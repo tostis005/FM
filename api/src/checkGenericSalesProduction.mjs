@@ -30,7 +30,7 @@ try{
    round(sum(descuentos),2)=5445.58 AS discounts,
    count(pvp_sin_descuento)=count(*) AND round(sum(pvp_sin_descuento),2)=349943.90 AS retail,
    count(pvp_con_descuento)=count(*) AND round(sum(pvp_con_descuento),2)=344498.32 AS discounted,
-   round(sum(importe),2)=344498.32 AS dashboard_basis
+   round(sum(importe),2)=344498.32 AS general_view_uses_pvp
    FROM "${tenant.schema}".fm_ventas_analitica
    WHERE farmacia_codigo='ABA' AND fecha>=date '2026-01-01' AND fecha<date '2026-02-01'`);
  console.log("FM_PVP_CONTROL",JSON.stringify(control));
@@ -82,7 +82,7 @@ try{
  stage="preview";
  const preview=await call("/api/analytics/ventas/sell-out",{...annual,parte:"cierres"});
  console.log("SO_CLOSED",output.preview.ms,preview.length);
- const coverage='"'+tenant.schema+'".fm_sellout_coverage_v2';
+ const coverage='"'+tenant.schema+'".fm_sellout_coverage_v3';
  const hasHistory=async()=>Boolean((await pool.query("SELECT to_regclass($1) IS NOT NULL ok",[coverage])).rows[0].ok);
  for(let i=0;i<8&&!await hasHistory();i++)await new Promise(resolve=>setTimeout(resolve,4000));
  const ready=await hasHistory()&&Boolean((await pool.query("SELECT 1 FROM "+coverage+" WHERE tenant=$1 AND built>now()-interval '36 hours'",[context.client.slug])).rowCount);

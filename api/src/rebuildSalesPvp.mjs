@@ -1,3 +1,4 @@
+import {loadSalesBasis} from "./salesAmounts.js";
 // Regenerar una vez después de 081. Reanudable con las claves de cierre habituales.
 import pg from "pg";
 import {createDashboardConsolidationService} from "./dashboardConsolidationService.js";
@@ -10,8 +11,7 @@ const dashboard=createDashboardConsolidationService(pool);
 const panorama=createSalesPanoramaCache(pool);
 const sales=createSalesCache(pool,{autoRun:false});
 try{
- const {rows:[state]}=await pool.query("SELECT to_regnamespace('fm_cierres_antes_pvp') IS NOT NULL ready");
- if(!state.ready)throw Error("Falta activar 081");
+ if(!await loadSalesBasis(pool))throw Error("Falta activar 081");
  const scopes=await dashboard.sourceScopes();
  for(const scope of scopes){
   const {slug,schema,farms}=scope;

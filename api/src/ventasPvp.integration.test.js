@@ -1,3 +1,4 @@
+import {loadSalesBasis} from "./salesAmounts.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import pg from "pg";
@@ -39,6 +40,9 @@ test("PVP en vistas, cierres, tickets, detalle y Sell Out", {skip:!process.env.P
            ('AA','erp','1','3','p',-1,10,-5,-1,'importe',0,false,2),
            ('AA','erp','1','4','p',1,10,5,1,'importe',0,true,2),
            ('BB','erp','1','1','p',1,7,3,null,null,null,false,1)`);
+  assert.equal(await loadSalesBasis(db),false);
+  const [legacy]=await run(buildDashboardMonthSQL("ejemplo","ventas"),[JSON.stringify([{id:1,code:"AA"}]),"2026-01-01","2026-02-01","2026-01-01"]);
+  assert.equal(+legacy.importe,9);
   const [pending]=await run("SELECT sum(importe) old,sum(pvp_con_descuento) discounted,sum(pvp_sin_descuento) gross FROM ejemplo.fm_ventas_analitica WHERE farmacia_codigo='AA'");
   assert.deepEqual([+pending.old,+pending.discounted,+pending.gross],[9,17,20]);
   await run("UPDATE ejemplo.fm_ventas_lineas SET descuento_operacion=3 WHERE farmacia_codigo='AA' AND linea_id IN ('1','2')");
@@ -51,6 +55,7 @@ test("PVP en vistas, cierres, tickets, detalle y Sell Out", {skip:!process.env.P
   assert.equal((await run("SELECT importe FROM fm_cierres_antes_pvp.dashboard_consolidados_mensuales"))[0].importe,"99");
   await assert.rejects(run("DELETE FROM farmetrica.dashboard_consolidados_mensuales"),/permanente/);
   const period=["2026-01-01","2026-01-31"];
+  assert.equal(await loadSalesBasis(db),true);
   const [month]=await run(buildDashboardMonthSQL("ejemplo","ventas"),[JSON.stringify([{id:1,code:"AA"}]),period[0],"2026-02-01",period[0]]);
   assert.equal(+month.importe,17);
   assert.equal(+month.margen_coste,5);

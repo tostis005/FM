@@ -1,3 +1,4 @@
+import {configureSalesBasis} from "./salesAmounts.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {buildDashboardMonthSQL,compatibleConsolidatedRange,
@@ -86,7 +87,10 @@ test("SQL utiliza índices por farmacia y fecha y respeta documentos completos",
   assert.match(sql,/lower\(btrim\(h\.estado\)\) NOT IN/);
   assert.doesNotMatch(sql,/upper\(btrim\(h\.farmacia_codigo\)\)/i);
  }
+ assert.doesNotMatch(buildDashboardMonthSQL("ampedia","ventas"),/pvp_con_dto|ventas_exclusiones/);
+ configureSalesBasis(true);
  const sale=buildDashboardMonthSQL("ampedia","ventas");
+ configureSalesBasis(false,false);
  assert.match(sale,/sum\(coalesce\(l\.pvp_con_dto,farmetrica\.pvp_con_dto/);
  assert.match(sale,/l\.importe_neto/);
  assert.match(sale,/coalesce\(l\.anulada,false\)=false/);

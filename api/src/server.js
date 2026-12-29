@@ -4,7 +4,7 @@ import helmet from "helmet";
 import pg from "pg";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { readFile } from "node:fs/promises";
-import {configureSalesBasis} from "./salesAmounts.js";
+import {loadSalesBasis} from "./salesAmounts.js";
 import {needsStartupMigrations} from "./startupDatabase.js";
 import { setupAccess } from "./accesos.js";
 import { setupTenant } from "./tenant.js";
@@ -493,9 +493,7 @@ try {
       }
     }
   }
-  const pvp=await pool.query("SELECT to_regnamespace('fm_cierres_antes_pvp') IS NOT NULL AND to_regprocedure('farmetrica.activar_vista_pvp(text)') IS NOT NULL AS ready");
-  app.locals.salesPvp=pvp.rows[0]?.ready===true;
-  configureSalesBasis(app.locals.salesPvp);
+  app.locals.salesPvp=await loadSalesBasis(pool);
   // Migración pequeña e independiente de las tablas de ventas.
   const claimsTable=await pool.query("SELECT to_regclass('farmetrica.abonos_laboratorio') IS NOT NULL AS ready");
   if(!claimsTable.rows[0]?.ready)await pool.query(await readFile(new URL("./migrations/077_abonos_laboratorio.sql",import.meta.url),"utf8"));

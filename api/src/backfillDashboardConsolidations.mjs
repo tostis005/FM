@@ -1,3 +1,4 @@
+import {loadSalesBasis} from "./salesAmounts.js";
 // Refresco secuencial de agregados histórico; nunca modifica datos del ERP.
 // Ejecutable después del despliegue con credenciales de API dentro del VPS.
 import pg from "pg";
@@ -8,6 +9,7 @@ const n=Number(process.env.FM_DASHBOARD_BACKFILL_MONTHS||40);
 if(!Number.isSafeInteger(n)||n<1||n>90)throw Error("Meses de backfill no válidos");
 const service=createDashboardConsolidationService(pool);
 try{
+ await loadSalesBasis(pool);
  const days=await service.backfillDays({months:3,maxMs:120000,
   onMonth:r=>console.info("DASHBOARD_DIARIO_MONTH",JSON.stringify(r))});
  console.info("DASHBOARD_DIARIO_BACKFILL",JSON.stringify(days));

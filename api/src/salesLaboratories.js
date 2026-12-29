@@ -280,7 +280,7 @@ export function setupSalesLaboratories(app,pool,{requireTenantModule,plannerList
  const verifiedKeys=(s,lab)=>keysCache(scopeKey(s)+"|"+lab,async()=>{
   return (await pool.query({text:laboratoryMetadataSQL(s,laboratoryKeysSQL(s,false)),values:[s.tenant,s.ids,lab],query_timeout:18000})).rows;
  });
- const sharedKeys=(s,lab)=>keysCache(periodKey(s,lab)+"|catalogue",async()=>{
+ const sharedKeys=(s,lab,pairsOnly=false)=>keysCache(periodKey(s,lab)+(pairsOnly?"|pairs":"|catalogue"),async()=>{
   // El catálogo del preparador no depende del período. Reutilizar las dos categorías y no esperar a terminar el catálogo para iniciar las recepciones.
   const [refs,receipts,options,native]=await Promise.all([
    catalogueCache(scopeKey(s)+"|"+lab,async()=>plannerReferences(await Promise.all(["medicacion","parafarmacia"].map(type=>plannerCatalogue(pool,s.context,{key:lab,pharmacies:s.ids,type,search:""}))))),
@@ -288,7 +288,11 @@ export function setupSalesLaboratories(app,pool,{requireTenantModule,plannerList
   ]);
   const directRefs=receipts.rows.filter(r=>r.code&&String(r.article??"").trim()).map(({code,article})=>({code,article}));
   const selected=options.find(p=>p.key===lab);
-  return (await pool.query({text:laboratoryMetadataSQL(s,plannerLaboratoryKeysSQL(s,native)),values:[s.tenant,s.ids,JSON.stringify(refs),JSON.stringify(directRefs),normalizeLabName(selected?.name)],query_timeout:18000})).rows;
+  // Sell Out solo necesita la identidad. Evita recorrer otra vez los artículos
+  // y unir familias y EAN para cada periodo comparado.
+  const keys=plannerLaboratoryKeysSQL(s,native);
+  const text=pairsOnly?"SELECT DISTINCT code,article FROM ("+keys+") AS pairs":laboratoryMetadataSQL(s,keys);
+  return (await pool.query({text,values:[s.tenant,s.ids,JSON.stringify(refs),JSON.stringify(directRefs),normalizeLabName(selected?.name)],query_timeout:18000})).rows;
  });
  setupSellOut(app,pool,guard,plannerOptions,sharedKeys);
  const readKeys=(s,lab)=>plannerKey(lab)?sharedKeys(s,lab):s.commercial?keysCache(periodKey(s,lab)+"|proveedor",async()=>{
@@ -442,7 +446,7 @@ function setupSellOut(app,pool,guard,plannerOptions,sharedKeys){
     const pairs=new Map();
     for(const key of selectedLabs){
      for(const interval of [s,{...s,from:base,to:end}]){
-      const refs=await sharedKeys(interval,key);
+      const refs=await sharedKeys(interval,key,true);
       for(const {code,article} of refs)if(code&&article!=null)
        pairs.set(JSON.stringify([code,String(article)]),{site:code,sku:String(article)});
      }

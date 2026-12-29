@@ -34,6 +34,18 @@ try{
    FROM "${tenant.schema}".fm_ventas_analitica
    WHERE farmacia_codigo='ABA' AND fecha>=date '2026-01-01' AND fecha<date '2026-02-01'`);
  console.log("FM_PVP_CONTROL",JSON.stringify(control));
+ stage="otherSalesPeriods";
+ const {rows:[other]}=await pool.query(`WITH checks AS (
+  SELECT farmacia_codigo,date_trunc('month',fecha) AS month,
+   count(pvp_con_descuento)=count(*) AND count(pvp_sin_descuento)=count(*)
+    AND sum(pvp_con_descuento)=sum(pvp_sin_descuento)-sum(descuentos) AS matches
+  FROM "${tenant.schema}".fm_ventas_analitica
+  WHERE farmacia_codigo<>'ABA' AND fecha>=date '2026-01-01' AND fecha<date '2026-03-01'
+  GROUP BY 1,2)
+  SELECT count(DISTINCT farmacia_codigo)>1 AS multiple_sites,count(DISTINCT month)=2 AS both_months,
+   bool_and(matches IS TRUE) AS consistent FROM checks`);
+ console.log("FM_PVP_PERIODS",JSON.stringify(other));
+ stage="sellOutReference";
  const {rows:[site]}=await pool.query("SELECT id FROM farmetrica.farmacias WHERE cliente_slug='ampedia' AND codigo_origen='ABA' AND activo");
  if(site){
   const report=await call("/api/analytics/ventas/sell-out",{farmacias:String(site.id),desde:"2026-01-01",hasta:"2026-01-31",base:"2025-01-01",end:"2025-01-31",parte:"resumen"});

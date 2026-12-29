@@ -56,6 +56,8 @@ La prueba automatizada requiere PVP_TEST_DB_URL apuntando a una base PostgreSQL 
 
 - `api/src/aiSemanticQuery.js`
 - `api/src/aiShareContract.js`
+- `api/src/backfillDashboardConsolidations.mjs`
+- `api/src/checkGenericSalesProduction.mjs`
 - `api/src/dashboardConsolidations.js`
 - `api/src/dashboardConsolidations.test.js`
 - `api/src/documentScreens.js`
@@ -78,6 +80,7 @@ La prueba automatizada requiere PVP_TEST_DB_URL apuntando a una base PostgreSQL 
 - `api/src/salesSummary.js`
 - `api/src/salesTotals.js`
 - `api/src/server.js`
+- `api/src/tenant.js`
 - `api/src/ventasPvp.integration.test.js`
 - `integrations/farmetrica-sync/src/FarmetricaSync/Core/Models.cs`
 - `integrations/farmetrica-sync/src/FarmetricaSync/Core/SqlTemplates.cs`
@@ -96,6 +99,7 @@ La prueba automatizada requiere PVP_TEST_DB_URL apuntando a una base PostgreSQL 
 - `web/src/SellOut.jsx`
 - `web/src/businessAnalytics.js`
 - `web/src/businessDemoData.js`
+- `web/src/main.jsx`
 - `web/src/reportFiles.js`
 - `web/src/sellOutPeriods.js`
 - `web/src/sellOutPeriods.test.js`

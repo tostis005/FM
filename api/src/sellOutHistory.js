@@ -41,3 +41,9 @@ export function planSellOutMonths(months,{once=false,limit=4}={}){
  return candidates.sort((a,b)=>a.priority-b.priority||(b.age-a.age)||b.mon.localeCompare(a.mon))
   .slice(0,once?undefined:limit).map(m=>m.mon);
 }
+
+// Los lotes siguen siendo pequeños incluso durante el precalentado. Si un
+// candidato falla no saturamos PostgreSQL con reintentos inmediatos.
+export function sellOutWarmupDelay({missing=0,advanced=0}={}){
+ return missing>0?(advanced>0?10000:120000):1800000;
+}

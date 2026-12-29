@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {sellOutSegments,sellOutMonthEnd,planSellOutMonths} from "./sellOutHistory.js";
+import {sellOutSegments,sellOutMonthEnd,planSellOutMonths,sellOutWarmupDelay} from "./sellOutHistory.js";
 
 test("48 meses completos se consolidan en un único tramo",()=>{
  const months=Array.from({length:48},(_,i)=>new Date(Date.UTC(2022,i,1)).toISOString().slice(0,7));
@@ -44,4 +44,10 @@ test("prioriza huecos sin respaldo, respeta la cobertura y rota meses caducados"
 });
 test("los meses con cambios en las farmacias se vuelven a construir",()=>{
  assert.deepEqual(planSellOutMonths([{mon:"2026-11",matches:false,age:0}]),["2026-11"]);
+});
+
+test("el precalentado continúa en diez segundos si avanzó, con pausa ante fallos",()=>{
+ assert.equal(sellOutWarmupDelay({missing:44,advanced:4}),10000);
+ assert.equal(sellOutWarmupDelay({missing:24,advanced:0}),120000);
+ assert.equal(sellOutWarmupDelay({missing:0,advanced:4}),1800000);
 });

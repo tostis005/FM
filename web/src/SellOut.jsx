@@ -158,19 +158,21 @@ export default function SellOut({clientSlug,pharmacies=[],warehouses=[]}){
     if(!filtered){
      // Cambiar la referencia sólo afecta al resumen mensual.
      const key=JSON.stringify([clientSlug,query.desde,query.hasta,query.farmacias,refreshKey,locations.map(x=>x.id)]);
-     const previous=lastPanel.current;
-     const products=previous?.key===key&&previous.until>Date.now()?Promise.resolve(previous):loadSellOut({...query,parte:"productos",compacto:"1",base:query.desde,end:query.hasta},request,()=>{},null,366)
-      .then(rows=>{
-       const panel={key,rows,until:Date.now()+90000};
-       if(!ctrl.signal.aborted)lastPanel.current=panel;
-       return panel;
-      },error=>({error}));
      const summary=await loadSellOut({...query,parte:"resumen"},request,update,preview,366);
      ctrl.signal.throwIfAborted();
      save(summary);stamp(new Date());ready=true;
      if(!summary.length){setOptions([]);return}
+     // El ranking no debe competir con la carga inicial de los indicadores,
+     // especialmente si aún hay meses sin consolidar.
      detail("Cargando productos…");
-     const result=await products;
+     const previous=lastPanel.current;
+     const result=previous?.key===key&&previous.until>Date.now()?previous:
+      await loadSellOut({...query,parte:"productos",compacto:"1",base:query.desde,end:query.hasta},request,update,null,366)
+       .then(rows=>{
+        const panel={key,rows,until:Date.now()+90000};
+        if(!ctrl.signal.aborted)lastPanel.current=panel;
+        return panel;
+       },error=>({error}));
      if(result.error)throw result.error;
      data=[...summary,...result.rows.filter(r=>!r.mon)];
     }else data=await loadSellOut(query,request,update,preview,366);

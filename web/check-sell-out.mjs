@@ -31,7 +31,7 @@ try{
  const tables=page.locator(".sell-matrix");
  await tables.nth(2).waitFor({timeout:15000});
  await page.locator(".fm-so-rank-row").first().waitFor();
- assert.deepEqual(parts.sort(),["productos","resumen"]);
+ assert.deepEqual(parts,["resumen","productos"]);
  const headings=["Unidades","PVP con descuento","PVP sin descuento"];
  assert.deepEqual(await tables.locator("h3").allTextContents(),headings);
  assert.equal(await page.getByText(/Criterio de importe|Importe neto Farmatic|Todos los indicadores/).count(),0);

@@ -285,6 +285,38 @@ export function employeePerformanceSQL(schema){
  GROUP BY t.farmacia_codigo,h.empleado_id`;
 }
 
+// Desglose mensual y por familia: una operación por documento completo y una
+// operación por cada familia presente. No sumar tickets de familias distintas.
+export function employeePerformanceDetailSQL(schema){
+ const lines=retailLines(schema,"$3","$1","$2",{includeDocument:true});
+ return `WITH documents AS (
+  SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,
+   to_char(date_trunc('month',h.fecha),'YYYY-MM') AS month,
+   h.empleado_id::text AS "sellerId",
+   GROUPING(g.nombre) AS is_total,g.nombre AS family,
+   CASE WHEN count(v.venta)=count(*) THEN sum(v.venta) END AS sales,
+   CASE WHEN count(v.unidades)=count(*) THEN sum(v.unidades) END AS units
+  FROM ${lines} v
+  JOIN "${schema}".fm_ventas_cabeceras h USING (farmacia_codigo,sistema_origen,documento_id)
+  LEFT JOIN farmetrica.familias_globales_articulos a
+   ON a.cliente_slug=$4 AND a.farmacia_codigo=v.farmacia_codigo AND a.articulo_origen_id=v.articulo_id
+  LEFT JOIN farmetrica.familias_globales g
+   ON g.cliente_slug=a.cliente_slug AND g.id=a.familia_id AND g.activo
+  WHERE h.farmacia_codigo=ANY($3::text[])
+   AND h.fecha >= $1::date AND h.fecha < $2::date+interval '1 day'
+  GROUP BY v.farmacia_codigo,v.sistema_origen,v.documento_id,
+   to_char(date_trunc('month',h.fecha),'YYYY-MM'),h.empleado_id,
+   GROUPING SETS ((),(g.nombre))
+ )
+ SELECT farmacia_codigo AS code,"sellerId",month,
+  CASE WHEN is_total=1 THEN 'total' ELSE 'family' END AS kind,
+  CASE WHEN is_total=0 THEN coalesce(family,'Sin clasificar') END AS family,
+  count(*)::int AS tickets,
+  CASE WHEN count(sales)=count(*) THEN sum(sales)::float8 END AS sales,
+  CASE WHEN count(units)=count(*) THEN sum(units)::float8 END AS units
+ FROM documents GROUP BY farmacia_codigo,"sellerId",month,is_total,family`;
+}
+
 export function setupSalesOverview(app,pool,{requireTenant}){
  app.get("/api/analytics/ventas/rendimiento-empleados",...requireTenant(),async(req,res,next)=>{
   let conn;
@@ -306,6 +338,35 @@ export function setupSalesOverview(app,pool,{requireTenant}){
    conn.release();conn=null;
    const records=rows.map(({code,...row})=>{
     const site=sites.get(code);
+    return {...row,pharmacyId:site.id,pharmacy:site.name};
+   });
+   let named=records;
+   try{named=await nameCommercialRows(pool,ctx,records)}
+   catch{ /* El código sigue identificando al empleado si falta el maestro. */ }
+   res.json({rows:named});
+  }catch(error){if(conn)await conn.query("ROLLBACK").catch(()=>{});next(error)}
+  finally{conn?.release()}
+ });
+ app.get("/api/analytics/ventas/rendimiento-empleados-detalle",...requireTenant(),async(req,res,next)=>{
+  let conn;
+  try{
+   const ctx=req.context;
+   if(ctx.client.demo||ctx.role!=="superadministrador"&&(!ctx.modules?.ventas||!ctx.sections?.ventas))
+    return res.status(403).json({error:"Acceso a ventas no autorizado"});
+   const s=salesScope(req,res);if(!s)return;
+   res.setHeader("Cache-Control","private, no-store");
+   if(!s.ids.length)return res.json({rows:[]});
+   const sites=new Map(ctx.pharmacies.filter(p=>s.ids.includes(Number(p.id)))
+    .map(p=>[String(p.databaseCode||p.sourceCode).trim().toUpperCase(),p]));
+   conn=await pool.connect();
+   await conn.query("BEGIN READ ONLY");
+   await conn.query("SET LOCAL statement_timeout='100s'");
+   const {rows}=await conn.query({text:employeePerformanceDetailSQL(s.schema),
+    values:[s.from,s.to,s.codes,s.tenant],query_timeout:108000});
+   await conn.query("ROLLBACK");
+   conn.release();conn=null;
+   const records=rows.map(({code,...row})=>{
+    const site=sites.get(String(code).trim().toUpperCase());
     return {...row,pharmacyId:site.id,pharmacy:site.name};
    });
    let named=records;

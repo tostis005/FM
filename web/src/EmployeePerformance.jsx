@@ -1,4 +1,4 @@
-import React,{useState} from "react";
+import React,{useState,useMemo} from "react";
 import {ReportPageHeader,ReportFilterBar} from "./ReportControls.jsx";
 import {resolveSalesPeriod,SALES_PERIODS} from "./salesPeriods.js";
 import {readSharedReportFilters,updateSharedReportFilters} from "./sharedReportFilters.js";
@@ -7,11 +7,14 @@ import {useSalesOverviewData} from "./SalesOverview.jsx";
 import {KpiValue} from "./LoadingState.jsx";
 import ListTable from "./ListTable.jsx";
 import {euro,decimal,integer,percentage} from "./localeES.js";
-import {performanceRows,summary} from "./employeePerformance.js";
+import {employeeTotals,employeeKey,categoryMatrix,employeeEvolution,previousYear,difference,summary} from "./employeePerformance.js";
+import {BarChart,Bar,XAxis,YAxis,Tooltip,Legend,CartesianGrid,ResponsiveContainer} from "recharts";
+import {ReportExport} from "./ReportExport.jsx";
 import "./moduleDemo.css";
 import "./salesOverview.css";
 
 const periods=SALES_PERIODS.filter(([key])=>!["all","60"].includes(key));
+periods.splice(periods.findIndex(([key])=>key==="custom"),0,["first_semester","Primer semestre (año actual)"],["second_semester","Segundo semestre (año actual)"]);
 const metric=(key,label,format)=>({key,label,value:r=>r[key],
  render:r=>r[key]==null?"—":format(r[key]),align:"center"});
 const indicators=[
@@ -26,6 +29,81 @@ const columns=[
  ...indicators,metric("share","% de la farmacia",percentage)
 ];
 
+function EmployeeDetail({employee,current,prior,currentRecords,priorRecords,period,previous,comparing}){
+ const key=employeeKey(employee);
+ const a=current.find(r=>employeeKey(r)===key),b=prior.find(r=>employeeKey(r)===key);
+ const site=rows=>summary(rows.filter(r=>String(r.pharmacyId)===String(employee.pharmacyId)));
+ const rows=[
+  ["Ticket medio empleado",a?.average,b?.average,euro],
+  ["Ticket medio farmacia",site(current).average,site(prior).average,euro],
+  ["Ticket medio selección de farmacias",summary(current).average,summary(prior).average,euro],
+  ["Operaciones del empleado",a?.tickets,b?.tickets,integer],
+  ["Operaciones de la farmacia",site(current).tickets,comparing?site(prior).tickets:null,integer]
+ ].map(([label,actual,prior,format])=>({label,actual:actual??null,prior:prior??null,variation:difference(actual,prior),format}));
+ const evolution=employeeEvolution(currentRecords,priorRecords,period,key);
+ const categories=records=>categoryMatrix(records).rows.find(r=>employeeKey(r)===key)?.categories||{};
+ const ca=categories(currentRecords),cb=categories(priorRecords);
+ const families=[...new Set([...Object.keys(ca),...Object.keys(cb)])].sort((x,y)=>x.localeCompare(y,"es"));
+ const detail=families.map(f=>({name:f,sales:ca[f]?.sales??null,priorSales:cb[f]?.sales??null,
+  variation:difference(ca[f]?.sales,cb[f]?.sales),tickets:ca[f]?.tickets??null,
+  average:ca[f]?.average??null,priorAverage:cb[f]?.average??null}));
+ const display=(value,format)=>value==null?"—":format(value);
+ return <>
+  <section className="card fm-so-family">
+   <h2>{employee.name} · {employee.pharmacy}</h2>
+   <ListTable rows={rows} columns={[
+    {key:"label",label:"Indicador",value:r=>r.label},
+    {key:"prior",label:"Año anterior",value:r=>r.prior,render:r=>display(r.prior,r.format)},
+    {key:"actual",label:"Período seleccionado",value:r=>r.actual,render:r=>display(r.actual,r.format)},
+    {key:"variation",label:"Variación",value:r=>r.variation,render:r=>display(r.variation,r.format)}
+   ]} rowKey={r=>r.label} label="indicadores" exportFileName="Comparativa empleado"/>
+   <small>Comparativa: {previous.from} a {previous.to}</small>
+   {!comparing&&<p className="fm-so-status">La comparativa histórica no está disponible todavía.</p>}
+  </section>
+  <section className="card fm-so-family">
+   <h2>Evolución mensual del ticket medio</h2>
+   <ReportExport name="Evolución mensual del ticket medio" data={()=>[
+    ["Mes","Mes del año anterior","Ticket medio actual","Ticket medio año anterior"],
+    ...evolution.map(r=>[r.month,r.priorMonth,r.current,r.previous])]} />
+   <ResponsiveContainer width="100%" height={300}>
+    <BarChart data={evolution} margin={{top:12,right:16,bottom:8,left:12}}>
+     <CartesianGrid strokeDasharray="3 3" vertical={false}/>
+     <XAxis dataKey="label" minTickGap={12}/><YAxis tickFormatter={v=>euro(v)} width={78}/>
+     <Tooltip formatter={v=>euro(v)}/>
+     <Legend/><Bar dataKey="previous" name="Año anterior" fill="#94a3b8"/>
+     <Bar dataKey="current" name="Período seleccionado" fill="#197b84"/>
+    </BarChart>
+   </ResponsiveContainer>
+  </section>
+  <section className="card fm-so-family">
+   <h2>Rendimiento por categoría</h2>
+   <ListTable rows={detail} columns={[
+    {key:"name",label:"Categoría / familia",value:r=>r.name},
+    metric("priorSales","Ventas año anterior",euro),metric("sales","Ventas período",euro),
+    metric("variation","Variación",euro),metric("tickets","Tickets con la familia",integer),
+    metric("priorAverage","Ticket medio categoría año anterior",euro),
+    metric("average","Ticket medio categoría",euro)
+   ]} rowKey={r=>r.name} defaultSort={{key:"sales",direction:"desc"}} label="categorías"
+    exportFileName="Rendimiento por categoría"/>
+   <small>Ticket medio de categoría: PVP de la familia dividido por los tickets que la contienen. Un ticket mixto cuenta en cada familia, pero una sola vez en el total general.</small>
+  </section>
+ </>;
+}
+function CategoryMatrix({records}){
+ const {families,rows}=useMemo(()=>categoryMatrix(records),[records]);
+ const cols=[...columns.slice(0,3),...families.map(f=>{
+  const highest=[...new Set(rows.map(r=>r.categories[f]?.sales).filter(v=>Number.isFinite(v)&&v>0))]
+   .sort((a,b)=>b-a).slice(0,3);
+  return {key:"category:"+f,label:f,value:r=>r.categories[f]?.sales??null,
+   render:r=>{
+    const value=r.categories[f]?.sales,rank=highest.indexOf(value);
+    return value==null?"—":<span style={rank<0?undefined:{display:"inline-block",padding:"2px 6px",borderRadius:4,background:["#d1fae5","#fef3c7","#ffedd5"][rank],color:"#24352e"}}>{euro(value)}</span>;
+   },align:"center"};
+ })];
+ return <ListTable rows={rows} columns={cols} rowKey={employeeKey}
+  label="empleados por categoría" exportFileName="Ventas por empleado y categoría"/>;
+}
+
 export default function EmployeePerformance({clientSlug,pharmacies}){
  const [form,setForm]=useState(()=>{
   const saved=readSharedReportFilters(clientSlug,new Set(periods.map(([id])=>id)));
@@ -35,10 +113,21 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
  const [asOf,refresh]=useState(()=>new Date());
  const zone=clientSlug==="ampedia"?"Europe/Madrid":Intl.DateTimeFormat().resolvedOptions().timeZone;
  const period=resolveSalesPeriod(form.period,asOf,{from:form.customFrom,to:form.customTo},zone);
- const result=useSalesOverviewData("rendimiento-empleados",{
+ const result=useSalesOverviewData("rendimiento-empleados-detalle",{
   clientSlug,period,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime()
  });
- const rows=performanceRows(result.data?.rows||[]);
+ const previous=previousYear(period);
+ const comparison=useSalesOverviewData("rendimiento-empleados-detalle",{
+  clientSlug,period:previous,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime(),enabled:result.status==="ready"
+ });
+ const records=result.data?.rows||[],priorRecords=comparison.data?.rows||[];
+ const rows=useMemo(()=>employeeTotals(records),[records]);
+ const priorRows=useMemo(()=>employeeTotals(priorRecords),[priorRecords]);
+ const [selected,select]=useState("");
+ const [matrixPeriod,setMatrixPeriod]=useState("current");
+ const employees=[...new Map([...priorRows,...rows].map(r=>[employeeKey(r),r])).values()]
+  .sort((a,b)=>a.name.localeCompare(b.name,"es")||a.pharmacy.localeCompare(b.pharmacy,"es"));
+ const employee=employees.find(r=>employeeKey(r)===selected)||employees[0];
  const totals=summary(rows);
  function change(patch){
   setForm(prev=>({...prev,...patch}));
@@ -51,7 +140,16 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
   <ReportPageHeader title="Rendimiento de empleados" period={period}
    refreshing={result.status==="loading"} onRefresh={()=>refresh(new Date())}/>
   <ReportFilterBar periodKey={form.period} periodOptions={periods}
-   onPeriodChange={key=>key==="custom"?dates(from,to):change({period:key})}
+   onPeriodChange={key=>{
+    if(key==="first_semester"||key==="second_semester"){
+     const year=resolveSalesPeriod("today",asOf,{},zone).from.slice(0,4);
+     const today=resolveSalesPeriod("today",asOf,{},zone).to;
+     const start=year+(key==="first_semester"?"-01-01":"-07-01");
+     const end=year+(key==="first_semester"?"-06-30":"-12-31");
+     dates(start,start>today?end:end>today?today:end);
+    }else if(key==="custom")dates(from,to);
+    else change({period:key});
+   }}
    pharmacies={pharmacies} pharmacyIds={form.pharmacyIds}
    onPharmacyChange={ids=>change({pharmacyIds:reconcilePharmacyIds(ids,pharmacies)})}
    alwaysShowDates customFrom={from} customTo={to}
@@ -59,7 +157,7 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
   {!period.valid?<p role="alert">{period.reason}</p>:
    result.status==="error"?<p className="fm-so-status fm-so-error" role="alert">{result.error}</p>:
    result.status==="loading"?<p className="fm-so-status" role="status">Consultando tickets por empleado…</p>:
-   !rows.length?<p className="fm-so-status">No hay tickets para esta selección.</p>:<>
+   !rows.length&&comparison.status==="ready"&&!priorRows.length?<p className="fm-so-status">No hay tickets para esta selección ni para el año anterior.</p>:<>
     <div className="fm-demo-kpis">{indicators.map(col=>
      <div key={col.key} className="card fm-demo-kpi"><span>{col.label}</span>
       <KpiValue loading={false} label={col.label} value={col.render(totals)}/>
@@ -67,9 +165,28 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
     <section className="card fm-so-family">
      <h2>Ventas por empleado y farmacia</h2>
      {totals.sales==null&&<p role="status">Falta el PVP de alguna línea. Los importes y porcentajes afectados se muestran con un guion.</p>}
-     <ListTable rows={rows} columns={columns} rowKey={r=>JSON.stringify([r.pharmacyId,r.sellerId])}
+     <ListTable rows={rows} columns={columns} rowKey={employeeKey} onRowClick={r=>select(employeeKey(r))}
       defaultSort={{key:"sales",direction:"desc"}} summaryRow={summary}
       label="empleados" exportFileName="Rendimiento de empleados"/>
+    </section>
+    <section className="card fm-so-family">
+     <h2>Informe individual</h2>
+     <label>Empleado <select value={employee?employeeKey(employee):""} onChange={e=>select(e.target.value)}>
+      {employees.map(r=><option key={employeeKey(r)} value={employeeKey(r)}>{r.name} · {r.pharmacy}</option>)}
+     </select></label>
+     {comparison.status==="loading"&&<p role="status">Consultando el mismo período del año anterior…</p>}
+     {comparison.status==="error"&&<p role="alert">{comparison.error}</p>}
+    </section>
+    {employee&&<EmployeeDetail employee={employee} current={rows} prior={priorRows}
+     currentRecords={records} priorRecords={priorRecords} period={period} previous={previous} comparing={comparison.status==="ready"}/>}
+    <section className="card fm-so-family">
+     <h2>Ventas por empleado y categoría</h2>
+     <label>Período <select value={matrixPeriod} onChange={e=>setMatrixPeriod(e.target.value)}>
+      <option value="current">Período seleccionado</option>
+      <option value="previous">Año anterior</option>
+     </select></label>
+     {matrixPeriod==="previous"&&comparison.status!=="ready"?<p role="status">Histórico no disponible.</p>:
+      <CategoryMatrix records={matrixPeriod==="current"?records:priorRecords}/>}
     </section>
    </>}
  </div>;

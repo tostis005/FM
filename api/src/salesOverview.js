@@ -375,37 +375,32 @@ export function employeeCategorySQL(schema,{articles=false,synonyms=false}={}){
  const lines=retailLines(schema,"$3","$1","$2",{includeDocument:true,includeSeller:true});
  const q='"'+schema+'"';
  const numericKey=id=>`CASE WHEN ${id} ~ '^[0-9]+$' THEN coalesce(nullif(ltrim(${id},'0'),''),'0') END`;
+ // Resolver primero las referencias realmente vendidas. No recorrer las
+ // equivalencias ni resolver rutas de todas las asignaciones del catálogo.
  const keys=articles?`, article_master AS MATERIALIZED (
   SELECT DISTINCT upper(btrim(farmacia_codigo)) AS farmacia_codigo,upper(btrim(origen_id)) AS article_id
   FROM ${q}.articulos WHERE upper(btrim(farmacia_codigo))=ANY($3::text[])
    AND nullif(btrim(origen_id),'') IS NOT NULL
- ), needed_keys AS MATERIALIZED (
-  SELECT farmacia_codigo,articulo_id AS ref FROM category_assignments
-  UNION SELECT farmacia_codigo,articulo_id FROM raw_sales WHERE articulo_id IS NOT NULL
- ), exact_keys AS MATERIALIZED (
-  SELECT r.farmacia_codigo,r.ref,m.article_id
-  FROM needed_keys r JOIN article_master m ON m.farmacia_codigo=r.farmacia_codigo AND m.article_id=r.ref
- ), missing_keys AS MATERIALIZED (
-  SELECT r.* FROM needed_keys r LEFT JOIN exact_keys k USING (farmacia_codigo,ref) WHERE k.ref IS NULL
- ), explicit_aliases AS MATERIALIZED (
-  ${synonyms?`SELECT r.farmacia_codigo,r.ref,CASE WHEN count(DISTINCT m.article_id)=1 THEN min(m.article_id) END AS article_id
-  FROM missing_keys r JOIN ${q}.sinonimos s
-   ON r.farmacia_codigo=upper(btrim(s.farmacia_codigo)) AND r.ref=upper(btrim(s.codigo))
-  JOIN article_master m ON m.farmacia_codigo=r.farmacia_codigo AND m.article_id=upper(btrim(s.articulo_id))
-  GROUP BY r.farmacia_codigo,r.ref`:`SELECT farmacia_codigo,ref,NULL::text AS article_id FROM missing_keys WHERE false`}
  ), numeric_keys AS MATERIALIZED (
   SELECT farmacia_codigo,${numericKey("article_id")} AS ref,min(article_id) AS article_id
   FROM article_master WHERE article_id ~ '^[0-9]+$'
   GROUP BY farmacia_codigo,${numericKey("article_id")} HAVING count(DISTINCT article_id)=1
- ), article_keys AS MATERIALIZED (
-  SELECT * FROM exact_keys
-  UNION ALL
-  SELECT r.farmacia_codigo,r.ref,CASE WHEN a.ref IS NOT NULL THEN coalesce(a.article_id,r.ref) ELSE coalesce(n.article_id,r.ref) END
-  FROM missing_keys r LEFT JOIN explicit_aliases a USING (farmacia_codigo,ref)
+ ), sold_lookup AS MATERIALIZED (
+  SELECT r.farmacia_codigo,r.ref,coalesce(m.article_id,n.article_id) AS article_id
+  FROM sold_refs r LEFT JOIN article_master m ON m.farmacia_codigo=r.farmacia_codigo AND m.article_id=r.ref
   LEFT JOIN numeric_keys n ON n.farmacia_codigo=r.farmacia_codigo AND n.ref=${numericKey("r.ref")}
- )`:"";
- const articleJoin=(site,id)=>articles?`LEFT JOIN article_keys k ON k.farmacia_codigo=${site} AND k.ref=${id}`:"";
- const articleKey=id=>articles?`coalesce(k.article_id,${id})`:id;
+ ), sale_aliases AS MATERIALIZED (
+  ${synonyms?`SELECT r.farmacia_codigo,r.ref,CASE WHEN count(DISTINCT m.article_id)=1 THEN min(m.article_id) END AS article_id
+  FROM sold_lookup r JOIN ${q}.sinonimos s
+   ON r.farmacia_codigo=upper(btrim(s.farmacia_codigo)) AND r.ref=upper(btrim(s.codigo))
+  JOIN article_master m ON m.farmacia_codigo=r.farmacia_codigo AND m.article_id=upper(btrim(s.articulo_id))
+  WHERE r.article_id IS NULL GROUP BY r.farmacia_codigo,r.ref`:`SELECT farmacia_codigo,ref,NULL::text AS article_id FROM sold_lookup WHERE false`}
+ ), sold_keys AS MATERIALIZED (
+  SELECT r.farmacia_codigo,r.ref,coalesce(r.article_id,a.article_id,r.ref) AS article_id
+  FROM sold_lookup r LEFT JOIN sale_aliases a USING(farmacia_codigo,ref)
+ )`:`, sold_keys AS MATERIALIZED (
+  SELECT farmacia_codigo,ref,ref AS article_id FROM sold_refs
+ )`;
  return `WITH RECURSIVE ${employeeCategoryLabels(schema,"$3")}, category_tree AS (
   SELECT farmacia_codigo,origen_id AS descendant_id,origen_id AS category_id,name
   FROM category_labels
@@ -413,35 +408,51 @@ export function employeeCategorySQL(schema,{articles=false,synonyms=false}={}){
   SELECT t.farmacia_codigo,p.origen_id,t.category_id,t.name
   FROM category_tree t JOIN category_nodes p
    ON p.farmacia_codigo=t.farmacia_codigo AND p.categoria_padre_id=t.descendant_id
- ), category_assignments AS MATERIALIZED (
-  SELECT DISTINCT upper(btrim(a.farmacia_codigo)) AS farmacia_codigo,
-   upper(btrim(a.articulo_id)) AS articulo_id,coalesce(t.category_id,path.category_id) AS category_id,
-   coalesce(t.name,path.name) AS category,n.nivel AS leaf_level,n.origen_id AS leaf_id
-  FROM ${q}.articulos_categorias a JOIN category_nodes n
-   ON n.farmacia_codigo=upper(btrim(a.farmacia_codigo)) AND n.origen_id=btrim(a.categoria_id)
-  LEFT JOIN category_tree t ON t.farmacia_codigo=n.farmacia_codigo AND t.descendant_id=n.origen_id
-  LEFT JOIN LATERAL (
-   SELECT min(c.origen_id) AS category_id,min(c.name) AS name FROM category_labels c
-   WHERE t.category_id IS NULL AND c.farmacia_codigo=n.farmacia_codigo
-    AND c.origen_id IN (btrim(a.nivel_1),btrim(a.nivel_2),btrim(a.nivel_3),btrim(a.nivel_4),
-      btrim(a.nivel_5),btrim(a.nivel_6),btrim(a.nivel_7),btrim(a.nivel_8))
-   HAVING count(DISTINCT c.origen_id)=1
-  ) path ON true
-  WHERE upper(btrim(a.farmacia_codigo))=ANY($3::text[]) AND nullif(btrim(a.articulo_id),'') IS NOT NULL AND $4::text IS NOT NULL
  ), raw_sales AS MATERIALIZED (
   SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,upper(btrim(v.articulo_id)) AS articulo_id,
    to_char(v.fecha,'YYYY-MM-DD') AS day,v.vendedor_id::text AS "sellerId",v.venta,v.unidades
   FROM ${lines} v
- )${keys}, mapped AS MATERIALIZED (
-  SELECT DISTINCT ON (farmacia_codigo,articulo_id) farmacia_codigo,articulo_id,category_id,category
-  FROM (SELECT a.farmacia_codigo,${articleKey("a.articulo_id")} AS articulo_id,a.category_id,a.category,a.leaf_level,a.leaf_id
-   FROM category_assignments a ${articleJoin("a.farmacia_codigo","a.articulo_id")}) classified
-  ORDER BY farmacia_codigo,articulo_id,leaf_level DESC NULLS LAST,
-   CASE WHEN leaf_id ~ '^[0-9]+$' THEN leaf_id::numeric END ASC NULLS LAST,leaf_id,category_id
+ ), sold_refs AS MATERIALIZED (
+  SELECT DISTINCT farmacia_codigo,articulo_id AS ref FROM raw_sales WHERE nullif(articulo_id,'') IS NOT NULL
+ )${keys}, sold_articles AS MATERIALIZED (
+  SELECT DISTINCT farmacia_codigo,article_id FROM sold_keys
+ ), raw_assignments AS MATERIALIZED (
+  SELECT upper(btrim(a.farmacia_codigo)) AS farmacia_codigo,upper(btrim(a.articulo_id)) AS ref,
+   btrim(a.categoria_id) AS leaf_id,
+   ARRAY[btrim(a.nivel_1),btrim(a.nivel_2),btrim(a.nivel_3),btrim(a.nivel_4),
+    btrim(a.nivel_5),btrim(a.nivel_6),btrim(a.nivel_7),btrim(a.nivel_8)] AS path
+  FROM ${q}.articulos_categorias a
+  WHERE upper(btrim(a.farmacia_codigo))=ANY($3::text[]) AND nullif(btrim(a.articulo_id),'') IS NOT NULL AND $4::text IS NOT NULL
+ ), sold_assignments AS MATERIALIZED (
+  SELECT a.farmacia_codigo,s.article_id AS articulo_id,a.leaf_id,a.path
+  FROM raw_assignments a JOIN sold_articles s ON s.farmacia_codigo=a.farmacia_codigo AND s.article_id=a.ref
+  ${articles?`UNION
+  SELECT a.farmacia_codigo,s.article_id,a.leaf_id,a.path
+  FROM raw_assignments a JOIN numeric_keys n ON n.farmacia_codigo=a.farmacia_codigo AND n.ref=${numericKey("a.ref")}
+  JOIN sold_articles s ON s.farmacia_codigo=n.farmacia_codigo AND s.article_id=n.article_id
+  LEFT JOIN article_master m ON m.farmacia_codigo=a.farmacia_codigo AND m.article_id=a.ref
+  WHERE m.article_id IS NULL`:""}
+ ), sold_paths AS MATERIALIZED (
+  SELECT DISTINCT farmacia_codigo,leaf_id,path FROM sold_assignments
+ ), resolved_paths AS MATERIALIZED (
+  SELECT a.farmacia_codigo,a.leaf_id,a.path,n.nivel AS leaf_level,
+   coalesce(t.category_id,fallback.category_id) AS category_id,coalesce(t.name,fallback.name) AS category
+  FROM sold_paths a JOIN category_nodes n ON n.farmacia_codigo=a.farmacia_codigo AND n.origen_id=a.leaf_id
+  LEFT JOIN category_tree t ON t.farmacia_codigo=n.farmacia_codigo AND t.descendant_id=n.origen_id
+  LEFT JOIN LATERAL (
+   SELECT min(c.origen_id) AS category_id,min(c.name) AS name FROM category_labels c
+   WHERE t.category_id IS NULL AND c.farmacia_codigo=n.farmacia_codigo AND c.origen_id=ANY(a.path)
+   HAVING count(DISTINCT c.origen_id)=1
+  ) fallback ON true
+ ), mapped AS MATERIALIZED (
+  SELECT DISTINCT ON (a.farmacia_codigo,a.articulo_id) a.farmacia_codigo,a.articulo_id,p.category_id,p.category
+  FROM sold_assignments a JOIN resolved_paths p ON p.farmacia_codigo=a.farmacia_codigo AND p.leaf_id=a.leaf_id AND p.path=a.path
+  ORDER BY a.farmacia_codigo,a.articulo_id,p.leaf_level DESC NULLS LAST,
+   CASE WHEN p.leaf_id ~ '^[0-9]+$' THEN p.leaf_id::numeric END ASC NULLS LAST,p.leaf_id,p.category_id
  ), sales_lines AS MATERIALIZED (
-  SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,${articleKey("v.articulo_id")} AS articulo_id,
+  SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,coalesce(k.article_id,v.articulo_id) AS articulo_id,
    v.day,v."sellerId",v.venta,v.unidades
-  FROM raw_sales v ${articleJoin("v.farmacia_codigo","v.articulo_id")}
+  FROM raw_sales v LEFT JOIN sold_keys k ON k.farmacia_codigo=v.farmacia_codigo AND k.ref=v.articulo_id
  ), documents AS (
   SELECT farmacia_codigo,sistema_origen,documento_id,day,"sellerId",
    'total' AS kind,NULL::text AS family,NULL::text AS "categoryId",

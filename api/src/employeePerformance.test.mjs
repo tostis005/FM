@@ -88,7 +88,9 @@ test("El ranking usa las categorías ERP del esquema autorizado, no el maestro d
  assert.match(sql,/lower\(btrim\(activa\)\) IN/);
  assert.match(sql,/p\.farmacia_codigo=t\.farmacia_codigo AND p\.categoria_padre_id=t\.descendant_id/);
  assert.match(sql,/SELECT t\.farmacia_codigo,p\.origen_id,t\.category_id,t\.name/);
- assert.match(sql,/upper\(btrim\(a\.articulo_id\)\) AS articulo_id,coalesce\(t\.category_id,path\.category_id\)/);
+ assert.match(sql,/upper\(btrim\(a\.articulo_id\)\) AS ref/);
+ assert.match(sql,/sold_assignments AS MATERIALIZED/);
+ assert.match(sql,/coalesce\(t\.category_id,fallback\.category_id\)/);
  assert.match(sql,/leaf_level DESC NULLS LAST/);
  assert.match(sql,/btrim\(a\.nivel_2\)/);
  assert.match(sql,/JOIN mapped m USING \(farmacia_codigo,articulo_id\)/);

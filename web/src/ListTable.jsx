@@ -36,7 +36,7 @@ export function ListPagination({total,page,pageSize,onPageChange,onPageSizeChang
     </div>}
   </div>;
 }
-export default function ListTable({rows,summaryRow,columns:providedColumns,rowKey,onRowClick,emptyText="No hay registros",label="registros",tableClass="",loading=false,loadingLabel="Cargando registros…",defaultSort=null,sort:serverSort,onSortChange,serverFilters=null,onServerFiltersChange=null,filterOptions=null,serverPagination=null,selection=null,showExport=true,onExport=null,exportFileName="",renderExpandedRow=null,expandedRowKeys=[],initialPageSize=50,pageSizes=PAGE_SIZES}){
+export default function ListTable({rows,summaryRow,columns:providedColumns,rowKey,onRowClick,emptyText="No hay registros",label="registros",tableClass="",loading=false,loadingLabel="Cargando registros…",defaultSort=null,sort:serverSort,onSortChange,serverFilters=null,onServerFiltersChange=null,filterOptions=null,serverPagination=null,selection=null,showExport=true,onExport=null,exportFileName="",renderExpandedRow=null,expandedRowKeys=[],initialPageSize=50,pageSizes=PAGE_SIZES,paginationScroll="page"}){
   const singlePharmacy=useSinglePharmacy();
   // La farmacia sigue en los datos y el API; sólo desaparece su columna de la vista.
   const columns=useMemo(()=>singlePharmacy?providedColumns.filter(col=>!isPharmacyColumn(col)):providedColumns,
@@ -75,6 +75,10 @@ export default function ListTable({rows,summaryRow,columns:providedColumns,rowKe
   // Sin ello se conserva el scroll al fondo de la tabla y parece vacía.
   const showPageStart=()=>{
    const node=tableScroll.current;
+   if(paginationScroll!=="table"){
+    if(typeof window!=="undefined")window.scrollTo({top:0,behavior:"instant"});
+    return;
+   }
    if(!node)return;
    // Mantener el desplazamiento horizontal y llevar a la vista la tabla, no el inicio del informe.
    node.scrollTop=0;

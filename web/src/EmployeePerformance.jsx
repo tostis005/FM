@@ -77,7 +77,7 @@ function CategoryComparison({current,prior,employee,kind="category",selection,ti
   {!ready(current)?<QueryStatus result={current} label="Consultando categorías…"/>:<>
    {!ready(prior)&&<QueryStatus result={prior} label="Consultando categorías del año anterior…"/>}
    {kind==="category"&&(categoryLinkWarning(actual,catalog)||categoryLinkWarning(historical,priorCatalog))&&<p role="status" className="fm-inline-status">Hay ventas sin ninguna asignación a categorías principales en alguna farmacia o período. Comprueba la sincronización de artículos y categorías.</p>}
-   <ListTable rows={filtered} columns={[
+   <ListTable paginationScroll="table" rows={filtered} columns={[
     {key:"name",label:kind==="category"?"Categoría":"Familia",value:r=>r.name},
     metric("priorSales","PVP año anterior",euro),metric("sales","PVP actual",euro),
     changeMetric("variation","Variación (€)",euro),changeMetric("growth","Crecimiento (%)",percentage),
@@ -109,7 +109,7 @@ function EmployeeDetail({employee,current,prior,currentRecords,priorRecords,peri
  return <>
   <section className="card fm-so-family">
    <SalesCardHeading icon={UserRound} title={employee.name+" · "+employee.pharmacy}/>
-   <ListTable rows={rows} columns={[
+   <ListTable paginationScroll="table" rows={rows} columns={[
     {key:"label",label:"Indicador",value:r=>r.label},
     {key:"prior",label:"Año anterior",value:r=>r.prior,render:r=>display(r.prior,r.format)},
     {key:"actual",label:"Período seleccionado",value:r=>r.actual,render:r=>display(r.actual,r.format)},
@@ -163,7 +163,7 @@ function CategoryMatrix({records,catalog,selection,setSelection,onlyCurrent,curr
     {[1,2,3].map(n=><span key={n} className={"fm-employee-rank-"+n}>{n}º puesto</span>)}
    </div>
   </div>
-  <ListTable rows={cohort} columns={cols} rowKey={employeeKey}
+  <ListTable paginationScroll="table" rows={cohort} columns={cols} rowKey={employeeKey}
    pageSizes={[10,25,50,100,0]} tableClass="fm-employee-category-matrix" defaultSort={{key:visible.length?"category:"+visible[0]:"name",direction:visible.length?"desc":"asc"}}
    label="Ventas por empleado y categoría" exportFileName="Ventas por empleado y categoría"/>
   <small>0 €: sin ventas vinculadas; —: importe desconocido, categoría no disponible o falta de asignaciones en la farmacia. Las columnas no deben sumarse.</small>
@@ -255,7 +255,7 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
      </div>
      {totals.sales==null&&<p role="status" className="fm-inline-status">Faltan importes PVP históricos. Los valores incompletos se muestran con un guion.</p>}
      {!ready(comparison)&&<QueryStatus result={comparison} label="Consultando datos del año anterior…"/>}
-     <ListTable rows={tableRows} columns={comparisonColumns()} rowKey={employeeKey} onRowClick={r=>select(employeeKey(r))}
+     <ListTable paginationScroll="table" rows={tableRows} columns={comparisonColumns()} rowKey={employeeKey} onRowClick={r=>select(employeeKey(r))}
       defaultSort={{key:"sales",direction:"desc"}} summaryRow={comparisonSummary} label="Ventas y ticket medio por empleado"
       exportFileName="Rendimiento de empleados"/>
     </section>

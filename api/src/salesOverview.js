@@ -365,42 +365,31 @@ export function employeeCategoryCatalogSQL(schema){
 // y variantes de relleno numérico inequívocas. Nunca inferir CN.
 export async function employeeCategorySQLForSchema(schema,conn){
  if(!SCHEMA.test(schema))throw Error("Esquema SQL no permitido");
- const {rows}=await conn.query({text:`SELECT table_name,column_name FROM information_schema.columns
-  WHERE table_schema=$1 AND table_name IN ('articulos','sinonimos')`,values:[schema],query_timeout:5000});
- const has=(t,...names)=>names.every(n=>rows.some(r=>r.table_name===t&&r.column_name===n));
- const articles=has("articulos","farmacia_codigo","origen_id");
- return employeeCategorySQL(schema,{articles,synonyms:articles&&has("sinonimos","farmacia_codigo","articulo_id","codigo")});
+ // Las claves calculadas no tienen estadísticas de expresión en el esquema
+ // importado. Evitar bucles anidados sobre maestros completos en este informe.
+ await conn.query("SET LOCAL enable_nestloop = off");
+ await conn.query("SET LOCAL jit = off");
+ const {rows}=await conn.query({text:`SELECT column_name FROM information_schema.columns
+  WHERE table_schema=$1 AND table_name='articulos'`,values:[schema],query_timeout:5000});
+ const articles=["farmacia_codigo","origen_id"].every(n=>rows.some(r=>r.column_name===n));
+ return employeeCategorySQL(schema,{articles});
 }
-export function employeeCategorySQL(schema,{articles=false,synonyms=false}={}){
+export function employeeCategorySQL(schema,{articles=false}={}){
  const lines=retailLines(schema,"$3","$1","$2",{includeDocument:true,includeSeller:true});
  const q='"'+schema+'"';
  const numericKey=id=>`CASE WHEN ${id} ~ '^[0-9]+$' THEN coalesce(nullif(ltrim(${id},'0'),''),'0') END`;
- // Resolver primero las referencias realmente vendidas. No recorrer las
- // equivalencias ni resolver rutas de todas las asignaciones del catálogo.
- const keys=articles?`, article_master AS MATERIALIZED (
-  SELECT DISTINCT upper(btrim(farmacia_codigo)) AS farmacia_codigo,upper(btrim(origen_id)) AS article_id
-  FROM ${q}.articulos WHERE upper(btrim(farmacia_codigo))=ANY($3::text[])
-   AND nullif(btrim(origen_id),'') IS NOT NULL
- ), numeric_keys AS MATERIALIZED (
-  SELECT farmacia_codigo,${numericKey("article_id")} AS ref,min(article_id) AS article_id
-  FROM article_master WHERE article_id ~ '^[0-9]+$'
-  GROUP BY farmacia_codigo,${numericKey("article_id")} HAVING count(DISTINCT article_id)=1
- ), sold_lookup AS MATERIALIZED (
-  SELECT r.farmacia_codigo,r.ref,coalesce(m.article_id,n.article_id) AS article_id
-  FROM sold_refs r LEFT JOIN article_master m ON m.farmacia_codigo=r.farmacia_codigo AND m.article_id=r.ref
-  LEFT JOIN numeric_keys n ON n.farmacia_codigo=r.farmacia_codigo AND n.ref=${numericKey("r.ref")}
- ), sale_aliases AS MATERIALIZED (
-  ${synonyms?`SELECT r.farmacia_codigo,r.ref,CASE WHEN count(DISTINCT m.article_id)=1 THEN min(m.article_id) END AS article_id
-  FROM sold_lookup r JOIN ${q}.sinonimos s
-   ON r.farmacia_codigo=upper(btrim(s.farmacia_codigo)) AND r.ref=upper(btrim(s.codigo))
-  JOIN article_master m ON m.farmacia_codigo=r.farmacia_codigo AND m.article_id=upper(btrim(s.articulo_id))
-  WHERE r.article_id IS NULL GROUP BY r.farmacia_codigo,r.ref`:`SELECT farmacia_codigo,ref,NULL::text AS article_id FROM sold_lookup WHERE false`}
- ), sold_keys AS MATERIALIZED (
-  SELECT r.farmacia_codigo,r.ref,coalesce(r.article_id,a.article_id,r.ref) AS article_id
-  FROM sold_lookup r LEFT JOIN sale_aliases a USING(farmacia_codigo,ref)
- )`:`, sold_keys AS MATERIALIZED (
-  SELECT farmacia_codigo,ref,ref AS article_id FROM sold_refs
- )`;
+ // ArticuCat.IdArticuCat es numérico en Farmatic, mientras Articu.IdArticu
+ // conserva ceros iniciales. Sólo equivaler números si el maestro local
+ // acredita un identificador inequívoco; conservar la clave exacta si colisionan.
+ const numericKeys=articles?`, numeric_keys AS MATERIALIZED (
+  SELECT upper(btrim(farmacia_codigo)) AS farmacia_codigo,${numericKey("upper(btrim(origen_id))")} AS ref
+  FROM ${q}.articulos
+  WHERE upper(btrim(farmacia_codigo))=ANY($3::text[]) AND upper(btrim(origen_id)) ~ '^[0-9]+$'
+  GROUP BY upper(btrim(farmacia_codigo)),${numericKey("upper(btrim(origen_id))")}
+  HAVING count(DISTINCT upper(btrim(origen_id)))=1
+ )`:"";
+ const numericJoin=(site,ref)=>articles?`LEFT JOIN numeric_keys k ON k.farmacia_codigo=${site} AND k.ref=${numericKey(ref)}`:"";
+ const reference=ref=>articles?`CASE WHEN k.ref IS NOT NULL THEN 'N:'||k.ref ELSE 'E:'||${ref} END`:`'E:'||${ref}`;
  return `WITH RECURSIVE ${employeeCategoryLabels(schema,"$3")}, category_tree AS (
   SELECT farmacia_codigo,origen_id AS descendant_id,origen_id AS category_id,name
   FROM category_labels
@@ -408,14 +397,16 @@ export function employeeCategorySQL(schema,{articles=false,synonyms=false}={}){
   SELECT t.farmacia_codigo,p.origen_id,t.category_id,t.name
   FROM category_tree t JOIN category_nodes p
    ON p.farmacia_codigo=t.farmacia_codigo AND p.categoria_padre_id=t.descendant_id
- ), raw_sales AS MATERIALIZED (
+ )${numericKeys}, raw_sales AS MATERIALIZED (
   SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,upper(btrim(v.articulo_id)) AS articulo_id,
    to_char(v.fecha,'YYYY-MM-DD') AS day,v.vendedor_id::text AS "sellerId",v.venta,v.unidades
   FROM ${lines} v
+ ), sales_lines AS MATERIALIZED (
+  SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,${reference("v.articulo_id")} AS articulo_id,
+   v.day,v."sellerId",v.venta,v.unidades
+  FROM raw_sales v ${numericJoin("v.farmacia_codigo","v.articulo_id")}
  ), sold_refs AS MATERIALIZED (
-  SELECT DISTINCT farmacia_codigo,articulo_id AS ref FROM raw_sales WHERE nullif(articulo_id,'') IS NOT NULL
- )${keys}, sold_articles AS MATERIALIZED (
-  SELECT DISTINCT farmacia_codigo,article_id FROM sold_keys
+  SELECT DISTINCT farmacia_codigo,articulo_id FROM sales_lines WHERE articulo_id IS NOT NULL
  ), raw_assignments AS MATERIALIZED (
   SELECT upper(btrim(a.farmacia_codigo)) AS farmacia_codigo,upper(btrim(a.articulo_id)) AS ref,
    btrim(a.categoria_id) AS leaf_id,
@@ -423,15 +414,12 @@ export function employeeCategorySQL(schema,{articles=false,synonyms=false}={}){
     btrim(a.nivel_5),btrim(a.nivel_6),btrim(a.nivel_7),btrim(a.nivel_8)] AS path
   FROM ${q}.articulos_categorias a
   WHERE upper(btrim(a.farmacia_codigo))=ANY($3::text[]) AND nullif(btrim(a.articulo_id),'') IS NOT NULL AND $4::text IS NOT NULL
+ ), keyed_assignments AS MATERIALIZED (
+  SELECT a.farmacia_codigo,${reference("a.ref")} AS articulo_id,a.leaf_id,a.path
+  FROM raw_assignments a ${numericJoin("a.farmacia_codigo","a.ref")}
  ), sold_assignments AS MATERIALIZED (
-  SELECT a.farmacia_codigo,s.article_id AS articulo_id,a.leaf_id,a.path
-  FROM raw_assignments a JOIN sold_articles s ON s.farmacia_codigo=a.farmacia_codigo AND s.article_id=a.ref
-  ${articles?`UNION
-  SELECT a.farmacia_codigo,s.article_id,a.leaf_id,a.path
-  FROM raw_assignments a JOIN numeric_keys n ON n.farmacia_codigo=a.farmacia_codigo AND n.ref=${numericKey("a.ref")}
-  JOIN sold_articles s ON s.farmacia_codigo=n.farmacia_codigo AND s.article_id=n.article_id
-  LEFT JOIN article_master m ON m.farmacia_codigo=a.farmacia_codigo AND m.article_id=a.ref
-  WHERE m.article_id IS NULL`:""}
+  SELECT DISTINCT a.farmacia_codigo,a.articulo_id,a.leaf_id,a.path
+  FROM keyed_assignments a JOIN sold_refs USING (farmacia_codigo,articulo_id)
  ), sold_paths AS MATERIALIZED (
   SELECT DISTINCT farmacia_codigo,leaf_id,path FROM sold_assignments
  ), resolved_paths AS MATERIALIZED (
@@ -449,10 +437,6 @@ export function employeeCategorySQL(schema,{articles=false,synonyms=false}={}){
   FROM sold_assignments a JOIN resolved_paths p ON p.farmacia_codigo=a.farmacia_codigo AND p.leaf_id=a.leaf_id AND p.path=a.path
   ORDER BY a.farmacia_codigo,a.articulo_id,p.leaf_level DESC NULLS LAST,
    CASE WHEN p.leaf_id ~ '^[0-9]+$' THEN p.leaf_id::numeric END ASC NULLS LAST,p.leaf_id,p.category_id
- ), sales_lines AS MATERIALIZED (
-  SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,coalesce(k.article_id,v.articulo_id) AS articulo_id,
-   v.day,v."sellerId",v.venta,v.unidades
-  FROM raw_sales v LEFT JOIN sold_keys k ON k.farmacia_codigo=v.farmacia_codigo AND k.ref=v.articulo_id
  ), documents AS (
   SELECT farmacia_codigo,sistema_origen,documento_id,day,"sellerId",
    'total' AS kind,NULL::text AS family,NULL::text AS "categoryId",

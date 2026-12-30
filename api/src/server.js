@@ -200,7 +200,7 @@ setupSalesInsights(app,pool,{requireTenant});
 const employeeHistory=createEmployeeHistory(pool,{detailSQL:employeePerformanceDetailSQL,summarySQL:employeeMonthlySQL,sourceScopes:dashboardCache.sourceScopes});
 // Caché separada para no reutilizar los cierres del maestro de familias.
 const categoryHistory=createEmployeeHistory(pool,{detailSQL:employeeCategorySQLForSchema,summarySQL:employeeMonthlySQL,
- sourceScopes:dashboardCache.sourceScopes,tableName:"fm_employee_categories_months_v7",refreshUnlinkedCategories:true});
+ sourceScopes:dashboardCache.sourceScopes,tableName:"fm_employee_categories_months_v8",refreshUnlinkedCategories:true});
 setupSalesOverview(app,pool,{requireTenant,employeeHistory,categoryHistory});
 setupSalesLaboratories(app,pool,{requireTenantModule});
 setupSalesActivity(app,pool,{requireTenant});

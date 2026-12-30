@@ -306,3 +306,58 @@ jobs:
           ORDER BY site_group;
           ROLLBACK;
           SQL
+
+      - name: Verificar clasificación de gestión del Excel sin publicar datos comerciales
+        if: ${{ contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_EXCEL') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/id_fm -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" \
+            'cd /opt/farmawao && docker compose exec -T db psql -X -P pager=off -v ON_ERROR_STOP=1 -U farmawao -d farmawao' <<'SQL'
+          BEGIN READ ONLY;
+          SET LOCAL statement_timeout='40s';
+          SET LOCAL enable_nestloop=off;
+          SET LOCAL jit=off;
+          WITH c AS MATERIALIZED (
+           SELECT btrim(origen_id) id,btrim(categoria_padre_id) parent,btrim(entorno) env,btrim(nivel) lvl,
+            upper(btrim(nombre)) name,lower(btrim(activa)) active,
+            nullif(btrim(observa1),'') IS NOT NULL OR nullif(btrim(observa2),'') IS NOT NULL AS has_observation,
+            coalesce(nullif(btrim(opciones),''),'0')<>'0' AS has_options
+           FROM ampedia.categorias WHERE upper(btrim(farmacia_codigo))='ABA'
+          ), assigned AS (
+           SELECT btrim(categoria_id) id,count(*) n FROM ampedia.articulos_categorias
+           WHERE upper(btrim(farmacia_codigo))='ABA' GROUP BY 1
+          )
+          SELECT env,lvl,count(*) AS nodes,count(*) FILTER(WHERE coalesce(a.n,0)>0) AS nodes_with_assignments,
+            CASE WHEN coalesce(sum(a.n),0)=0 THEN 'none' WHEN sum(a.n)<1000 THEN 'less_than_1000' WHEN sum(a.n)<5000 THEN '1000_to_4999' ELSE '5000_or_more' END AS assignment_size,
+            count(*) FILTER(WHERE has_observation) AS nodes_with_observation,count(*) FILTER(WHERE has_options) AS nodes_with_options
+          FROM c LEFT JOIN assigned a USING(id) WHERE active IN ('1','t','true') GROUP BY env,lvl ORDER BY env,lvl;
+          WITH RECURSIVE c AS MATERIALIZED (
+            SELECT btrim(origen_id) id,btrim(categoria_padre_id) parent,btrim(entorno) env,btrim(nivel) lvl,upper(btrim(nombre)) name
+            FROM ampedia.categorias WHERE upper(btrim(farmacia_codigo))='ABA' AND lower(btrim(activa)) IN ('1','t','true')
+          ), t2 AS (
+            SELECT id,id root FROM c WHERE env='2' AND parent='1'
+            UNION SELECT c.id,t2.root FROM c JOIN t2 ON c.parent=t2.id WHERE c.env='2'
+          ), x AS MATERIALIZED (
+            SELECT DISTINCT t2.id,t2.root,regexp_replace(translate(c.name,'ÁÉÍÓÚÜÑ','AEIOUUN'),'[^A-Z0-9]+','','g') name_key FROM t2 JOIN c USING(id)
+          ), y AS (
+            SELECT regexp_replace(translate(c.name,'ÁÉÍÓÚÜÑ','AEIOUUN'),'[^A-Z0-9]+','','g') name_key FROM c WHERE env='1'
+          )
+          SELECT count(*) AS excel_tree_nodes,count(DISTINCT x.root) AS excel_roots,
+            count(*) FILTER(WHERE EXISTS(SELECT 1 FROM y WHERE y.name_key=x.name_key)) AS same_name_in_commercial_tree
+          FROM x;
+          WITH c AS MATERIALIZED (
+           SELECT upper(btrim(farmacia_codigo)) site,btrim(origen_id) id,btrim(entorno) env,lower(btrim(activa)) active
+           FROM ampedia.categorias
+          ), a AS (
+           SELECT upper(btrim(farmacia_codigo)) site,btrim(categoria_id) id,count(*) n
+           FROM ampedia.articulos_categorias GROUP BY 1,2
+          ), r AS (
+           SELECT c.site,coalesce(sum(a.n) FILTER(WHERE env='2' AND active IN ('1','t','true')),0) env2_assignments
+           FROM c LEFT JOIN a USING(site,id) GROUP BY c.site
+          )
+          SELECT CASE WHEN site='ABA' THEN 'target' ELSE 'other' END AS site_kind,
+           CASE WHEN env2_assignments=0 THEN 'none' WHEN env2_assignments<1000 THEN 'less_than_1000' WHEN env2_assignments<5000 THEN '1000_to_4999' ELSE '5000_or_more' END AS env2_coverage
+          FROM r ORDER BY site_kind,env2_coverage;
+          ROLLBACK;
+          SQL

@@ -64,3 +64,9 @@ test("el filtro de texto admite formato visible sin alterar la ordenación numé
  assert.deepEqual(filterSortRows(rows,cols,{}, {key:"net",direction:"asc"}).map(r=>r.cn),["000002","000001","000003"]);
  assert.deepEqual(filterSortRows(rows,cols,{}, {key:"net",direction:"desc"}).map(r=>r.cn),["000001","000002","000003"]);
 });
+
+test("Todas las filas y paginación con tamaño inválido no dejan la tabla vacía",()=>{
+ assert.deepEqual(pageRows(rows,3,0),{page:0,items:rows});
+ assert.deepEqual(pageRows(rows,NaN,25),{page:0,items:rows});
+ assert.deepEqual(pageRows(rows,0,-1),{page:0,items:rows});
+});

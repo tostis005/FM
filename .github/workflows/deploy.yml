@@ -542,6 +542,15 @@ jobs:
             timeout 300 docker compose -f compose.yaml -f compose.farmacias.yml exec -T api node src/refreshPreparadorLastReceipt.mjs
           '
 
+      - name: Verificar cruce técnico de categorías de empleados (solo lectura)
+        if: github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, 'diagnóstico categorías empleados')
+        continue-on-error: true
+        run: |
+          ssh -i ~/.ssh/id_fm -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" '
+            cd /opt/farmawao
+            timeout 100 docker compose -f compose.yaml -f compose.farmacias.yml exec -T api node src/checkEmployeeCategoryLinks.mjs
+          '
+
       - name: Verificar datos reales de ambas demos sin escribir movimientos
         shell: bash
         run: |

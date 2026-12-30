@@ -86,7 +86,7 @@ test("El ranking usa las categorías ERP del esquema autorizado, no el maestro d
  assert.match(sql,/categoria_padre_id='1'/);
  assert.match(sql,/p\.farmacia_codigo=t\.farmacia_codigo AND p\.categoria_padre_id=t\.descendant_id/);
  assert.match(sql,/SELECT t\.farmacia_codigo,p\.origen_id,t\.category_id,t\.name/);
- assert.match(sql,/SELECT DISTINCT a\.farmacia_codigo,btrim\(a\.articulo_id\) AS articulo_id,t\.category_id,t\.name/);
+ assert.match(sql,/upper\(btrim\(a\.articulo_id\)\) AS articulo_id,t\.category_id,t\.name/);
  assert.match(sql,/JOIN mapped m USING \(farmacia_codigo,articulo_id\)/);
  assert.match(sql,/'total' AS kind/);
  assert.match(sql,/'category' AS kind/);
@@ -118,7 +118,7 @@ test("La ruta de categorías usa el mismo control de acceso y el histórico inde
 test("El catálogo de categorías depende sólo del maestro autorizado, no de las ventas ni del histórico",()=>{
  const sql=employeeCategoryCatalogSQL("demo");
  assert.match(sql,/"demo"\.categorias/);
- assert.match(sql,/farmacia_codigo=ANY\(\$1::text\[\]\)/);
+ assert.match(sql,/upper\(btrim\(farmacia_codigo\)\)=ANY\(\$1::text\[\]\)/);
  assert.match(sql,/FROM category_nodes WHERE categoria_padre_id='1'/);
  assert.match(sql,/PARTITION BY farmacia_codigo,base_name/);
  assert.doesNotMatch(sql,/articulos_categorias|fm_ventas|\$2/);

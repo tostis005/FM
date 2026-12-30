@@ -28,12 +28,11 @@ const indicators=[
 ];
 const columns=[
  {key:"name",label:"Empleado",value:r=>r.name},
- {key:"sellerId",label:"Código",value:r=>r.sellerId??""},
  {key:"pharmacy",label:"Farmacia",value:r=>r.pharmacy},
  ...indicators,metric("share","% de la farmacia",percentage)
 ];
 
-const identityColumns=columns.slice(0,3);
+const identityColumns=columns.slice(0,2);
 const rankColors={1:"#a6cf8e",2:"#f6bc78",3:"#ffeb9d"};
 const ready=r=>r.status==="ready";
 const recordsOf=r=>r.data?.rows||[];
@@ -165,7 +164,7 @@ function CategoryMatrix({records,catalog,selection,setSelection,onlyCurrent,curr
    </div>
   </div>
   <ListTable rows={cohort} columns={cols} rowKey={employeeKey}
-   tableClass="fm-employee-category-matrix" defaultSort={{key:visible.length?"category:"+visible[0]:"name",direction:visible.length?"desc":"asc"}}
+   pageSizes={[10,25,50,100,0]} tableClass="fm-employee-category-matrix" defaultSort={{key:visible.length?"category:"+visible[0]:"name",direction:visible.length?"desc":"asc"}}
    label="Ventas por empleado y categoría" exportFileName="Ventas por empleado y categoría"/>
   <small>0 €: sin ventas vinculadas; —: importe desconocido, categoría no disponible o falta de asignaciones en la farmacia. Las columnas no deben sumarse.</small>
  </>;

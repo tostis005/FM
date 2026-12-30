@@ -29,7 +29,10 @@ export function filterSortRows(rows,columns,filters={},sort=null){
 }
 
 export function pageRows(rows,page,pageSize){
-  const total=(rows||[]).length;
-  const current=Math.max(0,Math.min(page,Math.max(0,Math.ceil(total/pageSize)-1)));
-  return {page:current,items:(rows||[]).slice(current*pageSize,(current+1)*pageSize)};
+  const data=rows||[];
+  if(pageSize===0)return {page:0,items:data};
+  const size=Number.isSafeInteger(pageSize)&&pageSize>0?pageSize:50;
+  const total=data.length;
+  const current=Math.max(0,Math.min(Number.isSafeInteger(page)?page:0,Math.max(0,Math.ceil(total/size)-1)));
+  return {page:current,items:data.slice(current*size,(current+1)*size)};
 }

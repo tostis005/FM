@@ -1,5 +1,5 @@
 import {ReportExport,ExportScope} from "./ReportExport.jsx";
-import React,{useMemo,useState} from "react";
+import React,{useMemo,useRef,useState} from "react";
 import {Download} from "lucide-react";
 import {downloadTableCSV} from "./tableExport.js";
 import {filterSortRows,pageRows} from "./listLogic.js";
@@ -47,6 +47,7 @@ export default function ListTable({rows,summaryRow,columns:providedColumns,rowKe
   const [localSort,setLocalSort]=useState(defaultSort);
   const remote=serverSort!==undefined&&typeof onSortChange==="function";
   const sort=remote?serverSort:localSort;
+  const tableScroll=useRef(null);
   const [page,setPage]=useState(0);
   const [pageSize,setPageSize]=useState(initialPageSize);
   const externalPage=Boolean(serverPagination);
@@ -72,15 +73,22 @@ export default function ListTable({rows,summaryRow,columns:providedColumns,rowKe
     pageRows(filtered,page,activeSize);
   // Volver al comienzo de la página al paginar o cambiar cuántas filas se ven.
   // Sin ello se conserva el scroll al fondo de la tabla y parece vacía.
+  const showPageStart=()=>{
+   const node=tableScroll.current;
+   if(!node)return;
+   // Mantener el desplazamiento horizontal y llevar a la vista la tabla, no el inicio del informe.
+   node.scrollTop=0;
+   node.scrollIntoView({block:"start",inline:"nearest",behavior:"instant"});
+  };
   const goToPage=next=>{
    if(externalPage)serverPagination.onPageChange(next+1);
    else setPage(next);
-   if(typeof window!=="undefined")window.scrollTo({top:0,behavior:"instant"});
+   showPageStart();
   };
   const changePageSize=n=>{
    if(externalPage)serverPagination.onPageSizeChange(n);
    else{setPageSize(n);setPage(0)}
-   if(typeof window!=="undefined")window.scrollTo({top:0,behavior:"instant"});
+   showPageStart();
   };
   const changeFilter=(key,value)=>{
   const next={...filters,[key]:value};
@@ -137,7 +145,7 @@ export default function ListTable({rows,summaryRow,columns:providedColumns,rowKe
       </button>
     </div>}
     <LoadingFrame loading={loading&&rows.length>0} label={loadingLabel}>
-    <HorizontalTableScroll className="table-scroll" label={label}>
+    <HorizontalTableScroll className="table-scroll" label={label} scrollRef={tableScroll}>
       <table className={"data-table smart-table "+tableClass}>
         <thead>
           {hasGroups&&<tr className="fm-smart-group-row">

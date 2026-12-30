@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import pg from "pg";
-import {employeeMonthlySQL,employeePerformanceDetailSQL,employeeCategorySQL,employeeCategoryCatalogSQL} from "./salesOverview.js";
+import {employeeMonthlySQL,employeePerformanceDetailSQL,employeeCategorySQL,employeeCategorySQLForSchema,employeeCategoryCatalogSQL} from "./salesOverview.js";
 import {createEmployeeHistory} from "./employeeHistory.js";
 
 test("PostgreSQL: PVP y tickets por empleado coinciden entre origen, cierres y subrangos",{
@@ -60,21 +60,25 @@ test("PostgreSQL: sólo categorías padre 1, descendientes deduplicados y totale
    CREATE TABLE ${schema}.fm_ventas_cabeceras(farmacia_codigo text,sistema_origen text,documento_id text,descuento_global_tipo text);
    CREATE TABLE ${schema}.categorias(farmacia_codigo text,origen_id text,categoria_padre_id text,nombre text);
    CREATE TABLE ${schema}.articulos_categorias(farmacia_codigo text,articulo_id text,categoria_id text);
+   CREATE TABLE ${schema}.articulos(farmacia_codigo text,origen_id text);
+   CREATE TABLE ${schema}.sinonimos(farmacia_codigo text,articulo_id text,codigo text);
+   INSERT INTO ${schema}.articulos VALUES ('A','P'),('A','000027'),('A','9'),('A','0009'),('B','P');
+   INSERT INTO ${schema}.sinonimos VALUES ('A','P','ALIAS-P'),('B','P','ALIAS-P');
    INSERT INTO ${schema}.categorias VALUES
     ('A','1',NULL,'GENERAL'),('A','2',' 1 ','Dental'),('A','3','2','Cepillos'),('A','12',' 3 ','Infantil dental'),
     ('A','4','2','Pasta'),('A','6','1','Sin ventas'),('A','7','1','Nutrición'),('A','10','1','Nutrición'),('A','11','1',''),
     ('A','8',NULL,'OTRAS'),('A','9','8','No incluida'),
     ('B','1',NULL,'GENERAL'),('B','2','1','Capilar'),('B','3','2','Champú');
    INSERT INTO ${schema}.articulos_categorias VALUES
-    ('A',' p ',' 12 '),('A','p','12'),('A','q','4'),('A','q','2'),('A','unmapped','9'),('B','p','3');
+    (' a ',' alias-p ',' 12 '),('A','ALIAS-P','12'),('A','27','4'),('A','27','2'),('A','0009','2'),('A','9','9'),('B','p','3');
    INSERT INTO ${schema}.fm_ventas_analitica VALUES
     ('A','erp','1','2026-11-01','p',1,15,20,4,'12',18,0,0,20,2,'1'),
-    ('A','erp','1','2026-11-01','q',2,8,10,3,'12',10,0,0,10,0,'2'),
-    ('A','erp','1','2026-11-01','unmapped',1,5,5,3,'12',5,0,0,5,0,'3'),
+    ('A','erp','1','2026-11-01','000027',2,8,10,3,'12',10,0,0,10,0,'2'),
+    ('A','erp','1','2026-11-01','9',1,5,5,3,'12',5,0,0,5,0,'3'),
     ('B','erp','1','2026-11-01','p',1,5,7,2,'12',NULL,0,0,7,0,'1');`);
   const scope={schema,tenant:"ampedia",codes:["A","B"],from:"2026-11-01",to:"2026-11-30"};
-  const service=createEmployeeHistory(db,{detailSQL:employeeCategorySQL,summarySQL:employeeMonthlySQL,sourceScopes:async()=>[],
-   tableName:"fm_employee_categories_months_v4",refreshUnlinkedCategories:true,now:()=>"2026-12-29"});
+  const service=createEmployeeHistory(db,{detailSQL:employeeCategorySQLForSchema,summarySQL:employeeMonthlySQL,sourceScopes:async()=>[],
+   tableName:"fm_employee_categories_months_v5",refreshUnlinkedCategories:true,now:()=>"2026-12-29"});
   const catalog=await db.query(employeeCategoryCatalogSQL(schema),[scope.codes]);
   assert.deepEqual(catalog.rows.filter(r=>r.code==="A").map(r=>r.name).sort(),["CATEGORÍA 11","DENTAL","NUTRICIÓN (10)","NUTRICIÓN (7)","SIN VENTAS"].sort());
   assert.deepEqual(catalog.rows.filter(r=>r.code==="B").map(r=>r.name),["CAPILAR"]);

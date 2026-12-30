@@ -342,9 +342,9 @@ const employeeCategoryName="upper(coalesce(nullif(btrim(nombre),''),'CATEGORÍA 
 // Si dos ID distintos de una misma farmacia comparten nombre, no ocultar uno
 // al agrupar columnas. Los nombres únicos mantienen el formato habitual.
 const employeeCategoryLabels=(schema,sites)=>`category_nodes AS MATERIALIZED (
- SELECT DISTINCT farmacia_codigo,btrim(origen_id) AS origen_id,btrim(categoria_padre_id) AS categoria_padre_id,nombre
+ SELECT DISTINCT upper(btrim(farmacia_codigo)) AS farmacia_codigo,btrim(origen_id) AS origen_id,btrim(categoria_padre_id) AS categoria_padre_id,nombre
  FROM "${schema}".categorias
- WHERE farmacia_codigo=ANY(${sites}::text[]) AND nullif(btrim(origen_id),'') IS NOT NULL
+ WHERE upper(btrim(farmacia_codigo))=ANY(${sites}::text[]) AND nullif(btrim(origen_id),'') IS NOT NULL
 ), principal AS (
  SELECT DISTINCT farmacia_codigo,origen_id,${employeeCategoryName} AS base_name
  FROM category_nodes WHERE categoria_padre_id='1' AND origen_id<>'1'
@@ -359,10 +359,47 @@ export function employeeCategoryCatalogSQL(schema){
  SELECT farmacia_codigo AS code,origen_id AS "categoryId",name
  FROM category_labels ORDER BY code,name,"categoryId"`;
 }
-export function employeeCategorySQL(schema){
+// Con el maestro de artículos, resolver equivalencias explícitas de Farmatic
+// y variantes de relleno numérico inequívocas. Nunca inferir CN.
+export async function employeeCategorySQLForSchema(schema,conn){
+ if(!SCHEMA.test(schema))throw Error("Esquema SQL no permitido");
+ const {rows}=await conn.query({text:`SELECT table_name,column_name FROM information_schema.columns
+  WHERE table_schema=$1 AND table_name IN ('articulos','sinonimos')`,values:[schema],query_timeout:5000});
+ const has=(t,...names)=>names.every(n=>rows.some(r=>r.table_name===t&&r.column_name===n));
+ const articles=has("articulos","farmacia_codigo","origen_id");
+ return employeeCategorySQL(schema,{articles,synonyms:articles&&has("sinonimos","farmacia_codigo","articulo_id","codigo")});
+}
+export function employeeCategorySQL(schema,{articles=false,synonyms=false}={}){
  const lines=retailLines(schema,"$3","$1","$2",{includeDocument:true,includeSeller:true});
  const q='"'+schema+'"';
- return `WITH RECURSIVE ${employeeCategoryLabels(schema,"$3")}, category_tree AS (
+ const numericKey=id=>`CASE WHEN ${id} ~ '^[0-9]+$' THEN coalesce(nullif(ltrim(${id},'0'),''),'0') END`;
+ const keys=articles?`, article_master AS MATERIALIZED (
+  SELECT DISTINCT upper(btrim(farmacia_codigo)) AS farmacia_codigo,upper(btrim(origen_id)) AS article_id
+  FROM ${q}.articulos WHERE upper(btrim(farmacia_codigo))=ANY($3::text[])
+   AND nullif(btrim(origen_id),'') IS NOT NULL
+ ), article_alias_candidates AS (
+  SELECT farmacia_codigo,article_id AS ref,article_id,0 AS priority FROM article_master
+  ${synonyms?`UNION ALL
+  SELECT m.farmacia_codigo,upper(btrim(s.codigo)),m.article_id,1
+  FROM ${q}.sinonimos s JOIN article_master m
+   ON m.farmacia_codigo=upper(btrim(s.farmacia_codigo)) AND m.article_id=upper(btrim(s.articulo_id))
+  WHERE nullif(btrim(s.codigo),'') IS NOT NULL`:""}
+ ), article_alias_ranked AS (
+  SELECT *,min(priority) OVER(PARTITION BY farmacia_codigo,ref) AS best
+  FROM article_alias_candidates
+ ), article_keys AS MATERIALIZED (
+  SELECT farmacia_codigo,ref,CASE WHEN count(DISTINCT article_id)=1 THEN min(article_id) END AS article_id
+  FROM article_alias_ranked WHERE priority=best
+  GROUP BY farmacia_codigo,ref
+ ), numeric_keys AS MATERIALIZED (
+  SELECT farmacia_codigo,${numericKey("article_id")} AS ref,min(article_id) AS article_id
+  FROM article_master WHERE article_id ~ '^[0-9]+$'
+  GROUP BY farmacia_codigo,${numericKey("article_id")} HAVING count(DISTINCT article_id)=1
+ )`:"";
+ const articleJoin=(site,id)=>articles?`LEFT JOIN article_keys k ON k.farmacia_codigo=${site} AND k.ref=${id}
+  LEFT JOIN numeric_keys n ON n.farmacia_codigo=${site} AND n.ref=${numericKey(id)}`:"";
+ const articleKey=id=>articles?`CASE WHEN k.ref IS NOT NULL THEN coalesce(k.article_id,${id}) ELSE coalesce(n.article_id,${id}) END`:id;
+ return `WITH RECURSIVE ${employeeCategoryLabels(schema,"$3")}${keys}, category_tree AS (
   SELECT farmacia_codigo,origen_id AS descendant_id,origen_id AS category_id,name
   FROM category_labels
   UNION
@@ -370,14 +407,17 @@ export function employeeCategorySQL(schema){
   FROM category_tree t JOIN category_nodes p
    ON p.farmacia_codigo=t.farmacia_codigo AND p.categoria_padre_id=t.descendant_id
  ), mapped AS MATERIALIZED (
-  SELECT DISTINCT a.farmacia_codigo,btrim(a.articulo_id) AS articulo_id,t.category_id,t.name AS category
+  SELECT DISTINCT upper(btrim(a.farmacia_codigo)) AS farmacia_codigo,
+   ${articleKey('upper(btrim(a.articulo_id))')} AS articulo_id,t.category_id,t.name AS category
   FROM ${q}.articulos_categorias a JOIN category_tree t
-   ON t.farmacia_codigo=a.farmacia_codigo AND t.descendant_id=btrim(a.categoria_id)
-  WHERE a.farmacia_codigo=ANY($3::text[]) AND nullif(btrim(a.articulo_id),'') IS NOT NULL AND t.name IS NOT NULL AND $4::text IS NOT NULL
+   ON t.farmacia_codigo=upper(btrim(a.farmacia_codigo)) AND t.descendant_id=btrim(a.categoria_id)
+  ${articleJoin('upper(btrim(a.farmacia_codigo))','upper(btrim(a.articulo_id))')}
+  WHERE upper(btrim(a.farmacia_codigo))=ANY($3::text[]) AND nullif(btrim(a.articulo_id),'') IS NOT NULL AND t.name IS NOT NULL AND $4::text IS NOT NULL
  ), sales_lines AS MATERIALIZED (
-  SELECT farmacia_codigo,sistema_origen,documento_id,btrim(articulo_id) AS articulo_id,
-   to_char(fecha,'YYYY-MM-DD') AS day,vendedor_id::text AS "sellerId",venta,unidades
+  SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,${articleKey('upper(btrim(v.articulo_id))')} AS articulo_id,
+   to_char(v.fecha,'YYYY-MM-DD') AS day,v.vendedor_id::text AS "sellerId",v.venta,v.unidades
   FROM ${lines} v
+  ${articleJoin('v.farmacia_codigo','upper(btrim(v.articulo_id))')}
  ), documents AS (
   SELECT farmacia_codigo,sistema_origen,documento_id,day,"sellerId",
    'total' AS kind,NULL::text AS family,NULL::text AS "categoryId",
@@ -455,7 +495,7 @@ export function setupSalesOverview(app,pool,{requireTenant,employeeHistory,categ
     conn=await pool.connect();
     await conn.query("BEGIN READ ONLY");
     await conn.query("SET LOCAL statement_timeout='100s'");
-    ({rows}=await conn.query({text:category?employeeCategorySQL(s.schema):detail?employeePerformanceDetailSQL(s.schema):employeeMonthlySQL(s.schema),
+    ({rows}=await conn.query({text:category?await employeeCategorySQLForSchema(s.schema,conn):detail?employeePerformanceDetailSQL(s.schema):employeeMonthlySQL(s.schema),
      values:detail?[s.from,s.to,s.codes,s.tenant]:[s.from,s.to,s.codes],query_timeout:108000}));
     await conn.query("ROLLBACK");
     conn.release();conn=null;

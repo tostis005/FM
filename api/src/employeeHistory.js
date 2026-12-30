@@ -89,7 +89,7 @@ export function createEmployeeHistory(pool,{detailSQL,summarySQL,sourceScopes,no
     conn=await pool.connect();
     await conn.query("BEGIN READ ONLY");
     await conn.query("SET LOCAL statement_timeout='100s'");
-    const {rows}=await conn.query({text:detail?detailSQL(s.schema):summarySQL(s.schema),
+    const {rows}=await conn.query({text:detail?await detailSQL(s.schema,conn):summarySQL(s.schema),
      values:detail?[s.from,s.to,s.codes,s.tenant]:[s.from,s.to,s.codes],query_timeout:108000});
     await conn.query("ROLLBACK");
     return rows;

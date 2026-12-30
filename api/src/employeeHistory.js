@@ -56,7 +56,7 @@ export function employeeSnapshots(segments,codes,rows){
 export function employeeMonthlyRows(rows){
  const grouped=new Map();
  for(const {day,...row} of rows){
-  const key=JSON.stringify([row.code,row.sellerId,row.month,row.kind,row.family]);
+  const key=JSON.stringify([row.code,row.sellerId,row.month,row.kind,row.categoryId??null,row.family]);
   const old=grouped.get(key);
   if(!old){grouped.set(key,{...row});continue}
   old.tickets+=row.tickets;
@@ -64,7 +64,7 @@ export function employeeMonthlyRows(rows){
  }
  return [...grouped.values()];
 }
-export function createEmployeeHistory(pool,{detailSQL,summarySQL,sourceScopes,now=day,logger=console,tableName="fm_employee_months_v1"}){
+export function createEmployeeHistory(pool,{detailSQL,summarySQL,sourceScopes,now=day,logger=console,tableName="fm_employee_months_v1",refreshUnlinkedCategories=false}){
  if(!IDENT.test(tableName))throw Error("Tabla de histórico inválida");
  const table=schema=>{if(!IDENT.test(schema))throw Error("Esquema inválido");return `"${schema}"."${tableName}"`};
  const initialized=new Map(),inflight=new Map(),attempted=new Map();
@@ -121,7 +121,7 @@ export function createEmployeeHistory(pool,{detailSQL,summarySQL,sourceScopes,no
      CASE WHEN mon||'-01'>=$6 AND last_day<=$7::date THEN ${detail?"monthly":"monthly_totals"}
       ELSE ${detail?"payload":"totals"} END AS payload
     FROM ${table(s.schema)} WHERE tenant=$1 AND site=ANY($2::text[])
-    AND mon BETWEEN $3 AND $4 AND built>now()-CASE WHEN mon=$5 THEN interval '10 minutes' ELSE interval '72 hours' END`,
+    AND mon BETWEEN $3 AND $4 AND built>now()-CASE WHEN mon=$5${refreshUnlinkedCategories?` OR (jsonb_array_length(monthly_totals)>0 AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(monthly) AS r WHERE r->>'kind'='category'))`:''} THEN interval '10 minutes' ELSE interval '72 hours' END`,
     values:[s.tenant,s.codes,s.from.slice(0,7),s.to.slice(0,7),today.slice(0,7),s.from,s.to],query_timeout:8000}));
   }catch(e){logger.warn("EMPLOYEE_HISTORY_READ",e.code||e.name);return employeeMonthlyRows(await raw(s,detail))}
   const {output,missing}=employeeMissingPlan(segments,s.codes,cached);

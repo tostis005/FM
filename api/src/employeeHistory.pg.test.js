@@ -61,12 +61,12 @@ test("PostgreSQL: sólo categorías padre 1, descendientes deduplicados y totale
    CREATE TABLE ${schema}.categorias(farmacia_codigo text,origen_id text,categoria_padre_id text,nombre text);
    CREATE TABLE ${schema}.articulos_categorias(farmacia_codigo text,articulo_id text,categoria_id text);
    INSERT INTO ${schema}.categorias VALUES
-    ('A','1',NULL,'GENERAL'),('A','2','1','Dental'),('A','3','2','Cepillos'),
+    ('A','1',NULL,'GENERAL'),('A','2',' 1 ','Dental'),('A','3','2','Cepillos'),('A','12',' 3 ','Infantil dental'),
     ('A','4','2','Pasta'),('A','6','1','Sin ventas'),('A','7','1','Nutrición'),('A','10','1','Nutrición'),('A','11','1',''),
     ('A','8',NULL,'OTRAS'),('A','9','8','No incluida'),
     ('B','1',NULL,'GENERAL'),('B','2','1','Capilar'),('B','3','2','Champú');
    INSERT INTO ${schema}.articulos_categorias VALUES
-    ('A','p','3'),('A','p','3'),('A','p','4'),('A','q','2'),('A','unmapped','9'),('B','p','3');
+    ('A',' p ',' 12 '),('A','p','12'),('A','q','4'),('A','q','2'),('A','unmapped','9'),('B','p','3');
    INSERT INTO ${schema}.fm_ventas_analitica VALUES
     ('A','erp','1','2026-11-01','p',1,15,20,4,'12',18,0,0,20,2,'1'),
     ('A','erp','1','2026-11-01','q',2,8,10,3,'12',10,0,0,10,0,'2'),
@@ -74,7 +74,7 @@ test("PostgreSQL: sólo categorías padre 1, descendientes deduplicados y totale
     ('B','erp','1','2026-11-01','p',1,5,7,2,'12',NULL,0,0,7,0,'1');`);
   const scope={schema,tenant:"ampedia",codes:["A","B"],from:"2026-11-01",to:"2026-11-30"};
   const service=createEmployeeHistory(db,{detailSQL:employeeCategorySQL,summarySQL:employeeMonthlySQL,sourceScopes:async()=>[],
-   tableName:"fm_employee_categories_months_v3",now:()=>"2026-12-29"});
+   tableName:"fm_employee_categories_months_v4",refreshUnlinkedCategories:true,now:()=>"2026-12-29"});
   const catalog=await db.query(employeeCategoryCatalogSQL(schema),[scope.codes]);
   assert.deepEqual(catalog.rows.filter(r=>r.code==="A").map(r=>r.name).sort(),["CATEGORÍA 11","DENTAL","NUTRICIÓN (10)","NUTRICIÓN (7)","SIN VENTAS"].sort());
   assert.deepEqual(catalog.rows.filter(r=>r.code==="B").map(r=>r.name),["CAPILAR"]);
@@ -82,6 +82,8 @@ test("PostgreSQL: sólo categorías padre 1, descendientes deduplicados y totale
   const find=(code,kind,family)=>rows.find(r=>r.code===code&&r.kind===kind&&r.family===family);
   assert.equal(find("A","total",null).sales,33);
   assert.equal(find("A","category","DENTAL").sales,28);
+  assert.equal(find("A","category","DENTAL").categoryId,"2");
+  assert.equal(find("A","category","INFANTIL DENTAL"),undefined);
   assert.equal(find("A","category","DENTAL").tickets,1);
   assert.equal(find("A","category","CEPILLOS"),undefined);
   assert.equal(find("A","category","PASTA"),undefined);
@@ -91,7 +93,8 @@ test("PostgreSQL: sólo categorías padre 1, descendientes deduplicados y totale
   assert.equal(find("B","category","CAPILAR").sales,null);
   assert.equal(find("B","category","DENTAL"),undefined);
   await db.query(`DROP TABLE ${schema}.fm_ventas_analitica`);
-  assert.deepEqual(await service.read(scope,true),rows);
+  const sorted=rows=>[...rows].sort((a,b)=>JSON.stringify([a.code,a.sellerId,a.month,a.kind,a.categoryId]).localeCompare(JSON.stringify([b.code,b.sellerId,b.month,b.kind,b.categoryId])));
+  assert.deepEqual(sorted(await service.read(scope,true)),sorted(rows));
  }finally{
   await db.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
   await db.end();

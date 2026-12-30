@@ -66,11 +66,32 @@ const categorySiteKey=(site,name)=>JSON.stringify([String(site),name]);
 function catalogIndex(catalog,site){
  if(!Array.isArray(catalog))return null;
  const entries=catalog.filter(c=>site==null||String(c.pharmacyId)===String(site));
- return {names:[...new Set(entries.map(c=>c.name))],sites:new Set(entries.map(c=>categorySiteKey(c.pharmacyId,c.name)))};
+ return {names:[...new Set(entries.map(c=>c.name))],sites:new Set(entries.map(c=>categorySiteKey(c.pharmacyId,c.name))),entries,
+  ids:new Map(entries.map(c=>[categorySiteKey(c.pharmacyId,String(c.categoryId)),c.name]))};
+}
+function linkedCategoryRecords(records,kind,master){
+ return records.filter(r=>r.kind===kind).flatMap(r=>{
+  if(!master)return [r];
+  // El nombre del maestro puede cambiar entre el cierre y la consulta.
+  const name=r.categoryId!=null?master.ids.get(categorySiteKey(r.pharmacyId,String(r.categoryId))):
+   master.sites.has(categorySiteKey(r.pharmacyId,r.family))?r.family:undefined;
+  return name==null?[]:[{...r,family:name}];
+ });
+}
+function unlinkedSites(records,linked,master){
+ if(!master)return new Set();
+ const sites=new Set(master.entries.map(c=>String(c.pharmacyId)));
+ const matched=new Set(linked.map(r=>String(r.pharmacyId)));
+ return new Set(records.filter(r=>r.kind==="total"&&r.tickets>0&&sites.has(String(r.pharmacyId))&&!matched.has(String(r.pharmacyId))).map(r=>String(r.pharmacyId)));
+}
+export function categoryLinkWarning(records,catalog){
+ const master=catalogIndex(catalog);
+ return unlinkedSites(records,linkedCategoryRecords(records,"category",master),master).size>0;
 }
 export function categoryMatrix(records,kind="family",catalog){
  const master=kind==="category"?catalogIndex(catalog):null;
- const categoryRecords=records.filter(r=>r.kind===kind&&(!master||master.sites.has(categorySiteKey(r.pharmacyId,r.family))));
+ const categoryRecords=linkedCategoryRecords(records,kind,master);
+ const unlinked=unlinkedSites(records,categoryRecords,master);
  const families=(master?master.names:[...new Set(categoryRecords.map(r=>r.family))])
   .sort((a,b)=>a==="Sin clasificar"?1:b==="Sin clasificar"?-1:a.localeCompare(b,"es"));
  const entries=groupRecords(categoryRecords,r=>JSON.stringify([employeeKey(r),r.family]));
@@ -79,7 +100,7 @@ export function categoryMatrix(records,kind="family",catalog){
  // Sólo un cero cuando la categoría existe en esa farmacia y no hay ventas
  // vinculadas. Una categoría ausente del maestro local sigue siendo desconocida.
  if(master)for(const row of rows)for(const name of families){
-  if(master.sites.has(categorySiteKey(row.pharmacyId,name)))row.categories[name]=metrics(0,0,0);
+  if(!unlinked.has(String(row.pharmacyId))&&master.sites.has(categorySiteKey(row.pharmacyId,name)))row.categories[name]=metrics(0,0,0);
  }
  for(const r of entries){const row=keyed.get(employeeKey(r));if(row)row.categories[r.family]=r;}
  return {families,rows};
@@ -147,15 +168,18 @@ export function categoryComparison(current,previous,{key,kind="category",catalog
  const master=kind==="category"?catalogIndex(catalog,pharmacy):null;
  const priorMaster=kind==="category"?catalogIndex(priorCatalog,pharmacy):null;
  const totals=(records,lookup)=>{
-  const categories=records.filter(r=>r.kind===kind&&(!key||employeeKey(r)===key)&&
-   (!lookup||lookup.sites.has(categorySiteKey(r.pharmacyId,r.family))));
-  return new Map(groupRecords(categories,r=>r.family).map(r=>[r.family,r]));
+  const linked=linkedCategoryRecords(records,kind,lookup);
+  const categories=linked.filter(r=>!key||employeeKey(r)===key);
+  const missing=unlinkedSites(records,linked,lookup);
+  return {values:new Map(groupRecords(categories,r=>r.family).map(r=>[r.family,r])),
+   unknown:name=>lookup?.entries.some(c=>c.name===name&&missing.has(String(c.pharmacyId)))};
+
  };
  const a=totals(current,master),b=totals(previous,priorMaster);
- const names=master?master.names:[...new Set([...a.keys(),...b.keys()])];
+ const names=master?master.names:[...new Set([...a.values.keys(),...b.values.keys()])];
  return names.sort((x,y)=>x.localeCompare(y,"es")).map(name=>{
-  const now=a.get(name)??(master?.names.includes(name)?metrics(0,0,0):null);
-  const prior=priorReady?(b.get(name)??(priorMaster?.names.includes(name)?metrics(0,0,0):null)):null;
+  const now=a.unknown(name)?null:a.values.get(name)??(master?.names.includes(name)?metrics(0,0,0):null);
+  const prior=priorReady&&!b.unknown(name)?(b.values.get(name)??(priorMaster?.names.includes(name)?metrics(0,0,0):null)):null;
   return {name,sales:now?.sales??null,priorSales:prior?.sales??null,
    variation:difference(now?.sales,prior?.sales),growth:growth(now?.sales,prior?.sales),
    tickets:now?.tickets??null,priorTickets:prior?.tickets??null,

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {performanceRows,summary,employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,difference,growth,compareEmployees,comparisonSummary,orderCategories,selectCategories,categoryComparison} from "./employeePerformance.js";
+import {performanceRows,summary,employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,difference,growth,compareEmployees,comparisonSummary,orderCategories,selectCategories,categoryComparison,categoryLinkWarning} from "./employeePerformance.js";
 
 test("Peso por farmacia, códigos repetidos y medias ponderadas",()=>{
  const rows=performanceRows([
@@ -147,4 +147,16 @@ test("El maestro aporta todas las columnas, incluso sin ventas, y distingue cero
 test("Un filtro de columnas obsoleto no oculta el catálogo de otra farmacia",()=>{
  assert.deepEqual(selectCategories(["CAPILAR","DENTAL"],["ANTIGUA"]),["CAPILAR","DENTAL"]);
  assert.deepEqual(selectCategories(["CAPILAR","DENTAL"],["DENTAL"]),["DENTAL"]);
+});
+
+ test("Las ventas se cruzan por ID principal aun si cambia el nombre y los cruces vacíos no son cero",()=>{
+ const base={pharmacyId:1,sellerId:"7",sales:80,tickets:4,units:4};
+ const catalog=[{pharmacyId:1,categoryId:"2",name:"DENTAL"},{pharmacyId:1,categoryId:"3",name:"CAPILAR"}];
+ const totals=[{...base,kind:"total"}],linked=[...totals,{...base,kind:"category",categoryId:"2",family:"NOMBRE ANTIGUO"}];
+ assert.equal(categoryMatrix(linked,"category",catalog).rows[0].categories.DENTAL.sales,80);
+ assert.equal(categoryComparison(linked,totals,{catalog,priorCatalog:catalog}).find(r=>r.name==="DENTAL").priorSales,null);
+ assert.equal(categoryLinkWarning(linked,catalog),false);
+ assert.equal(categoryLinkWarning(totals,catalog),true);
+ assert.equal(categoryMatrix(totals,"category",catalog).rows[0].categories.DENTAL,undefined);
+ assert.equal(categoryComparison(totals,[],{catalog,priorCatalog:catalog}).find(r=>r.name==="DENTAL").sales,null);
 });

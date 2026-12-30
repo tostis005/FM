@@ -341,10 +341,13 @@ export function employeeMonthlySQL(schema){
 const employeeCategoryName="upper(coalesce(nullif(btrim(nombre),''),'CATEGORÍA '||origen_id))";
 // Si dos ID distintos de una misma farmacia comparten nombre, no ocultar uno
 // al agrupar columnas. Los nombres únicos mantienen el formato habitual.
-const employeeCategoryLabels=(schema,sites)=>`principal AS (
- SELECT farmacia_codigo,origen_id,${employeeCategoryName} AS base_name
+const employeeCategoryLabels=(schema,sites)=>`category_nodes AS MATERIALIZED (
+ SELECT DISTINCT farmacia_codigo,btrim(origen_id) AS origen_id,btrim(categoria_padre_id) AS categoria_padre_id,nombre
  FROM "${schema}".categorias
- WHERE farmacia_codigo=ANY(${sites}::text[]) AND categoria_padre_id='1'
+ WHERE farmacia_codigo=ANY(${sites}::text[]) AND nullif(btrim(origen_id),'') IS NOT NULL
+), principal AS (
+ SELECT DISTINCT farmacia_codigo,origen_id,${employeeCategoryName} AS base_name
+ FROM category_nodes WHERE categoria_padre_id='1' AND origen_id<>'1'
 ), category_labels AS (
  SELECT farmacia_codigo,origen_id,CASE WHEN count(*) OVER(PARTITION BY farmacia_codigo,base_name)>1
   THEN base_name||' ('||origen_id||')' ELSE base_name END AS name
@@ -364,36 +367,36 @@ export function employeeCategorySQL(schema){
   FROM category_labels
   UNION
   SELECT t.farmacia_codigo,p.origen_id,t.category_id,t.name
-  FROM category_tree t JOIN ${q}.categorias p
+  FROM category_tree t JOIN category_nodes p
    ON p.farmacia_codigo=t.farmacia_codigo AND p.categoria_padre_id=t.descendant_id
  ), mapped AS MATERIALIZED (
-  SELECT DISTINCT a.farmacia_codigo,a.articulo_id,t.name AS category
+  SELECT DISTINCT a.farmacia_codigo,btrim(a.articulo_id) AS articulo_id,t.category_id,t.name AS category
   FROM ${q}.articulos_categorias a JOIN category_tree t
-   ON t.farmacia_codigo=a.farmacia_codigo AND t.descendant_id=a.categoria_id
-  WHERE a.farmacia_codigo=ANY($3::text[]) AND t.name IS NOT NULL AND $4::text IS NOT NULL
+   ON t.farmacia_codigo=a.farmacia_codigo AND t.descendant_id=btrim(a.categoria_id)
+  WHERE a.farmacia_codigo=ANY($3::text[]) AND nullif(btrim(a.articulo_id),'') IS NOT NULL AND t.name IS NOT NULL AND $4::text IS NOT NULL
  ), sales_lines AS MATERIALIZED (
-  SELECT farmacia_codigo,sistema_origen,documento_id,articulo_id,
+  SELECT farmacia_codigo,sistema_origen,documento_id,btrim(articulo_id) AS articulo_id,
    to_char(fecha,'YYYY-MM-DD') AS day,vendedor_id::text AS "sellerId",venta,unidades
   FROM ${lines} v
  ), documents AS (
   SELECT farmacia_codigo,sistema_origen,documento_id,day,"sellerId",
-   'total' AS kind,NULL::text AS family,
+   'total' AS kind,NULL::text AS family,NULL::text AS "categoryId",
    CASE WHEN count(venta)=count(*) THEN sum(venta) END AS sales,
    CASE WHEN count(unidades)=count(*) THEN sum(unidades) END AS units
   FROM sales_lines GROUP BY farmacia_codigo,sistema_origen,documento_id,day,"sellerId"
   UNION ALL
   SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,v.day,v."sellerId",
-   'category' AS kind,m.category AS family,
+   'category' AS kind,m.category AS family,m.category_id AS "categoryId",
    CASE WHEN count(v.venta)=count(*) THEN sum(v.venta) END AS sales,
    CASE WHEN count(v.unidades)=count(*) THEN sum(v.unidades) END AS units
   FROM sales_lines v JOIN mapped m USING (farmacia_codigo,articulo_id)
-  GROUP BY v.farmacia_codigo,v.sistema_origen,v.documento_id,v.day,v."sellerId",m.category
+  GROUP BY v.farmacia_codigo,v.sistema_origen,v.documento_id,v.day,v."sellerId",m.category_id,m.category
  )
- SELECT farmacia_codigo AS code,"sellerId",left(day,7) AS month,day,kind,family,
+ SELECT farmacia_codigo AS code,"sellerId",left(day,7) AS month,day,kind,family,"categoryId",
   count(*)::int AS tickets,
   CASE WHEN count(sales)=count(*) THEN sum(sales)::float8 END AS sales,
   CASE WHEN count(units)=count(*) THEN sum(units)::float8 END AS units
- FROM documents GROUP BY farmacia_codigo,"sellerId",day,kind,family`;
+ FROM documents GROUP BY farmacia_codigo,"sellerId",day,kind,family,"categoryId"`;
 }
 
 export function setupSalesOverview(app,pool,{requireTenant,employeeHistory,categoryHistory}){

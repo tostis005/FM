@@ -7,7 +7,7 @@ import {useSalesOverviewData} from "./SalesOverview.jsx";
 import {KpiValue} from "./LoadingState.jsx";
 import ListTable from "./ListTable.jsx";
 import {euro,decimal,integer,percentage} from "./localeES.js";
-import {employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,difference,summary,growth,compareEmployees,comparisonSummary,selectCategories,categoryComparison} from "./employeePerformance.js";
+import {employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,difference,summary,growth,compareEmployees,comparisonSummary,selectCategories,categoryComparison,categoryLinkWarning} from "./employeePerformance.js";
 import {BarChart,Bar,XAxis,YAxis,Tooltip,Legend,CartesianGrid,ResponsiveContainer} from "recharts";
 import {ReportExport} from "./ReportExport.jsx";
 import {Users,TrendingUp,Layers3,UserRound,Table2} from "lucide-react";
@@ -77,6 +77,7 @@ function CategoryComparison({current,prior,employee,kind="category",selection,ti
   <SalesCardHeading icon={Layers3} title={title}/>
   {!ready(current)?<QueryStatus result={current} label="Consultando categorías…"/>:<>
    {!ready(prior)&&<QueryStatus result={prior} label="Consultando categorías del año anterior…"/>}
+   {kind==="category"&&(categoryLinkWarning(actual,catalog)||categoryLinkWarning(historical,priorCatalog))&&<p role="status" className="fm-inline-status">Hay ventas sin ninguna asignación a categorías principales en alguna farmacia o período. Comprueba la sincronización de artículos y categorías.</p>}
    <ListTable rows={filtered} columns={[
     {key:"name",label:kind==="category"?"Categoría":"Familia",value:r=>r.name},
     metric("priorSales","PVP año anterior",euro),metric("sales","PVP actual",euro),
@@ -156,6 +157,7 @@ function CategoryMatrix({records,catalog,selection,setSelection,onlyCurrent,curr
  })];
  if(!families.length)return <p className="fm-so-status">No hay categorías con padre 1 importadas para las farmacias seleccionadas.</p>;
  return <>
+  {categoryLinkWarning(records,catalog)&&<p role="status" className="fm-inline-status">Hay ventas, pero no se ha encontrado ninguna asignación a categorías principales en alguna farmacia. Revisa la importación de ArticuCat.</p>}
   <div className="fm-employee-matrix-controls">
    <CategoryPicker options={families} selection={selection} setSelection={setSelection}/>
    <div className="fm-employee-rank-legend" aria-label="Puestos por categoría">
@@ -165,7 +167,7 @@ function CategoryMatrix({records,catalog,selection,setSelection,onlyCurrent,curr
   <ListTable rows={cohort} columns={cols} rowKey={employeeKey}
    tableClass="fm-employee-category-matrix" defaultSort={{key:visible.length?"category:"+visible[0]:"name",direction:visible.length?"desc":"asc"}}
    label="Ventas por empleado y categoría" exportFileName="Ventas por empleado y categoría"/>
-  <small>0 €: sin ventas vinculadas; —: importe desconocido o categoría no disponible en la farmacia. Las columnas no deben sumarse.</small>
+  <small>0 €: sin ventas vinculadas; —: importe desconocido, categoría no disponible o falta de asignaciones en la farmacia. Las columnas no deben sumarse.</small>
  </>;
 }
 

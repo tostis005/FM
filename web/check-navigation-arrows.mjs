@@ -83,7 +83,7 @@ try{
  assert.equal(await purchase.getByRole("link",{name:"Preparador de pedidos",exact:true}).getAttribute("aria-current"),"page");
  await menu.getByRole("button",{name:"Facturación global",exact:true}).click();
  const sales=page.getByRole("navigation",{name:"Vistas de Facturación global"});
- assert.deepEqual(await sales.getByRole("link").allTextContents(),["Resumen de ventas","Tickets","Devoluciones y anulaciones","Sell out"]);
+ assert.deepEqual(await sales.getByRole("link").allTextContents(),["Resumen de ventas","Tickets","Devoluciones y anulaciones","Sell out","Rendimiento de empleados"]);
  await menu.getByRole("button",{name:"Análisis por laboratorio"}).click();
  await page.waitForURL("**/ventas-laboratorios");
  await page.getByRole("heading",{name:"Ventas · Análisis por laboratorio",exact:true}).first().waitFor({timeout:15000});

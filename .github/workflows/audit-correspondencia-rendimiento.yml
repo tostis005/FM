@@ -432,3 +432,23 @@ jobs:
           JS
           ssh -i ~/.ssh/id_fm -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" \
             'cd /opt/farmawao && docker compose exec -T db psql -X -P pager=off -v ON_ERROR_STOP=1 -U farmawao -d farmawao' < /tmp/fm-plan.sql
+
+      - uses: actions/checkout@v4
+        if: ${{ contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_INDEXED') }}
+      - name: Probar consulta por índices y verificar ventas por categoría
+        if: ${{ contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_INDEXED') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS' > /tmp/fm-indexed.sql
+          import {employeeCategorySQL} from './api/src/salesOverview.js';
+          console.log("BEGIN READ ONLY; SET LOCAL statement_timeout='45s'; SET LOCAL enable_nestloop=on; SET LOCAL enable_mergejoin=off; SET LOCAL jit=off;");
+          console.log("SELECT array_agg(DISTINCT upper(btrim(farmacia_codigo)))::text AS codes FROM ampedia.categorias WHERE btrim(entorno)='1' " + String.raw`\gset`);
+          console.log("PREPARE fm_category(text,text,text[],text) AS SELECT count(*) FILTER(WHERE kind='category') category_rows,count(DISTINCT family) FILTER(WHERE kind='category' AND code='ABA' AND sales>0) positive_groups FROM ("+employeeCategorySQL("ampedia",{articles:true,families:true})+") data;");
+          console.log(String.raw`\timing on`);
+          console.log("EXECUTE fm_category((current_date-1)::text,current_date::text,:'codes'::text[],'ampedia');");
+          console.log("EXECUTE fm_category((date_trunc('month',current_date)-interval '1 month')::date::text,(date_trunc('month',current_date)-interval '1 day')::date::text,ARRAY['ABA'],'ampedia');");
+          console.log("ROLLBACK;");
+          JS
+          ssh -i ~/.ssh/id_fm -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" \
+            'cd /opt/farmawao && docker compose exec -T db psql -X -P pager=off -v ON_ERROR_STOP=1 -U farmawao -d farmawao' < /tmp/fm-indexed.sql

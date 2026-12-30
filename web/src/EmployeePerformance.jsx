@@ -10,7 +10,7 @@ import {euro,decimal,integer,percentage} from "./localeES.js";
 import {employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,summary,growth,compareEmployees,categoryLinkWarning,scopedEmployeeRecords,employeeGroupOptions,filterEmployeeRecords,reportCategoryComparison,reportComparisonSummary,categoryMatrixSummary} from "./employeePerformance.js";
 import {BarChart,Bar,XAxis,YAxis,Tooltip,Legend,CartesianGrid,ResponsiveContainer} from "recharts";
 import {ReportExport} from "./ReportExport.jsx";
-import {Users,TrendingUp,Layers3} from "lucide-react";
+import {Users,TrendingUp,Layers3,Table2} from "lucide-react";
 import SalesCardHeading from "./SalesCardHeading.jsx";
 import {MultiSelectFilter} from "./MultiSelectFilter.jsx";
 import "./employeePerformance.css";
@@ -82,8 +82,8 @@ function Evolution({currentRecords,priorRecords,period}){
    </ResponsiveContainer>
   </section>;
 }
-function CategoryMatrix({records,catalog,kind,groups,keys,rankingKeys}){
- const {families,rows}=useMemo(()=>categoryMatrix(records,kind,catalog),[records,kind,catalog]);
+function CategoryMatrix({records,catalog,groups,keys,rankingKeys}){
+ const {families,rows}=useMemo(()=>categoryMatrix(records,"category",catalog),[records,catalog]);
  const visible=groups.filter(f=>families.includes(f));
  const cohort=filterEmployeeRecords(rows,keys);
  const ranks=useMemo(()=>categoryRanks(filterEmployeeRecords(rows,rankingKeys),families),[rows,rankingKeys,families]);
@@ -97,7 +97,7 @@ function CategoryMatrix({records,catalog,kind,groups,keys,rankingKeys}){
      aria-label={place?euro(value)+", "+place+"º puesto":undefined}>{euro(value)}</span>;
    },align:"center",searchable:false};
  })];
- if(!visible.length)return <p className="fm-so-status">No hay agrupaciones disponibles en este período.</p>;
+ if(!visible.length)return <p className="fm-so-status">No hay categorías disponibles en este período.</p>;
  return <>
   <div className="fm-employee-matrix-controls">
    <div className="fm-employee-rank-legend" aria-label="Puestos por categoría">
@@ -106,7 +106,7 @@ function CategoryMatrix({records,catalog,kind,groups,keys,rankingKeys}){
   </div>
   <ListTable paginationScroll="table" rows={cohort} columns={cols} rowKey={employeeKey}
    pageSizes={[10,25,50,100,0]} tableClass="fm-employee-category-matrix" defaultSort={{key:visible.length?"category:"+visible[0]:"name",direction:visible.length?"desc":"asc"}}
-   summaryRow={items=>categoryMatrixSummary(items,visible)} label={"Ventas por empleado y "+(kind==="category"?"categoría":"familia")} exportFileName="Ventas por empleado y agrupación"/>
+   summaryRow={items=>categoryMatrixSummary(items,visible)} label="Ventas por empleado y categoría" exportFileName="Ventas por empleado y categoría"/>
   <small>0 €: sin ventas vinculadas; —: importe desconocido, categoría no disponible o falta de asignaciones en la farmacia. Puestos calculados respecto a todos los empleados de la selección de farmacias.</small>
  </>;
 }
@@ -124,13 +124,13 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
   clientSlug,period,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime()
  });
  const previous=previousYear(period);
- const [matrixPeriod,setMatrixPeriod]=useState("current"),[onlyCurrent,setOnlyCurrent]=useState(false);
- const [kind,setKind]=useState("category"),[group,setGroup]=useState("");
- const [selectedEmployees,setSelectedEmployees]=useState([]),[tableView,setTableView]=useState("performance");
+ const [matrixPeriod,setMatrixPeriod]=useState("current"),[group,setGroup]=useState("");
+ const [selectedEmployees,setSelectedEmployees]=useState([]);
+ const kind="category";
  const comparison=useSalesOverviewData("rendimiento-empleados-mensual",{
   clientSlug,period:previous,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime(),enabled:ready(result)
  });
- const resource=kind==="category"?"rendimiento-empleados-categorias":"rendimiento-empleados-detalle";
+ const resource="rendimiento-empleados-categorias";
  const detail=useSalesOverviewData(resource,{clientSlug,period,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime(),enabled:ready(result)});
  const priorDetail=useSalesOverviewData(resource,{clientSlug,period:previous,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime(),enabled:ready(result)&&["ready","error"].includes(detail.status)});
  const actual=recordsOf(detail),historical=recordsOf(priorDetail),catalog=detail.data?.categories,priorCatalog=priorDetail.data?.categories;
@@ -140,8 +140,7 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
  const priorRecords=useMemo(()=>scopedEmployeeRecords(recordsOf(priorSource),{kind,catalog:priorCatalog,group}),[priorSource.data,kind,priorCatalog,group]);
  const allCurrent=useMemo(()=>employeeTotals(currentRecords),[currentRecords]),allPrior=useMemo(()=>employeeTotals(priorRecords),[priorRecords]);
  const baseCurrent=useMemo(()=>employeeTotals(recordsOf(result)),[result.data]),basePrior=useMemo(()=>employeeTotals(recordsOf(comparison)),[comparison.data]);
- const activityKeys=new Set(allCurrent.filter(r=>r.tickets>0).map(employeeKey));
- const rankingKeys=[...new Set([...baseCurrent,...basePrior].map(employeeKey))].filter(key=>!onlyCurrent||activityKeys.has(key));
+ const rankingKeys=[...new Set([...baseCurrent,...basePrior].map(employeeKey))];
  const employeeOptions=[...new Map([...baseCurrent,...basePrior].map(r=>[employeeKey(r),{value:employeeKey(r),label:r.name+" · "+r.pharmacy}])).values()];
  const keys=rankingKeys.filter(key=>!selectedEmployees.length||selectedEmployees.includes(key));
  const rows=filterEmployeeRecords(allCurrent,keys),priorRows=filterEmployeeRecords(allPrior,keys);
@@ -179,9 +178,7 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
    <div className="fm-unified-filter" data-report-filter={selectedEmployees.length?"Empleados: "+employeeOptions.filter(x=>selectedEmployees.includes(x.value)).map(x=>x.label).join(", "):"Todos los empleados"}><span>Empleados</span>
     <MultiSelectFilter label="Empleados" options={employeeOptions} value={selectedEmployees} onChange={setSelectedEmployees} placeholder="Todos los empleados"/>
    </div>
-   <label className="fm-unified-filter"><span>Desglose</span><select value={kind} onChange={e=>{setKind(e.target.value);setGroup("");}}><option value="category">Categorías</option><option value="family">Familias</option></select></label>
-   <label className="fm-unified-filter" data-report-filter={group||"Todas las agrupaciones"}><span>{kind==="category"?"Categoría":"Familia"}</span><select value={group} onChange={e=>setGroup(e.target.value)}><option value="">Todas</option>{group&&!options.includes(group)&&<option value={group}>{group}</option>}{options.map(name=><option key={name} value={name}>{name}</option>)}</select></label>
-   <label className="fm-unified-filter"><span>Actividad</span><select value={onlyCurrent?"current":"all"} onChange={e=>setOnlyCurrent(e.target.value==="current")}><option value="all">Todos los empleados</option><option value="current">Con actividad actual</option></select></label>
+   <label className="fm-unified-filter" data-report-filter={group||"Todas las categorías"}><span>Categoría</span><select value={group} onChange={e=>setGroup(e.target.value)}><option value="">Todas</option>{group&&!options.includes(group)&&<option value={group}>{group}</option>}{options.map(name=><option key={name} value={name}>{name}</option>)}</select></label>
   </ReportFilterBar>
   {!period.valid?<p role="alert">{period.reason}</p>:!currentReady?<QueryStatus result={currentSource} label="Consultando ventas por empleado…"/>:<>
     <div className="fm-demo-kpis">{indicators.map(col=>
@@ -189,40 +186,36 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
       <KpiValue loading={false} label={col.label} value={col.render(totals)}/>
       {priorReady&&<small className="fm-kpi-caption">Ref. {col.render(priorTotals)} · {sign(growth(totals[col.key],priorTotals[col.key]),percentage)}</small>}
      </div>)}</div>
-    <small className="fm-employee-scope-note">{group?<>Los tickets incluyen operaciones con productos de {group}. El ticket medio utiliza únicamente el importe de esa agrupación.</>:<>Todas: los indicadores incluyen también ventas sin clasificación en las agrupaciones mostradas.</>}</small>
+    <small className="fm-employee-scope-note">{group?<>Los tickets incluyen operaciones con productos de {group}. El ticket medio utiliza únicamente el importe de esa agrupación.</>:<>Todas: los indicadores incluyen también ventas sin clasificación en las categorías mostradas.</>}</small>
     <section className="card fm-so-family">
-     <SalesCardHeading icon={Users} title="Rendimiento por empleado y farmacia"/>
-     <div className="fm-so-controls"><div className="fm-so-segment" role="group" aria-label="Vista del rendimiento">
-      <button type="button" aria-pressed={tableView==="performance"} className={tableView==="performance"?"is-active":""} onClick={()=>setTableView("performance")}>Ventas y ticket medio</button>
-      <button type="button" aria-pressed={tableView==="matrix"} className={tableView==="matrix"?"is-active":""} onClick={()=>setTableView("matrix")}>Ventas por {kind==="category"?"categoría":"familia"}</button>
-     </div></div>
-     {tableView==="performance"?<>
-      {totals.sales==null&&<p role="status" className="fm-inline-status">Faltan importes PVP o asignaciones. Los valores incompletos se muestran con un guion.</p>}
-      {!priorReady&&<QueryStatus result={priorSource} label="Consultando datos del año anterior…"/>}
-      <ListTable paginationScroll="table" rows={tableRows} columns={comparisonColumns()} rowKey={employeeKey} onRowClick={r=>setSelectedEmployees([employeeKey(r)])}
-       defaultSort={{key:"sales",direction:"desc"}} summaryRow={items=>reportComparisonSummary(items,allCurrent,allPrior,priorReady)} label="Ventas y ticket medio por empleado"
-       exportFileName="Rendimiento de empleados"/>
-     </>:<>
-      <div className="fm-so-segment fm-employee-period" role="group" aria-label="Período de la matriz">
-       <button type="button" aria-pressed={matrixPeriod==="current"} className={matrixPeriod==="current"?"is-active":""} onClick={()=>setMatrixPeriod("current")}>Período seleccionado</button>
-       <button type="button" aria-pressed={matrixPeriod==="previous"} className={matrixPeriod==="previous"?"is-active":""} onClick={()=>setMatrixPeriod("previous")}>Año anterior</button>
-      </div>
-      {!ready(matrixResult)?<QueryStatus result={matrixResult} label="Consultando agrupaciones…"/>:
-       <CategoryMatrix records={recordsOf(matrixResult)} catalog={matrixResult.data?.categories} kind={kind} groups={groups} keys={keys} rankingKeys={rankingKeys}/>}
-     </>}
+     <SalesCardHeading icon={Table2} title="Ventas por empleado y categoría"/>
+     <div className="fm-so-segment fm-employee-period" role="group" aria-label="Período de la matriz">
+      <button type="button" aria-pressed={matrixPeriod==="current"} className={matrixPeriod==="current"?"is-active":""} onClick={()=>setMatrixPeriod("current")}>Período seleccionado</button>
+      <button type="button" aria-pressed={matrixPeriod==="previous"} className={matrixPeriod==="previous"?"is-active":""} onClick={()=>setMatrixPeriod("previous")}>Año anterior</button>
+     </div>
+     {!ready(matrixResult)?<QueryStatus result={matrixResult} label="Consultando categorías…"/>:
+      <CategoryMatrix records={recordsOf(matrixResult)} catalog={matrixResult.data?.categories} groups={groups} keys={keys} rankingKeys={rankingKeys}/>}
     </section>
     <section className="card fm-so-family">
-     <SalesCardHeading icon={Layers3} title={"Crecimiento por "+(kind==="category"?"categoría":"familia")}/>
+     <SalesCardHeading icon={Users} title="Rendimiento por empleado y farmacia"/>
+     {totals.sales==null&&<p role="status" className="fm-inline-status">Faltan importes PVP o asignaciones. Los valores incompletos se muestran con un guion.</p>}
+     {!priorReady&&<QueryStatus result={priorSource} label="Consultando datos del año anterior…"/>}
+     <ListTable paginationScroll="table" rows={tableRows} columns={comparisonColumns()} rowKey={employeeKey} onRowClick={r=>setSelectedEmployees([employeeKey(r)])}
+      defaultSort={{key:"sales",direction:"desc"}} summaryRow={items=>reportComparisonSummary(items,allCurrent,allPrior,priorReady)} label="Ventas y ticket medio por empleado"
+      exportFileName="Rendimiento de empleados"/>
+    </section>
+    <section className="card fm-so-family">
+     <SalesCardHeading icon={Layers3} title="Crecimiento por categoría"/>
      {!ready(detail)?<QueryStatus result={detail} label="Consultando agrupaciones…"/>:<>
       {!ready(priorDetail)&&<QueryStatus result={priorDetail} label="Consultando año anterior…"/>}
-      {kind==="category"&&(categoryLinkWarning(actual,catalog)||categoryLinkWarning(historical,priorCatalog))&&<p role="status" className="fm-inline-status">Faltan asignaciones de artículos en alguna farmacia o período.</p>}
+      {(categoryLinkWarning(actual,catalog)||categoryLinkWarning(historical,priorCatalog))&&<p role="status" className="fm-inline-status">Faltan asignaciones de artículos en alguna farmacia o período.</p>}
       <ListTable paginationScroll="table" rows={categoryRows} columns={[
-       {key:"name",label:kind==="category"?"Categoría":"Familia",value:r=>r.name},
+       {key:"name",label:"Categoría",value:r=>r.name},
        metric("priorSales","PVP año anterior",euro),metric("sales","PVP actual",euro),
        changeMetric("variation","Variación (€)",euro),changeMetric("growth","Crecimiento (%)",percentage),
        metric("priorTickets","Operaciones año anterior",integer),metric("tickets","Operaciones actuales",integer),
        metric("priorAverage","Ticket medio año anterior",euro),metric("average","Ticket medio actual",euro)
-      ]} rowKey={r=>r.name} defaultSort={{key:"sales",direction:"desc"}} label={"Crecimiento por "+(kind==="category"?"categoría":"familia")} exportFileName="Crecimiento por agrupación"/>
+      ]} rowKey={r=>r.name} defaultSort={{key:"sales",direction:"desc"}} label="Crecimiento por categoría" exportFileName="Crecimiento por categoría"/>
      </>}
     </section>
     <Evolution currentRecords={filterEmployeeRecords(currentRecords,keys)} priorRecords={filterEmployeeRecords(priorRecords,keys)} period={period}/>

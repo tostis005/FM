@@ -119,6 +119,7 @@ public static class PortableConfigTransfer
         UnusedAmpSource.Remove(current);
         SynonymJobs.EnsureForFarmatic(current);
         WarehouseSource.EnsureFromAvadia(current);
+        CategoryJobs.EnsureForFarmatic(current);
         foreach (var state in current.States)
         {
             // No reanudar sesiones activas de otro servidor ni repetir errores,

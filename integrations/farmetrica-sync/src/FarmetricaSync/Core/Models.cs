@@ -210,6 +210,16 @@ public static class CanonicalEntities
             ("grupo_iva_id", "text"), ("deducible_hacienda", "bool"),
             ("grupo_formulacion", "text"), ("empresa", "text"),
             ("informacion_especial", "text")),
+        E("categorias", "Maestro de categorías y jerarquía Farmatic",
+            ("categoria_padre_id", "text"), ("activa", "text"), ("nombre", "text"),
+            ("nombre_abreviado", "text"), ("entorno", "text"), ("tipo", "text"),
+            ("fecha", "text"), ("nivel", "text"), ("es_hoja", "text"),
+            ("valoracion", "text"), ("observa1", "text"), ("observa2", "text"), ("opciones", "text")),
+        E("articulos_categorias", "Asignaciones de artículos a categorías Farmatic",
+            ("articulo_id", "text"), ("categoria_id", "text"), ("linea_id", "text"),
+            ("valor", "text"), ("nivel_1", "text"), ("nivel_2", "text"), ("nivel_3", "text"),
+            ("nivel_4", "text"), ("nivel_5", "text"), ("nivel_6", "text"),
+            ("nivel_7", "text"), ("nivel_8", "text"), ("observa", "text"), ("opciones", "text")),
         // IDVENDEDOR es local a cada Farmatic; nombres repetidos son válidos.
         // El enlace se realiza por farmacia_codigo + origen_id, nunca por NOMBRE.
         E("vendedores", "Catálogo de vendedores Farmatic",

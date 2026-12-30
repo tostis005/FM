@@ -184,9 +184,15 @@ try
     if (!snapshot.Jobs.Any(j => j.PharmacyId == target.Id && j.EntityId == synonymId) ||
         snapshot.States.Any(s => s.JobId == targetJob.Id))
         throw new Exception("Se deben copiar sinónimos sin heredar estados de Avadía.");
+    var categoryIds = snapshot.Entities.Where(e => CategoryJobs.IsCategory(e.Name)).Select(e => e.Id).ToHashSet();
+    var categoryJobs = snapshot.Jobs.Where(j => categoryIds.Contains(j.EntityId)).ToList();
+    if (categoryIds.Count != 2 || categoryJobs.Count != 4 || categoryJobs.Any(j => j.Enabled || j.EveryMinutes != 1440))
+        throw new Exception("La actualización prepara ambas categorías desactivadas en origen y almacén.");
     int jobCount = snapshot.Jobs.Count(j => j.PharmacyId == target.Id);
     loadedWarehouse.Change(c => c.Jobs.Single(j => j.Id == targetJob.Id).EveryMinutes = 360);
     var restarted = new ConfigStore(warehousePath);
+    if (restarted.Read(c => c.Jobs.Count(j => categoryIds.Contains(j.EntityId))) != 4)
+        throw new Exception("Reinicio no debe duplicar categorías ni cambiar sus IDs.");
     if (restarted.Read(c => c.Pharmacies.Count(p => p.Code == "ALMACEN")) != 1 ||
         restarted.Read(c => c.Jobs.Count(j => j.PharmacyId == target.Id)) != jobCount ||
         restarted.Read(c => c.Jobs.Single(j => j.Id == targetJob.Id).EveryMinutes) != 360)

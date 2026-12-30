@@ -77,6 +77,8 @@ public static class WarehouseSource
         int added = 0;
         foreach (var original in config.Jobs.Where(j => j.PharmacyId == avadia.Id).ToList())
         {
+            // Las nuevas categorías del almacén se preparan desactivadas, con su propia validación.
+            if (config.Entities.Any(e => e.Id == original.EntityId && CategoryJobs.IsCategory(e.Name))) continue;
             if (config.Jobs.Any(j => j.PharmacyId == warehouse.Id && j.EntityId == original.EntityId))
                 continue;
             // La serialización conserva cualquier parámetro nuevo de SyncJob.

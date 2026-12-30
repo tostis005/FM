@@ -138,3 +138,31 @@ CREATE TABLE IF NOT EXISTS farmetrica.proveedores (
 -- PostgreSQL construye farmetrica.familias automáticamente al primer snapshot,
 -- sin aplicar cambios destructivos sobre las otras entidades.
 
+
+-- Categorías Farmatic v0.21: tipos sin confirmar se preservan como texto.
+CREATE TABLE IF NOT EXISTS farmetrica.categorias (
+  farmacia_codigo text NOT NULL,
+  farmacia text GENERATED ALWAYS AS (farmacia_codigo) STORED,
+  origen_id text NOT NULL,
+  categoria_padre_id text, activa text, nombre text, nombre_abreviado text,
+  entorno text, tipo text, fecha text, nivel text, es_hoja text,
+  valoracion text, observa1 text, observa2 text, opciones text,
+  sincronizado_en timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (farmacia_codigo, origen_id)
+);
+CREATE INDEX IF NOT EXISTS categorias_padre_idx ON farmetrica.categorias (farmacia_codigo, categoria_padre_id);
+
+CREATE TABLE IF NOT EXISTS farmetrica.articulos_categorias (
+  farmacia_codigo text NOT NULL,
+  farmacia text GENERATED ALWAYS AS (farmacia_codigo) STORED,
+  origen_id text NOT NULL,
+  articulo_id text, categoria_id text, linea_id text, valor text,
+  nivel_1 text, nivel_2 text, nivel_3 text, nivel_4 text,
+  nivel_5 text, nivel_6 text, nivel_7 text, nivel_8 text, observa text, opciones text,
+  sincronizado_en timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (farmacia_codigo, origen_id)
+);
+CREATE INDEX IF NOT EXISTS articulos_categorias_articulo_idx ON farmetrica.articulos_categorias (farmacia_codigo, articulo_id);
+CREATE INDEX IF NOT EXISTS articulos_categorias_categoria_idx ON farmetrica.articulos_categorias (farmacia_codigo, categoria_id);
+-- Sin FK rígida: las dos fotografías se publican en trabajos independientes.
+-- Relacionar por farmacia_codigo y articulo_id / categoria_id; validar huérfanos.

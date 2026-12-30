@@ -2,7 +2,7 @@
 const state = { config: null, page: 'dashboard', editing: null, bulkRunPending:false, runFilters: {pharmacyId:'', entityId:'', status:''}, runPage:0, runResults:null };
 const $ = sel => document.querySelector(sel);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
-const entityLabel = name => ({ventas_completas:'Ventas',recepciones_completas:'Compras',sinonimos:'Sinónimos / EAN'})[String(name||'').toLowerCase()] || String(name||'');
+const entityLabel = name => ({ventas_completas:'Ventas',recepciones_completas:'Compras',sinonimos:'Sinónimos / EAN',categorias:'Categorías',articulos_categorias:'Artículos / categorías'})[String(name||'').toLowerCase()] || String(name||'');
 const date = v => v ? new Date(v).toLocaleString('es-ES', {dateStyle:'short',timeStyle:'short'}) : '—';
 const status = v => `<span class="pill ${v==='ok'?'good':v==='error'?'bad':'wait'}">${esc(({ok:'Correcto',error:'Error',running:'Ejecutando',pending:'Pendiente'})[v] || v || 'Pendiente')}</span>`;
 // El panel web tiene su propia ruta de API; nunca espera a las conexiones
@@ -142,6 +142,8 @@ function jobs(){
  const farmaticPharmacies=cfg().pharmacies.filter(p=>p.systemType==='farmatic');
  const familiesEntity=cfg().entities.find(e=>e.name==='familias');
  const familyConfigured=familiesEntity?list.filter(j=>j.entityId===familiesEntity.id).length:0;
+ const categoryEntities=cfg().entities.filter(e=>['categorias','articulos_categorias'].includes(e.name));
+ const categoryConfigured=list.filter(j=>categoryEntities.some(e=>e.id===j.entityId)&&farmaticPharmacies.some(p=>p.id===j.pharmacyId)).length;
  const vendorsEntity=cfg().entities.find(e=>e.name==='vendedores');
  const vendorsConfigured=vendorsEntity?list.filter(j=>j.entityId===vendorsEntity.id && farmaticPharmacies.some(p=>p.id===j.pharmacyId)).length:0;
  const executable=list.filter(j=>j.enabled&&cfg().pharmacies.some(p=>p.id===j.pharmacyId&&p.enabled)).length;
@@ -151,6 +153,8 @@ function jobs(){
   const utilities=[];
   if(familiesEntity && farmaticPharmacies.length)
     utilities.push(`<button class="btn secondary mini" onclick="F.createFamilyJobs()">＋ Preparar familias (${familyConfigured}/${farmaticPharmacies.length})</button>`);
+  if(categoryEntities.length && farmaticPharmacies.length)
+    utilities.push(`<button class="btn secondary mini" onclick="F.createCategoryJobs()">＋ Preparar categorías (${categoryConfigured}/${categoryEntities.length*farmaticPharmacies.length})</button>`);
   if(vendorsEntity && farmaticPharmacies.length)
     utilities.push(`<button class="btn secondary mini" onclick="F.createVendorJobs()">＋ Preparar vendedores (${vendorsConfigured}/${farmaticPharmacies.length})</button>`);
   if(purchaseJobs.length)utilities.push(`
@@ -470,6 +474,10 @@ window.F={
  async createFamilyJobs(){
     if(!confirm('¿Crear consultas de familias en las farmacias Farmatic que todavía no las tengan? Se crean desactivadas, con carga completa diaria, sin modificar otras consultas.'))return;
     await attempt(async()=>{const r=await req('/jobs/familias/create-missing','POST');state.editing=null;await reload();toast(r.message);});
+ },
+ async createCategoryJobs(){
+    if(!confirm('¿Preparar categorías y asignaciones que falten? Se crean desactivadas con carga completa diaria. Comprueba cada consulta antes de activarla.'))return;
+    await attempt(async()=>{const r=await req('/jobs/categorias/create-missing','POST');state.editing=null;await reload();toast(r.message);});
  },
  async createVendorJobs(){
     if(!confirm('¿Preparar una fuente Vendedor por farmacia Farmatic? Se crean desactivadas con fotografía diaria y no se modifica ningún trabajo existente.'))return;

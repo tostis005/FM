@@ -43,7 +43,7 @@ foreach (var source in SqlTemplates.All)
         !source.Sql.Contains("{{TABLE:dbo.", StringComparison.Ordinal))
         throw new Exception($"Plantilla {source.Entity}: debe ser SELECT con macro SQL segura.");
 }
-foreach (var source in SqlTemplates.All.Where(t => t.Entity is "articulos" or "proveedores" or "familias" or "vendedores"))
+foreach (var source in SqlTemplates.All.Where(t => t.Entity is "articulos" or "proveedores" or "familias" or "vendedores" or "categorias" or "articulos_categorias"))
 {
     if (source.PreferredMode != "snapshot")
         throw new Exception($"{source.Entity}: debe proponer snapshot/reconciliación completa.");
@@ -145,9 +145,31 @@ foreach (var (source, alias) in new[] {
 if (SqlTemplates.IsLegacyOptional("articulos", "stock_actual") ||
     SqlTemplates.IsLegacyOptional("articulos", "stock_minimo"))
     throw new Exception("Las cantidades de existencias son obligatorias en los SELECT de artículos, no se deben importar como NULL por omisión.");
-if (SqlTemplates.All.Count != 9 || entities.Count != 9 ||
+if (SqlTemplates.All.Count != 11 || entities.Count != 11 ||
     !entities.ContainsKey("ventas_completas") || !entities.ContainsKey("recepciones_completas"))
-    throw new Exception("Nueve plantillas Farmatic: sinónimos, seis catálogos/movimientos y dos JOIN documentales.");
+    throw new Exception("Once plantillas Farmatic, incluidas las dos de categorías.");
+
+var category = SqlTemplates.All.Single(t => t.Entity == "categorias");
+var links = SqlTemplates.All.Single(t => t.Entity == "articulos_categorias");
+if (category.SuggestedEveryMinutes != 1440 || links.SuggestedEveryMinutes != 1440 ||
+    !category.FullSql.Contains("{{TABLE:dbo.Categoria}}") ||
+    !links.FullSql.Contains("{{TABLE:dbo.ArticuCat}}") ||
+    !links.FullSql.Contains("ac.IdArticuCat") || !links.FullSql.Contains("ac.IdCategoria") ||
+    !links.FullSql.Contains("ac.IdLinea") || !links.FullSql.Contains("LEN(k.articulo_id)") ||
+    category.FullSql.Contains("WHERE", StringComparison.OrdinalIgnoreCase) ||
+    links.FullSql.Contains("TOP", StringComparison.OrdinalIgnoreCase))
+    throw new Exception("Categorías: extraer las tablas completas y mantener todas las asignaciones.");
+var categoryConfig = new AppConfig();
+categoryConfig.Entities.RemoveAll(e => CategoryJobs.IsCategory(e.Name));
+categoryConfig.Pharmacies.Add(new Pharmacy { Code = "TEST" });
+categoryConfig.Pharmacies.Add(new Pharmacy { Code = "OTRO", SystemType = "otro" });
+if (CategoryJobs.EnsureForFarmatic(categoryConfig) != 2 ||
+    categoryConfig.Jobs.Any(j => j.Enabled || j.Mode != "snapshot" || j.EveryMinutes != 1440) ||
+    CategoryJobs.EnsureForFarmatic(categoryConfig) != 0)
+    throw new Exception("Preparación de categorías no idempotente o activada sin validar.");
+categoryConfig.Jobs[0].Sql = "SELECT personalizado";
+if (CategoryJobs.EnsureForFarmatic(categoryConfig) != 0 || categoryConfig.Jobs[0].Sql != "SELECT personalizado")
+    throw new Exception("La preparación no debe reemplazar consultas existentes.");
 
 var tickets = SqlTemplates.All.Single(t => t.Entity == "ventas_completas");
 var receipts = SqlTemplates.All.Single(t => t.Entity == "recepciones_completas");

@@ -123,14 +123,14 @@ app.UseAuthorization();
 
 // Liveness independiente de cualquier bloqueo PostgreSQL o del histórico.
 app.MapGet("/api/ping", () => Results.Ok(new {
-    ok = true, version = "0.20.0", atUtc = DateTimeOffset.UtcNow
+    ok = true, version = "0.21.0", atUtc = DateTimeOffset.UtcNow
 }));
 
 // El bootstrap solo se admite desde loopback, con una única contraseña admin.
 app.MapGet("/api/bootstrap-status", (ConfigStore store) => new
 {
     initialized = store.Read(c => c.AdminHash is not null),
-    version = "0.20.0"
+    version = "0.21.0"
 });
 app.MapPost("/api/bootstrap", (PasswordRequest r, HttpContext ctx, ConfigStore store) =>
 {
@@ -397,6 +397,7 @@ api.MapPost("/pharmacies", (PharmacyRequest r, ConfigStore store, Secrets secret
             throw new ArgumentException("Ya existe una farmacia con ese código.");
         c.Pharmacies.Add(p);
         SynonymJobs.EnsureForFarmatic(c);
+        CategoryJobs.EnsureForFarmatic(c);
     });
     return Results.Ok(new { p.Id });
 });
@@ -409,6 +410,7 @@ api.MapPut("/pharmacies/{id:guid}", (Guid id, PharmacyRequest r, ConfigStore sto
         if (existing.Code != r.Code) throw new ArgumentException("El código de farmacia es inmutable: para cambiarlo hay que migrar antes las filas de destino.");
         Apply(existing, r, secrets);
         SynonymJobs.EnsureForFarmatic(c);
+        CategoryJobs.EnsureForFarmatic(c);
     });
     return Results.Ok(new { ok = true });
 });
@@ -653,6 +655,15 @@ api.MapPost("/jobs/compras/retry-failed", (ConfigStore store, SyncWorker worker)
         if (worker.Enqueue(job.Id, full: needsFull)) queued++;
     }
     return Results.Ok(new { queued, message = $"{queued} ejecuciones fallidas añadidas a la cola. Si faltaba la carga inicial, se hará completa." });
+});
+
+// Reconciliación aditiva; permite preparar las consultas que falten sin activar su ejecución.
+api.MapPost("/jobs/categorias/create-missing", (ConfigStore store) =>
+{
+    int created = 0;
+    store.Change(c => created = CategoryJobs.EnsureForFarmatic(c));
+    return Results.Ok(new { created,
+        message = $"Creadas {created} consultas de categorías desactivadas. Comprueba primero las vistas previas y activa las fuentes válidas." });
 });
 
 // Alta segura de un origen de familias por farmacia Farmatic existente.

@@ -159,6 +159,57 @@ FROM {{TABLE:dbo.vProveedor}} AS p
     // LEFT JOIN mantiene familias sin correspondencia o superfamilia asignada.
     // Toda la clasificación es local a cada farmacia y se relaciona por
     // articulos.familia = familias.origen_id + farmacia_codigo.
+    // Conservar las categorías de origen, sin suponer el significado de Entorno,
+    // Tipo, Valor ni los ocho niveles. Los atributos de tipo no confirmado son texto.
+    private const string CategoriesSnapshot = """
+SELECT
+    NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(100), c.IdCategoria))), '') AS origen_id,
+    NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(100), c.IdCatPadre))), '') AS categoria_padre_id,
+    CONVERT(nvarchar(max), c.Activa) AS activa,
+    LTRIM(RTRIM(CONVERT(nvarchar(max), c.Descripcion))) AS nombre,
+    LTRIM(RTRIM(CONVERT(nvarchar(max), c.DescAbrev))) AS nombre_abreviado,
+    CONVERT(nvarchar(max), c.Entorno) AS entorno,
+    CONVERT(nvarchar(max), c.Tipo) AS tipo,
+    CONVERT(nvarchar(100), c.Fecha, 126) AS fecha,
+    CONVERT(nvarchar(max), c.Nivel) AS nivel,
+    CONVERT(nvarchar(max), c.EsHoja) AS es_hoja,
+    CONVERT(nvarchar(max), c.Valoracion) AS valoracion,
+    CONVERT(nvarchar(max), c.Observa1) AS observa1,
+    CONVERT(nvarchar(max), c.Observa2) AS observa2,
+    CONVERT(nvarchar(max), c.Opciones) AS opciones
+FROM {{TABLE:dbo.Categoria}} AS c
+""";
+
+    // Clave candidata (IdArticuCat, IdCategoria, IdLinea), codificada con longitudes
+    // para evitar colisiones de separadores. Si se repite, bloquear el snapshot.
+    private const string ArticleCategoriesSnapshot = """
+SELECT
+    CASE WHEN k.articulo_id IS NULL OR k.categoria_id IS NULL THEN NULL
+         ELSE CONCAT(LEN(k.articulo_id), ':', k.articulo_id,
+                     LEN(k.categoria_id), ':', k.categoria_id,
+                     CASE WHEN k.linea_id IS NULL THEN '-' ELSE CONCAT(LEN(k.linea_id), ':', k.linea_id) END) END AS origen_id,
+    k.articulo_id AS articulo_id,
+    k.categoria_id AS categoria_id,
+    k.linea_id AS linea_id,
+    CONVERT(nvarchar(max), ac.Valor) AS valor,
+    CONVERT(nvarchar(max), ac.Nivel1) AS nivel_1,
+    CONVERT(nvarchar(max), ac.Nivel2) AS nivel_2,
+    CONVERT(nvarchar(max), ac.Nivel3) AS nivel_3,
+    CONVERT(nvarchar(max), ac.Nivel4) AS nivel_4,
+    CONVERT(nvarchar(max), ac.Nivel5) AS nivel_5,
+    CONVERT(nvarchar(max), ac.Nivel6) AS nivel_6,
+    CONVERT(nvarchar(max), ac.Nivel7) AS nivel_7,
+    CONVERT(nvarchar(max), ac.Nivel8) AS nivel_8,
+    CONVERT(nvarchar(max), ac.Observa) AS observa,
+    CONVERT(nvarchar(max), ac.Opciones) AS opciones
+FROM {{TABLE:dbo.ArticuCat}} AS ac
+CROSS APPLY (VALUES (
+    NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(100), ac.IdArticuCat))), ''),
+    NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(100), ac.IdCategoria))), ''),
+    NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(100), ac.IdLinea))), '')
+)) AS k(articulo_id, categoria_id, linea_id)
+""";
+
     private const string FamiliesSnapshot = """
 SELECT
     CONVERT(varchar(100), f.IdFamilia) AS origen_id,
@@ -349,6 +400,12 @@ FROM {{TABLE:dbo.Vendedor}} AS v
         new("farmatic", "familias", "Farmatic · familias y superfamilias (Familia/FamiliaAux/SuperFamilia)",
             FamiliesSnapshot.TrimEnd(), FamiliesSnapshot.TrimEnd(), "snapshot",
             "Una única consulta completa diaria. Relación con articulos.familia mediante IdFamilia y farmacia_codigo. Permite familias sin superfamilia. Si un IdFamilia se duplica en una farmacia, se bloquea la importación para evitar asignaciones erróneas.", 180, 1440),
+        new("farmatic", "categorias", "Farmatic · maestro de categorías (Categoria)",
+            CategoriesSnapshot.TrimEnd(), CategoriesSnapshot.TrimEnd(), "snapshot",
+            "Catálogo completo diario, sin filtros de entorno ni nivel. Mantiene la jerarquía original.", 180, 1440),
+        new("farmatic", "articulos_categorias", "Farmatic · asignaciones de artículos a categorías (ArticuCat)",
+            ArticleCategoriesSnapshot.TrimEnd(), ArticleCategoriesSnapshot.TrimEnd(), "snapshot",
+            "Todas las asignaciones, sin seleccionar una sola categoría. Clave candidata artículo + categoría + línea; duplicados bloquean la publicación.", 180, 1440),
         new("farmatic", "sinonimos", "Farmatic · sinónimos y códigos de barras (Sinonimo)",
             SynonymsSnapshot.TrimEnd(), SynonymsSnapshot.TrimEnd(), "snapshot",
             "Todas las equivalencias de dbo.Sinonimo, sin límite TOP; fotografía semanal de cada farmacia y maestro común sin duplicados. No se presupone que IdArticu sea CN oficial ni que todo Sinonimo sea EAN-13.",

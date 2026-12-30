@@ -541,6 +541,16 @@ WHERE NOT EXISTS (
         await EnsureTableSchemaAsync(conn, dest, entity, target, ct);
         if (entity.Name == "sinonimos" && mode == "snapshot")
             await EnsureSynonymMasterAsync(conn, dest, target, ct);
+        if (entity.Name == "articulos_categorias")
+        {
+            await ExecuteOutsideTransactionAsync(conn,
+                $"CREATE INDEX IF NOT EXISTS articulos_categorias_articulo_idx ON {target} (farmacia_codigo, articulo_id)", ct);
+            await ExecuteOutsideTransactionAsync(conn,
+                $"CREATE INDEX IF NOT EXISTS articulos_categorias_categoria_idx ON {target} (farmacia_codigo, categoria_id)", ct);
+        }
+        if (entity.Name == "categorias")
+            await ExecuteOutsideTransactionAsync(conn,
+                $"CREATE INDEX IF NOT EXISTS categorias_padre_idx ON {target} (farmacia_codigo, categoria_padre_id)", ct);
         // Snapshot: leer Farmatic y llenar tablas temporales de esta conexión SIN
         // abrir la transacción de destino. Un lector de la web no queda afectado
         // durante la preparación de millones de filas. Las tablas temporales
@@ -676,6 +686,9 @@ WHERE NOT EXISTS (
                 throw new InvalidOperationException(
                     $"Familias: {totalRead - staged} filas comparten origen_id en esta farmacia. " +
                     "Revisa la unicidad de IdFamilia en Familia/FamiliaAux y la columna Empresa antes de importar.");
+            if (CategoryJobs.IsCategory(entity.Name) && staged != totalRead)
+                throw new InvalidOperationException(
+                    $"{entity.Name}: {totalRead - staged} filas comparten origen_id. Revisa la clave de origen antes de publicar.");
             if (staged == 0)
                 throw new InvalidOperationException("Carga completa vacía: se conserva el histórico existente. Revisar el SELECT.");
             long previous = await CountAsync(conn, tx,

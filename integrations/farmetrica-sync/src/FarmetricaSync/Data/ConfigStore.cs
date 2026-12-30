@@ -83,6 +83,7 @@ public sealed class ConfigStore
         }
 
         // Conservar los IDs, cursores y consultas de los flujos documentales vigentes.
+        bool categoryEntitiesAdded = CategoryJobs.EnsureEntities(_config);
         foreach (var canonical in CanonicalEntities.Create())
         {
             if (canonical.Name is "ventas" or "compras") continue;
@@ -100,7 +101,8 @@ public sealed class ConfigStore
         bool synonymJobsAdded = SynonymJobs.EnsureForFarmatic(_config) > 0;
         // Registrar Almacén con las fuentes vigentes de Avadía; no altera los demás orígenes.
         var warehouseSync = WarehouseSource.EnsureFromAvadia(_config);
-        if (retiredEntities || ampRemoved || synonymJobsAdded || warehouseSync.Changed)
+        bool categoryJobsAdded = CategoryJobs.EnsureForFarmatic(_config) > 0;
+        if (retiredEntities || ampRemoved || synonymJobsAdded || warehouseSync.Changed || categoryEntitiesAdded || categoryJobsAdded)
         {
             // Persistir la limpieza una única vez, sin guardar credenciales en logs.
             string tmp = _path + ".tmp";

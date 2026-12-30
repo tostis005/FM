@@ -1,4 +1,14 @@
-# Farmétrica Sync · versión técnica 0.20
+# Farmétrica Sync · versión técnica 0.21
+
+## Novedades v0.21 · Categorías Farmatic
+
+- Nuevas entidades `categorias` (dbo.Categoria) y `articulos_categorias` (dbo.ArticuCat), por farmacia, sin modificar artículos ni familias.
+- Al actualizar, se preparan las dos consultas completas diarias (lote 1000) para cada origen Farmatic, inicialmente **desactivadas**. También se preparan para nuevas farmacias y tras restaurar una configuración.
+- En Consultas SQL → Herramientas de mantenimiento → Preparar categorías se pueden añadir consultas faltantes sin duplicar ni sobrescribir las existentes.
+- Antes de activar, probar **Ver primeros 100** en cada origen, comprobar clave y conteos completos, y cargar primero categorías, después asignaciones. Almacén debe validarse por separado.
+- Se conservan todas las relaciones, jerarquía y atributos; no se presupone significado de Entorno, Tipo, Valor o Nivel1–8. La clave candidata de asignación es artículo + categoría + línea; el destino bloquea duplicados y snapshots vacíos o anómalamente reducidos.
+- Las tablas se crean automáticamente al sincronizar en el esquema PostgreSQL configurado; enlazar siempre por `farmacia_codigo`. No se modifican informes históricos todavía.
+
 
 Sincronizador configurable para el servidor Windows del cliente con Farmatic / SQL Server y conexiones a otras farmacias mediante Linked Servers. Procesa los cambios de ventas, compras, artículos (con existencias integradas), proveedores y entidades adicionales hacia **PostgreSQL**. Panel web local y servicio en segundo plano.
 

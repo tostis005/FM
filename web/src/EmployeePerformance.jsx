@@ -76,7 +76,7 @@ function CategoryComparison({current,prior,employee,kind="category",selection,ti
   <SalesCardHeading icon={Layers3} title={title}/>
   {!ready(current)?<QueryStatus result={current} label="Consultando categorías…"/>:<>
    {!ready(prior)&&<QueryStatus result={prior} label="Consultando categorías del año anterior…"/>}
-   {kind==="category"&&(categoryLinkWarning(actual,catalog)||categoryLinkWarning(historical,priorCatalog))&&<p role="status" className="fm-inline-status">Hay ventas sin ninguna asignación a categorías principales en alguna farmacia o período. Comprueba la sincronización de artículos y categorías.</p>}
+   {kind==="category"&&(categoryLinkWarning(actual,catalog)||categoryLinkWarning(historical,priorCatalog))&&<p role="status" className="fm-inline-status">Hay ventas sin ninguna asignación a categorías principales en alguna farmacia o período. Comprueba la sincronización de artículos, familias y categorías.</p>}
    <ListTable paginationScroll="table" rows={filtered} columns={[
     {key:"name",label:kind==="category"?"Categoría":"Familia",value:r=>r.name},
     metric("priorSales","PVP año anterior",euro),metric("sales","PVP actual",euro),
@@ -156,7 +156,7 @@ function CategoryMatrix({records,catalog,selection,setSelection,onlyCurrent,curr
  })];
  if(!families.length)return <p className="fm-so-status">No hay categorías comerciales activas de nivel 1 para las farmacias seleccionadas.</p>;
  return <>
-  {categoryLinkWarning(records,catalog)&&<p role="status" className="fm-inline-status">Hay ventas, pero no se ha encontrado ninguna asignación a categorías principales en alguna farmacia. Revisa la importación de ArticuCat.</p>}
+  {categoryLinkWarning(records,catalog)&&<p role="status" className="fm-inline-status">Hay ventas, pero no se ha encontrado ninguna asignación a categorías principales en alguna farmacia. Revisa la importación de categorías, ArticuCat y familias.</p>}
   <div className="fm-employee-matrix-controls">
    <CategoryPicker options={families} selection={selection} setSelection={setSelection}/>
    <div className="fm-employee-rank-legend" aria-label="Puestos por categoría">

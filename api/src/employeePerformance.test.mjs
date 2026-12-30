@@ -83,7 +83,7 @@ test("El ranking usa las categorías ERP del esquema autorizado, no el maestro d
  const sql=employeeCategorySQL("demo");
  assert.match(sql,/"demo"\.categorias/);
  assert.match(sql,/"demo"\.articulos_categorias/);
- assert.match(sql,/nivel=1 AND categoria_padre_id='0'/);
+ assert.match(sql,/n\.nivel IN \(1,2\)/);
  assert.match(sql,/btrim\(entorno\)='1'/);
  assert.match(sql,/lower\(btrim\(activa\)\) IN/);
  assert.match(sql,/p\.farmacia_codigo=t\.farmacia_codigo AND p\.categoria_padre_id=t\.descendant_id/);
@@ -103,6 +103,7 @@ test("La ruta de categorías usa el mismo control de acceso y el histórico inde
  let route,scope;
  const app={get(path,fn){if(path.endsWith("/rendimiento-empleados-categorias"))route=fn}};
  const pool={async query(q){
+  if(q.text.includes("information_schema.columns"))return {rows:[]};
   assert.deepEqual(q.values,[["ABA"]]);assert.match(q.text,/FROM category_labels/);
   return {rows:[{code:"ABA",categoryId:"7",name:"DENTAL"},{code:"ABA",categoryId:"9",name:"SIN VENTAS"}]};
  }};
@@ -125,8 +126,23 @@ test("El catálogo de categorías depende sólo del maestro autorizado, no de la
  const sql=employeeCategoryCatalogSQL("demo");
  assert.match(sql,/"demo"\.categorias/);
  assert.match(sql,/upper\(btrim\(farmacia_codigo\)\)=ANY\(\$1::text\[\]\)/);
- assert.match(sql,/FROM category_nodes WHERE nivel=1 AND categoria_padre_id='0'/);
- assert.match(sql,/PARTITION BY farmacia_codigo,base_name/);
+ assert.match(sql,/FROM category_nodes n JOIN report_groups/);
+ assert.match(sql,/SELECT DISTINCT farmacia_codigo,category_id AS origen_id,name FROM principal/);
  assert.doesNotMatch(sql,/articulos_categorias|fm_ventas|\$2/);
  assert.throws(()=>employeeCategoryCatalogSQL('no"valido'));
+});
+
+test("Las siete columnas del Excel usan grupos comerciales y el respaldo de familia no duplica ventas",()=>{
+ const sql=employeeCategorySQL("demo",{articles:true,families:true});
+ const catalog=employeeCategoryCatalogSQL("demo",{families:true});
+ for(const name of ["DERMOCOSMÉTICA","CAPILAR","CORPORAL","INFANTIL","ORTOPEDIA BOTIQUIN","DENTAL","COMPLEMENTOS ORALES"]){
+  assert.ok(sql.includes(name));assert.ok(catalog.includes(name));
+ }
+ assert.match(sql,/'BUCAL','excel:dental','DENTAL'/);
+ assert.match(sql,/'BOTIQUIN','excel:ortopedia-botiquin'/);
+ assert.match(sql,/'VITAMINAS Y COMPLEMENTOS','excel:complementos-orales'/);
+ assert.match(sql,/"demo"\.familias/);
+ assert.match(sql,/HAVING count\(DISTINCT f\.category_id\)=1/);
+ assert.match(sql,/FROM family_mapped f WHERE NOT EXISTS\(SELECT 1 FROM category_mapped/);
+ assert.doesNotMatch(sql,/btrim\(entorno\)='2'/);
 });

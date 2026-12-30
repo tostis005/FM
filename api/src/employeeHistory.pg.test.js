@@ -60,9 +60,11 @@ test("PostgreSQL: árbol comercial activo (entorno 1), categoría más profunda 
    CREATE TABLE ${schema}.fm_ventas_cabeceras(farmacia_codigo text,sistema_origen text,documento_id text,descuento_global_tipo text);
    CREATE TABLE ${schema}.categorias(farmacia_codigo text,origen_id text,categoria_padre_id text,nombre text,entorno text,activa text,nivel text);
    CREATE TABLE ${schema}.articulos_categorias(farmacia_codigo text,articulo_id text,categoria_id text,nivel_1 text,nivel_2 text,nivel_3 text,nivel_4 text,nivel_5 text,nivel_6 text,nivel_7 text,nivel_8 text);
-   CREATE TABLE ${schema}.articulos(farmacia_codigo text,origen_id text);
+   CREATE TABLE ${schema}.articulos(farmacia_codigo text,origen_id text,familia text);
+   CREATE TABLE ${schema}.familias(farmacia_codigo text,origen_id text,nombre text);
    CREATE TABLE ${schema}.sinonimos(farmacia_codigo text,articulo_id text,codigo text);
-   INSERT INTO ${schema}.articulos VALUES ('A','P'),('A','000027'),('A','9'),('A','0009'),('B','P');
+   INSERT INTO ${schema}.articulos VALUES ('A','P','F1'),('A','000027','F1'),('A','9','F2'),('A','0009',NULL),('B','P',NULL);
+   INSERT INTO ${schema}.familias VALUES ('A','F1','2022 HIGIENE CAPILAR'),('A','F2','2022 COMPLEMENTOS ORALES');
    INSERT INTO ${schema}.sinonimos VALUES ('A','P','ALIAS-P'),('B','P','ALIAS-P');
    INSERT INTO ${schema}.categorias VALUES
     ('A','1','0','GENERAL','2','1','1'),('A','2',' 0 ','Dental','1','1','1'),
@@ -85,16 +87,18 @@ test("PostgreSQL: árbol comercial activo (entorno 1), categoría más profunda 
   const scope={schema,tenant:"ampedia",codes:["A","B"],from:"2026-11-01",to:"2026-11-30"};
   const service=createEmployeeHistory(db,{detailSQL:employeeCategorySQLForSchema,summarySQL:employeeMonthlySQL,sourceScopes:async()=>[],
    tableName:"fm_employee_categories_months_v6",refreshUnlinkedCategories:true,now:()=>"2026-12-29"});
-  const catalog=await db.query(employeeCategoryCatalogSQL(schema),[scope.codes]);
-  assert.deepEqual(catalog.rows.filter(r=>r.code==="A").map(r=>r.name).sort(),["CATEGORÍA 11","DENTAL","NUTRICIÓN (10)","NUTRICIÓN (7)","SIN VENTAS"].sort());
+  const catalog=await db.query(employeeCategoryCatalogSQL(schema,{families:true}),[scope.codes]);
+  assert.deepEqual(catalog.rows.filter(r=>r.code==="A").map(r=>r.name).sort(),["CAPILAR","COMPLEMENTOS ORALES","DENTAL"].sort());
   assert.deepEqual(catalog.rows.filter(r=>r.code==="B").map(r=>r.name),["CAPILAR"]);
   const rows=await service.read(scope,true);
   const find=(code,kind,family)=>rows.find(r=>r.code===code&&r.kind===kind&&r.family===family);
   assert.equal(find("A","total",null).sales,33);
   assert.equal(find("A","category","DENTAL").sales,28);
-  assert.equal(find("A","category","DENTAL").categoryId,"2");
+  assert.equal(find("A","category","DENTAL").categoryId,"excel:dental");
   assert.equal(find("A","category","INFANTIL DENTAL"),undefined);
   assert.equal(find("A","category","DENTAL").tickets,1);
+  assert.equal(find("A","category","COMPLEMENTOS ORALES").sales,5);
+  assert.equal(find("A","category","CAPILAR"),undefined);
   assert.equal(find("A","category","CEPILLOS"),undefined);
   assert.equal(find("A","category","PASTA"),undefined);
   assert.equal(find("A","category","GENERAL"),undefined);

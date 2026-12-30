@@ -338,28 +338,114 @@ export function employeeMonthlySQL(schema){
 // cuando existan varias líneas o varias subcategorías de la misma categoría.
 // El catálogo no depende de las ventas ni de los cierres históricos. Se consulta
 // directamente al maestro para incluir incluso categorías sin artículos o ventas.
-const employeeCategoryName="upper(coalesce(nullif(btrim(nombre),''),'CATEGORÍA '||origen_id))";
-// Si dos ID distintos de una misma farmacia comparten nombre, no ocultar uno
-// al agrupar columnas. Los nombres únicos mantienen el formato habitual.
-const employeeCategoryLabels=(schema,sites)=>`category_nodes AS MATERIALIZED (
+// Clasificación de gestión del informe de empleados. Las categorías inferidas
+// (entorno 2) describen perfiles de clientes; no son asignaciones de artículos.
+// Los grupos se reconstruyen sólo con ramas comerciales/familias identificadas.
+// No se asignan grupos desconocidos por similitud ni se duplica una venta.
+const employeeReportGroups=[
+ [
+  "DERMOCOSMÉTICA",
+  "dermo",
+  [
+   "DERMOCOSMETICA",
+   "DERMO",
+   "COSMETICA",
+   "FACIAL",
+   "HOMBRES",
+   "OJOS Y PESTANAS",
+   "ACCESORIOS DE BELLEZA",
+   "ACCESORIOS BELLEZA"
+  ]
+ ],
+ [
+  "CAPILAR",
+  "capilar",
+  [
+   "CAPILAR",
+   "HIGIENE CAPILAR"
+  ]
+ ],
+ [
+  "CORPORAL",
+  "corporal",
+  [
+   "CORPORAL",
+   "HIGIENE CORPORAL"
+  ]
+ ],
+ [
+  "INFANTIL",
+  "infantil",
+  [
+   "INFANTIL",
+   "BEBE Y MAMA",
+   "ACCESORIOS DEL BEBE",
+   "ALIMENTACION BEBE",
+   "CUIDADO DE LA MADRE",
+   "CUIDADO DEL BEBE"
+  ]
+ ],
+ [
+  "ORTOPEDIA BOTIQUIN",
+  "ortopedia-botiquin",
+  [
+   "ORTOPEDIA BOTIQUIN",
+   "ORTOPEDIA",
+   "BOTIQUIN",
+   "ORTOPEDIA FCIA"
+  ]
+ ],
+ [
+  "DENTAL",
+  "dental",
+  [
+   "DENTAL",
+   "BUCAL",
+   "HIGIENE BUCAL"
+  ]
+ ],
+ [
+  "COMPLEMENTOS ORALES",
+  "complementos-orales",
+  [
+   "COMPLEMENTOS ORALES",
+   "VITAMINAS Y COMPLEMENTOS"
+  ]
+ ]
+];
+const reportGroupValues=employeeReportGroups.flatMap(([label,id,names])=>names.map(name=>`('${name}','excel:${id}','${label}')`)).join(",");
+const reportNameKey=column=>`regexp_replace(regexp_replace(translate(upper(btrim(${column})),'ÁÉÍÓÚÜÑ','AEIOUUN'),'^[0-9]+[. :\\-]+','','g'),'[^A-Z0-9]+',' ','g')`;
+const employeeCategoryLabels=(schema,sites,{families=false}={})=>`category_nodes AS MATERIALIZED (
  SELECT DISTINCT upper(btrim(farmacia_codigo)) AS farmacia_codigo,btrim(origen_id) AS origen_id,btrim(categoria_padre_id) AS categoria_padre_id,nombre,
   CASE WHEN btrim(nivel) ~ '^[0-9]+$' THEN btrim(nivel)::numeric END AS nivel
  FROM "${schema}".categorias
  WHERE upper(btrim(farmacia_codigo))=ANY(${sites}::text[]) AND nullif(btrim(origen_id),'') IS NOT NULL
   AND btrim(entorno)='1' AND lower(btrim(activa)) IN ('1','true','t')
-), principal AS (
- SELECT DISTINCT farmacia_codigo,origen_id,${employeeCategoryName} AS base_name
- FROM category_nodes WHERE nivel=1 AND categoria_padre_id='0'
-), category_labels AS (
- SELECT farmacia_codigo,origen_id,CASE WHEN count(*) OVER(PARTITION BY farmacia_codigo,base_name)>1
-  THEN base_name||' ('||origen_id||')' ELSE base_name END AS name
- FROM principal
-)`;
-export function employeeCategoryCatalogSQL(schema){
+), report_groups(alias,category_id,name) AS (VALUES ${reportGroupValues}),
+ principal AS (
+ SELECT DISTINCT n.farmacia_codigo,n.origen_id,g.category_id,g.name
+ FROM category_nodes n JOIN report_groups g ON btrim(${reportNameKey("n.nombre")})=g.alias
+ WHERE n.nivel IN (1,2)
+ )${families?`, family_groups AS MATERIALIZED (
+ SELECT DISTINCT upper(btrim(f.farmacia_codigo)) AS farmacia_codigo,btrim(f.origen_id) AS family_id,g.category_id,g.name
+ FROM "${schema}".familias f JOIN report_groups g ON btrim(${reportNameKey("f.nombre")})=g.alias
+ WHERE upper(btrim(f.farmacia_codigo))=ANY(${sites}::text[])
+ )`:""}, category_labels AS (
+ SELECT DISTINCT farmacia_codigo,category_id AS origen_id,name FROM principal
+ ${families?"UNION SELECT DISTINCT farmacia_codigo,category_id AS origen_id,name FROM family_groups":""}
+ )`;
+export function employeeCategoryCatalogSQL(schema,options={}){
  if(!SCHEMA.test(schema))throw Error("Esquema SQL no permitido");
- return `WITH ${employeeCategoryLabels(schema,"$1")}
+ return `WITH ${employeeCategoryLabels(schema,"$1",options)}
  SELECT farmacia_codigo AS code,origen_id AS "categoryId",name
  FROM category_labels ORDER BY code,name,"categoryId"`;
+}
+async function employeeCategoryFeatures(schema,conn){
+ const {rows}=await conn.query({text:`SELECT table_name,column_name FROM information_schema.columns
+ WHERE table_schema=$1 AND table_name IN ('articulos','familias')`,values:[schema],query_timeout:5000});
+ const has=(table,cols)=>cols.every(column=>rows.some(r=>r.table_name===table&&r.column_name===column));
+ const articles=has("articulos",["farmacia_codigo","origen_id"]);
+ return {articles,families:articles&&has("articulos",["familia"])&&has("familias",["farmacia_codigo","origen_id","nombre"])};
 }
 // Con el maestro de artículos, resolver equivalencias explícitas de Farmatic
 // y variantes de relleno numérico inequívocas. Nunca inferir CN.
@@ -369,12 +455,9 @@ export async function employeeCategorySQLForSchema(schema,conn){
  // importado. Evitar bucles anidados sobre maestros completos en este informe.
  await conn.query("SET LOCAL enable_nestloop = off");
  await conn.query("SET LOCAL jit = off");
- const {rows}=await conn.query({text:`SELECT column_name FROM information_schema.columns
-  WHERE table_schema=$1 AND table_name='articulos'`,values:[schema],query_timeout:5000});
- const articles=["farmacia_codigo","origen_id"].every(n=>rows.some(r=>r.column_name===n));
- return employeeCategorySQL(schema,{articles});
+ return employeeCategorySQL(schema,await employeeCategoryFeatures(schema,conn));
 }
-export function employeeCategorySQL(schema,{articles=false}={}){
+export function employeeCategorySQL(schema,{articles=false,families=false}={}){
  const lines=retailLines(schema,"$3","$1","$2",{includeDocument:true,includeSeller:true});
  const q='"'+schema+'"';
  const numericKey=id=>`CASE WHEN ${id} ~ '^[0-9]+$' THEN coalesce(nullif(ltrim(${id},'0'),''),'0') END`;
@@ -390,9 +473,9 @@ export function employeeCategorySQL(schema,{articles=false}={}){
  )`:"";
  const numericJoin=(site,ref)=>articles?`LEFT JOIN numeric_keys k ON k.farmacia_codigo=${site} AND k.ref=${numericKey(ref)}`:"";
  const reference=ref=>articles?`CASE WHEN k.ref IS NOT NULL THEN 'N:'||k.ref ELSE 'E:'||${ref} END`:`'E:'||${ref}`;
- return `WITH RECURSIVE ${employeeCategoryLabels(schema,"$3")}, category_tree AS (
-  SELECT farmacia_codigo,origen_id AS descendant_id,origen_id AS category_id,name
-  FROM category_labels
+ return `WITH RECURSIVE ${employeeCategoryLabels(schema,"$3",{families})}, category_tree AS (
+  SELECT farmacia_codigo,origen_id AS descendant_id,category_id,name
+  FROM principal
   UNION
   SELECT t.farmacia_codigo,p.origen_id,t.category_id,t.name
   FROM category_tree t JOIN category_nodes p
@@ -428,15 +511,29 @@ export function employeeCategorySQL(schema,{articles=false}={}){
   FROM sold_paths a JOIN category_nodes n ON n.farmacia_codigo=a.farmacia_codigo AND n.origen_id=a.leaf_id
   LEFT JOIN category_tree t ON t.farmacia_codigo=n.farmacia_codigo AND t.descendant_id=n.origen_id
   LEFT JOIN LATERAL (
-   SELECT min(c.origen_id) AS category_id,min(c.name) AS name FROM category_labels c
+   SELECT min(c.category_id) AS category_id,min(c.name) AS name FROM principal c
    WHERE t.category_id IS NULL AND c.farmacia_codigo=n.farmacia_codigo AND c.origen_id=ANY(a.path)
-   HAVING count(DISTINCT c.origen_id)=1
+   HAVING count(DISTINCT c.category_id)=1
   ) fallback ON true
- ), mapped AS MATERIALIZED (
+ ), category_mapped AS MATERIALIZED (
   SELECT DISTINCT ON (a.farmacia_codigo,a.articulo_id) a.farmacia_codigo,a.articulo_id,p.category_id,p.category
   FROM sold_assignments a JOIN resolved_paths p ON p.farmacia_codigo=a.farmacia_codigo AND p.leaf_id=a.leaf_id AND p.path=a.path
+  WHERE p.category_id IS NOT NULL
   ORDER BY a.farmacia_codigo,a.articulo_id,p.leaf_level DESC NULLS LAST,
    CASE WHEN p.leaf_id ~ '^[0-9]+$' THEN p.leaf_id::numeric END ASC NULLS LAST,p.leaf_id,p.category_id
+ )${families?`, family_candidates AS MATERIALIZED (
+  SELECT a.farmacia_codigo,${reference("a.ref")} AS articulo_id,f.category_id,f.name AS category
+  FROM (SELECT upper(btrim(farmacia_codigo)) AS farmacia_codigo,upper(btrim(origen_id)) AS ref,btrim(familia) AS family_id
+    FROM ${q}.articulos WHERE upper(btrim(farmacia_codigo))=ANY($3::text[])) a
+  JOIN family_groups f USING(farmacia_codigo,family_id)
+  ${numericJoin("a.farmacia_codigo","a.ref")}
+ ), family_mapped AS (
+  SELECT f.farmacia_codigo,f.articulo_id,min(f.category_id) AS category_id,min(f.category) AS category
+  FROM family_candidates f JOIN sold_refs USING(farmacia_codigo,articulo_id)
+  GROUP BY f.farmacia_codigo,f.articulo_id HAVING count(DISTINCT f.category_id)=1
+ )`:""}, mapped AS MATERIALIZED (
+  SELECT * FROM category_mapped
+  ${families?"UNION ALL SELECT f.* FROM family_mapped f WHERE NOT EXISTS(SELECT 1 FROM category_mapped c WHERE c.farmacia_codigo=f.farmacia_codigo AND c.articulo_id=f.articulo_id)":""}
  ), documents AS (
   SELECT farmacia_codigo,sistema_origen,documento_id,day,"sellerId",
    'total' AS kind,NULL::text AS family,NULL::text AS "categoryId",
@@ -502,7 +599,8 @@ export function setupSalesOverview(app,pool,{requireTenant,employeeHistory,categ
     .map(p=>[String(p.databaseCode||p.sourceCode).trim().toUpperCase(),p]));
    let categories;
    if(category){
-    const catalog=await pool.query({text:employeeCategoryCatalogSQL(s.schema),values:[s.codes],query_timeout:8000});
+    const features=await employeeCategoryFeatures(s.schema,pool);
+    const catalog=await pool.query({text:employeeCategoryCatalogSQL(s.schema,features),values:[s.codes],query_timeout:8000});
     categories=catalog.rows.flatMap(({code,...row})=>{
      const site=sites.get(String(code).trim().toUpperCase());
      return site?[{...row,pharmacyId:site.id}]:[];

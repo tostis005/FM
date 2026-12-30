@@ -393,3 +393,24 @@ jobs:
           FROM ampedia.familias WHERE upper(btrim(farmacia_codigo))='ABA';
           ROLLBACK;
           SQL
+
+      - name: Identificar jerarquía comercial y familias para el Excel
+        if: ${{ contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_GROUP_LABELS') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/id_fm -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" \
+            'cd /opt/farmawao && docker compose exec -T db psql -X -P pager=off -v ON_ERROR_STOP=1 -U farmawao -d farmawao' <<'SQL'
+          BEGIN READ ONLY;
+          SET LOCAL statement_timeout='30s';
+          SELECT 'CATEGORY' AS source,btrim(c.nivel) AS lvl,btrim(c.nombre) AS name,coalesce(btrim(p.nombre),'') AS parent
+          FROM ampedia.categorias c LEFT JOIN ampedia.categorias p
+            ON p.farmacia_codigo=c.farmacia_codigo AND p.origen_id=c.categoria_padre_id
+          WHERE upper(btrim(c.farmacia_codigo))='ABA' AND btrim(c.entorno)='1'
+            AND lower(btrim(c.activa)) IN ('1','t','true') AND btrim(c.nivel) IN ('1','2','3')
+          ORDER BY lvl,parent,name;
+          SELECT 'FAMILY' AS source,btrim(nombre) AS name,coalesce(btrim(superfamilia_nombre),'') AS parent
+          FROM ampedia.familias WHERE upper(btrim(farmacia_codigo))='ABA'
+          ORDER BY parent,name;
+          ROLLBACK;
+          SQL

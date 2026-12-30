@@ -113,14 +113,16 @@ export function categoryMatrix(records,kind="family",catalog){
  const keyed=new Map(rows.map(r=>[employeeKey(r),r]));
  // Sólo un cero cuando la categoría existe en esa farmacia y no hay ventas
  // vinculadas. Una categoría ausente del maestro local sigue siendo desconocida.
- if(master)for(const row of rows)for(const name of families){
-  if(!unlinked.has(String(row.pharmacyId))&&master.sites.has(categorySiteKey(row.pharmacyId,name)))row.categories[name]=metrics(0,0,0);
+ const linkedSites=new Set(categoryRecords.map(r=>String(r.pharmacyId)));
+ for(const row of rows)for(const name of families){
+  const site=String(row.pharmacyId);
+  if(master?!unlinked.has(site)&&master.sites.has(categorySiteKey(site,name)):linkedSites.has(site))row.categories[name]=metrics(0,0,0);
  }
  for(const r of entries){const row=keyed.get(employeeKey(r));if(row)row.categories[r.family]=r;}
  return {families,rows};
 }
 export function employeeEvolution(current,previous,period,key,metric="average"){
- const buckets=(records)=>new Map(groupRecords(records.filter(r=>r.kind==="total"&&employeeKey(r)===key),r=>r.month)
+ const buckets=(records)=>new Map(groupRecords(records.filter(r=>r.kind==="total"&&(!key||employeeKey(r)===key)),r=>r.month)
   .map(r=>[r.month,r]));
  const a=buckets(current),b=buckets(previous);
  return monthKeys(period).map(month=>{
@@ -214,4 +216,69 @@ export function comparisonSummary(rows){
   row[field+"Growth"]=growth(actual[field],historical[field]);
  }
  return row;
+}
+
+// Filtro único de categoría/familia: los tickets de una agrupación son los
+// documentos que contienen esa agrupación, nunca la suma de varias columnas.
+// Reutilizar los totales de origen cuando no hay filtro.
+export function scopedEmployeeRecords(records,{kind="category",catalog,group=""}={}){
+ const totals=groupRecords(records.filter(r=>r.kind==="total"),r=>JSON.stringify([employeeKey(r),r.month]));
+ if(!group)return totals;
+ const master=kind==="category"?catalogIndex(catalog):null;
+ const linked=linkedCategoryRecords(records,kind,master);
+ const unavailable=unlinkedSites(records,linked,master);
+ const linkedSites=new Set(linked.map(r=>String(r.pharmacyId)));
+ const key=r=>JSON.stringify([employeeKey(r),r.month]);
+ const selected=new Map(groupRecords(linked.filter(r=>r.family===group),key).map(r=>[key(r),r]));
+ return totals.map(r=>{
+  const found=selected.get(key(r)),site=String(r.pharmacyId);
+  const known=master?master.sites.has(categorySiteKey(site,group))&&!unavailable.has(site):linkedSites.has(site);
+  const value=found?metrics(found.sales,found.units,found.tickets):known?metrics(0,0,0):metrics(null,null,null);
+  return {...r,...value,kind:"total",family:null,categoryId:null};
+ });
+}
+export function employeeGroupOptions(records,kind,catalog){
+ const master=kind==="category"?catalogIndex(catalog):null;
+ const names=master?master.names:[...new Set(linkedCategoryRecords(records,kind,null).map(r=>r.family).filter(Boolean))];
+ return kind==="category"?orderCategories(names):names.sort((a,b)=>a.localeCompare(b,"es"));
+}
+export function filterEmployeeRecords(records,keys){
+ const selected=new Set(keys);
+ return records.filter(r=>selected.has(employeeKey(r)));
+}
+export function reportCategoryComparison(current,previous,{kind="category",catalog,priorCatalog,groups,keys,priorReady}){
+ const calc=(records,master,name)=>summary(employeeTotals(filterEmployeeRecords(scopedEmployeeRecords(records,{kind,catalog:master,group:name}),keys)));
+ const currentNames=new Set(employeeGroupOptions(current,kind,catalog)),priorNames=new Set(employeeGroupOptions(previous,kind,priorCatalog));
+ return groups.map(name=>{
+  const a=currentNames.has(name)?calc(current,catalog,name):{},b=priorReady&&priorNames.has(name)?calc(previous,priorCatalog,name):{};
+  return {name,sales:a.sales??null,priorSales:b.sales??null,variation:difference(a.sales,b.sales),growth:growth(a.sales,b.sales),
+   tickets:a.tickets??null,priorTickets:b.tickets??null,average:a.average??null,priorAverage:b.average??null};
+ });
+}
+export function reportComparisonSummary(rows,allCurrent,allPrior,priorReady){
+ const out=comparisonSummary(rows);
+ const sites=new Set(rows.map(r=>String(r.pharmacyId)));
+ const denominator=items=>summary(items.filter(r=>sites.has(String(r.pharmacyId)))).sales;
+ const share=(amount,base)=>Number.isFinite(amount)&&base>0?100*amount/base:null;
+ const setEmpty=(prior)=>{
+  if(rows.some(r=>prior?r.hasPrior:r.hasCurrent))return;
+  const suffix=prior?"Prior":"";
+  for(const field of ["sales","tickets","units"])out[field+suffix]=0;
+ };
+ setEmpty(false);if(priorReady)setEmpty(true);
+ for(const field of ["sales","tickets","average","units","unitsPerTicket"]){
+  out[field+"Change"]=difference(out[field],out[field+"Prior"]);
+  out[field+"Growth"]=growth(out[field],out[field+"Prior"]);
+ }
+ out.share=share(out.sales,denominator(allCurrent));
+ out.sharePrior=priorReady?share(out.salesPrior,denominator(allPrior)):null;
+ return out;
+}
+export function categoryMatrixSummary(rows,names){
+ const categories=Object.create(null);
+ for(const name of names){
+  const cells=rows.map(r=>r.categories[name]);
+  categories[name]={sales:cells.every(x=>Number.isFinite(x?.sales))?cells.reduce((sum,x)=>sum+x.sales,0):null};
+ }
+ return {name:"Total",pharmacy:"",sellerId:"",categories};
 }

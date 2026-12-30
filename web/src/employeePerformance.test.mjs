@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {performanceRows,summary,employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,difference,growth,compareEmployees,comparisonSummary,orderCategories,selectCategories,categoryComparison,categoryLinkWarning} from "./employeePerformance.js";
+import {performanceRows,summary,employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,difference,growth,compareEmployees,comparisonSummary,orderCategories,selectCategories,categoryComparison,categoryLinkWarning,scopedEmployeeRecords,filterEmployeeRecords,reportCategoryComparison,reportComparisonSummary,categoryMatrixSummary} from "./employeePerformance.js";
 
 test("Peso por farmacia, códigos repetidos y medias ponderadas",()=>{
  const rows=performanceRows([
@@ -172,4 +172,33 @@ test("Agrupa sólo variantes tipográficas equivalentes, manteniendo IDs locales
  assert.equal(categoryComparison(records,records,{catalog,priorCatalog:catalog})[0].sales,40);
  const ambiguous=[...catalog,{pharmacyId:1,categoryId:"410",name:"DERMOCOSMETICA"}];
  assert.equal(categoryMatrix(records,"category",ambiguous).families.length,2);
+});
+
+test("Filtro global de un grupo usa tickets reales y ratios ponderados, no suma tickets de categorías",()=>{
+ const row=(sellerId,kind,family,sales,tickets,categoryId)=>({pharmacyId:1,pharmacy:"Centro",sellerId,sellerName:sellerId,month:"2026-01",kind,family,sales,tickets,units:tickets,categoryId});
+ const records=[row("a","total",null,100,3),row("b","total",null,80,2),
+  row("a","category","DENTAL",60,2,"d"),row("a","category","CAPILAR",40,2,"c"),row("b","category","DENTAL",80,2,"d")];
+ const catalog=[{pharmacyId:1,categoryId:"d",name:"DENTAL"},{pharmacyId:1,categoryId:"c",name:"CAPILAR"}];
+ const all=employeeTotals(scopedEmployeeRecords(records,{catalog}));
+ assert.equal(summary(all).tickets,5);assert.equal(summary(all).average,36);
+ const dental=employeeTotals(scopedEmployeeRecords(records,{catalog,group:"DENTAL"}));
+ assert.equal(summary(dental).tickets,4);assert.equal(summary(dental).sales,140);assert.equal(summary(dental).average,35);
+ const key=employeeKey(dental[0]),filtered=filterEmployeeRecords(dental,[key]);
+ assert.equal(summary(filtered).sales,60);assert.equal(summary(filtered).average,30);
+ const totals=reportComparisonSummary(compareEmployees(filtered,[]),dental,[],true);
+ assert.equal(totals.share,60/140*100);assert.equal(totals.salesPrior,0);assert.equal(totals.ticketsPrior,0);
+ const chart=employeeEvolution(filterEmployeeRecords(scopedEmployeeRecords(records,{catalog,group:"DENTAL"}),[key]),[],{valid:true,from:"2026-01-01",to:"2026-01-31"},null,"sales");
+ assert.equal(chart[0].current,60);
+ const growthRows=reportCategoryComparison(records,[],{kind:"category",catalog,priorCatalog:catalog,groups:["DENTAL","CAPILAR"],keys:[key],priorReady:true});
+ assert.equal(growthRows[0].sales,60);assert.equal(growthRows[0].tickets,2);assert.equal(growthRows[1].sales,40);
+ const matrix=categoryMatrix(records,"category",catalog);
+ assert.equal(categoryMatrixSummary(matrix.rows,["DENTAL","CAPILAR"]).categories.CAPILAR.sales,40);
+});
+test("Si falta clasificación en una farmacia el total filtrado es desconocido, no cero ni parcial",()=>{
+ const row=(pharmacyId,kind,family,sales,categoryId)=>({pharmacyId,sellerId:"1",month:"2026-01",kind,family,sales,tickets:1,units:1,categoryId});
+ const records=[row(1,"total",null,50),row(2,"total",null,30),row(1,"category","DENTAL",50,"d")];
+ const catalog=[{pharmacyId:1,categoryId:"d",name:"DENTAL"},{pharmacyId:2,categoryId:"d",name:"DENTAL"}];
+ const scoped=employeeTotals(scopedEmployeeRecords(records,{catalog,group:"DENTAL"}));
+ assert.equal(scoped[1].sales,null);assert.equal(summary(scoped).sales,null);
+ assert.equal(categoryMatrixSummary(categoryMatrix(records,"category",catalog).rows,["DENTAL"]).categories.DENTAL.sales,null);
 });

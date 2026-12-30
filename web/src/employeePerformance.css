@@ -12,8 +12,5 @@
 .fm-employee-category-matrix th:not(:first-child){min-width:105px}
 @media print{.fm-employee-category-matrix td:first-child,.fm-employee-category-matrix th:first-child{position:static}}
 
-.fm-employee-category-picker,.fm-employee-individual-filter{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.fm-employee-category-picker>.multi-filter-trigger{width:auto;min-width:175px}
 .fm-employee-period{width:max-content;max-width:100%;margin:10px 0}
-.fm-employee-individual-filter .fm-unified-filter{min-width:180px;flex:1}
-.fm-employee-individual-filter select{width:100%}
+.fm-employee-scope-note{display:block;color:#5b7167;font-size:12px;margin:4px 2px 12px}

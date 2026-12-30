@@ -14,7 +14,7 @@ const percent=value=>numberFormatES({maximumFractionDigits:1}).format(value)+" %
 const normalize=value=>String(value||"").toLocaleLowerCase("es")
  .normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/\s+/g," ").trim();
 export function useSalesOverviewData(resource,{clientSlug,period,pharmacyIds,reloadKey,enabled=true,granularity=""}){
- const token=[clientSlug,period.from,period.to,pharmacyIds.join(","),reloadKey,granularity].join("|");
+ const token=[resource,clientSlug,period.from,period.to,pharmacyIds.join(","),reloadKey,granularity].join("|");
  const [result,setResult]=useState(null);
  useEffect(()=>{
   if(!period.valid||!enabled)return;

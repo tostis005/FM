@@ -414,3 +414,21 @@ jobs:
           ORDER BY parent,name;
           ROLLBACK;
           SQL
+
+      - uses: actions/checkout@v4
+        if: ${{ contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_PLAN') }}
+      - name: Identificar el plan lento de categorías sin leer importes individuales
+        if: ${{ contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_PLAN') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS' > /tmp/fm-plan.sql
+          import {employeeCategorySQL} from './api/src/salesOverview.js';
+          console.log("BEGIN READ ONLY; SET LOCAL statement_timeout='25s'; SET LOCAL enable_nestloop=off; SET LOCAL jit=off;");
+          console.log("SELECT array_agg(DISTINCT upper(btrim(farmacia_codigo)))::text AS codes FROM ampedia.categorias WHERE btrim(entorno)='1' " + String.raw`\gset`);
+          console.log("PREPARE fm_category(text,text,text[],text) AS "+employeeCategorySQL("ampedia",{articles:true,families:true})+";");
+          console.log("EXPLAIN (COSTS ON,VERBOSE OFF) EXECUTE fm_category((current_date-1)::text,current_date::text,:'codes'::text[],'ampedia');");
+          console.log("ROLLBACK;");
+          JS
+          ssh -i ~/.ssh/id_fm -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" \
+            'cd /opt/farmawao && docker compose exec -T db psql -X -P pager=off -v ON_ERROR_STOP=1 -U farmawao -d farmawao' < /tmp/fm-plan.sql

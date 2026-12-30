@@ -29,7 +29,7 @@ const columns=[
  ...indicators,metric("share","% de la farmacia",percentage)
 ];
 
-function EmployeeDetail({employee,current,prior,currentRecords,priorRecords,period,previous,comparing}){
+function EmployeeDetail({employee,current,prior,currentRecords,priorRecords,categoryResult,period,previous,comparing}){
  const key=employeeKey(employee);
  const a=current.find(r=>employeeKey(r)===key),b=prior.find(r=>employeeKey(r)===key);
  const site=rows=>summary(rows.filter(r=>String(r.pharmacyId)===String(employee.pharmacyId)));
@@ -42,7 +42,7 @@ function EmployeeDetail({employee,current,prior,currentRecords,priorRecords,peri
  ].map(([label,actual,prior,format])=>({label,actual:actual??null,prior:prior??null,variation:difference(actual,prior),format}));
  const evolution=employeeEvolution(currentRecords,priorRecords,period,key);
  const categories=records=>categoryMatrix(records).rows.find(r=>employeeKey(r)===key)?.categories||{};
- const ca=categories(currentRecords),cb=categories(priorRecords);
+ const ca=categories(categoryResult.data?.rows||[]),cb=categories(priorRecords);
  const families=[...new Set([...Object.keys(ca),...Object.keys(cb)])].sort((x,y)=>x.localeCompare(y,"es"));
  const detail=families.map(f=>({name:f,sales:ca[f]?.sales??null,priorSales:cb[f]?.sales??null,
   variation:difference(ca[f]?.sales,cb[f]?.sales),tickets:ca[f]?.tickets??null,
@@ -77,14 +77,15 @@ function EmployeeDetail({employee,current,prior,currentRecords,priorRecords,peri
   </section>
   <section className="card fm-so-family">
    <h2>Rendimiento por categoría</h2>
-   <ListTable rows={detail} columns={[
+   {categoryResult.status==="loading"?<p className="fm-so-status" role="status">{categoryResult.message||"Consultando categorías…"}</p>:
+    categoryResult.status==="error"?<p className="fm-so-error" role="alert">{categoryResult.error}</p>:<ListTable rows={detail} columns={[
     {key:"name",label:"Categoría / familia",value:r=>r.name},
     metric("priorSales","Ventas año anterior",euro),metric("sales","Ventas período",euro),
     metric("variation","Variación",euro),metric("tickets","Tickets con la familia",integer),
     metric("priorAverage","Ticket medio categoría año anterior",euro),
     metric("average","Ticket medio categoría",euro)
    ]} rowKey={r=>r.name} defaultSort={{key:"sales",direction:"desc"}} label="categorías"
-    exportFileName="Rendimiento por categoría"/>
+    exportFileName="Rendimiento por categoría"/>}
    <small>Ticket medio de categoría: PVP de la familia dividido por los tickets que la contienen. Un ticket mixto cuenta en cada familia, pero una sola vez en el total general.</small>
   </section>
  </>;
@@ -113,14 +114,17 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
  const [asOf,refresh]=useState(()=>new Date());
  const zone=clientSlug==="ampedia"?"Europe/Madrid":Intl.DateTimeFormat().resolvedOptions().timeZone;
  const period=resolveSalesPeriod(form.period,asOf,{from:form.customFrom,to:form.customTo},zone);
- const result=useSalesOverviewData("rendimiento-empleados-detalle",{
+ const result=useSalesOverviewData("rendimiento-empleados-mensual",{
   clientSlug,period,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime()
+ });
+ const detail=useSalesOverviewData("rendimiento-empleados-detalle",{
+  clientSlug,period,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime(),enabled:result.status==="ready"
  });
  const previous=previousYear(period);
  const comparison=useSalesOverviewData("rendimiento-empleados-detalle",{
-  clientSlug,period:previous,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime(),enabled:result.status==="ready"
+  clientSlug,period:previous,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime(),enabled:result.status==="ready"&&["ready","error"].includes(detail.status)
  });
- const records=result.data?.rows||[],priorRecords=comparison.data?.rows||[];
+ const records=detail.status==="ready"?detail.data?.rows||[]:result.data?.rows||[],priorRecords=comparison.data?.rows||[];
  const rows=useMemo(()=>employeeTotals(records),[records]);
  const priorRows=useMemo(()=>employeeTotals(priorRecords),[priorRecords]);
  const [selected,select]=useState("");
@@ -156,7 +160,7 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
    onCustomFromChange={v=>dates(v,to)} onCustomToChange={v=>dates(from,v)}/>
   {!period.valid?<p role="alert">{period.reason}</p>:
    result.status==="error"?<p className="fm-so-status fm-so-error" role="alert">{result.error}</p>:
-   result.status==="loading"?<p className="fm-so-status" role="status">Consultando tickets por empleado…</p>:
+   result.status==="loading"?<p className="fm-so-status" role="status">{result.message||"Consultando tickets por empleado…"}</p>:
    !rows.length&&comparison.status==="ready"&&!priorRows.length?<p className="fm-so-status">No hay tickets para esta selección ni para el año anterior.</p>:<>
     <div className="fm-demo-kpis">{indicators.map(col=>
      <div key={col.key} className="card fm-demo-kpi"><span>{col.label}</span>
@@ -178,15 +182,16 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
      {comparison.status==="error"&&<p role="alert">{comparison.error}</p>}
     </section>
     {employee&&<EmployeeDetail employee={employee} current={rows} prior={priorRows}
-     currentRecords={records} priorRecords={priorRecords} period={period} previous={previous} comparing={comparison.status==="ready"}/>}
+     currentRecords={records} priorRecords={priorRecords} categoryResult={detail} period={period} previous={previous} comparing={comparison.status==="ready"}/>}
     <section className="card fm-so-family">
      <h2>Ventas por empleado y categoría</h2>
      <label>Período <select value={matrixPeriod} onChange={e=>setMatrixPeriod(e.target.value)}>
       <option value="current">Período seleccionado</option>
       <option value="previous">Año anterior</option>
      </select></label>
-     {matrixPeriod==="previous"&&comparison.status!=="ready"?<p role="status">Histórico no disponible.</p>:
-      <CategoryMatrix records={matrixPeriod==="current"?records:priorRecords}/>}
+     {(matrixPeriod==="current"?detail:comparison).status==="loading"?<p role="status">Consultando categorías…</p>:
+      (matrixPeriod==="current"?detail:comparison).status==="error"?<p role="alert">{(matrixPeriod==="current"?detail:comparison).error}</p>:
+      <CategoryMatrix records={matrixPeriod==="current"?detail.data?.rows||[]:priorRecords}/>}
     </section>
    </>}
  </div>;

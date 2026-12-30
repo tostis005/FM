@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {setupSalesOverview,employeePerformanceSQL,employeePerformanceDetailSQL} from "./salesOverview.js";
+import {setupSalesOverview,employeePerformanceSQL,employeePerformanceDetailSQL,employeeMonthlySQL} from "./salesOverview.js";
 import {retailLines} from "./retailSales.js";
 
 test("La consulta conserva la identidad del documento y el PVP de Sell out",()=>{
@@ -65,4 +65,16 @@ test("El detalle tiene el mismo control de acceso y pasa el cliente a la consult
  assert.deepEqual(query.values,["2026-01-01","2026-01-31",["ABA"],"test"]);
  assert.equal(res.data.rows[0].pharmacy,"Centro");
  assert.equal(released,true);
+});
+
+test("El resumen mensual evita el maestro de familias y ambas consultas reutilizan el vendedor de la vista",()=>{
+ const summary=employeeMonthlySQL("demo"),detail=employeePerformanceDetailSQL("demo");
+ assert.doesNotMatch(summary,/familias_globales/);
+ for(const sql of [summary,detail]){
+  assert.match(sql,/vendedor_id/);
+  assert.match(sql,/YYYY-MM-DD/);
+  // retailLines mantiene la cabecera únicamente para prorratear descuentos globales.
+  assert.equal((sql.match(/fm_ventas_cabeceras/g)||[]).length,1);
+  assert.match(sql,/pvp_con_descuento AS venta/);
+ }
 });

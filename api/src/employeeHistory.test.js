@@ -1,0 +1,63 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {employeeMonthSegments,employeeMissingPlan,employeeSnapshots,employeeMonthlyRows,createEmployeeHistory} from "./employeeHistory.js";
+const today="2026-12-29";
+const row=(site,date,sales,kind="total")=>({code:site,day:date,month:date.slice(0,7),sellerId:"A",sales,tickets:2,units:3,kind,family:kind==="total"?null:"Capilar"});
+test("Cobertura diaria: un mes completo sirve para cualquier subrango; el mes abierto no cubre futuros días",()=>{
+ const segments=employeeMonthSegments("2026-11-28","2026-12-02",today);
+ const {output,missing}=employeeMissingPlan(segments,["ABA","VAL"],[
+  {site:"ABA",mon:"2026-11",last_day:"2026-11-30",payload:[row("ABA","2026-11-27",9),row("ABA","2026-11-29",50)]},
+  {site:"VAL",mon:"2026-11",last_day:"2026-11-30",payload:[]},
+  {site:"ABA",mon:"2026-12",last_day:"2026-12-01",payload:[row("ABA","2026-12-01",80)]}
+ ]);
+ assert.deepEqual(output,[row("ABA","2026-11-29",50)]);
+ assert.deepEqual(missing.map(({from,to,codes})=>({from,to,codes})),[{from:"2026-12-01",to:"2026-12-02",codes:["ABA","VAL"]}]);
+ assert.equal(employeeMonthSegments("2026-12-01","2026-12-30",today)[0].cacheable,false);
+});
+test("Publicar exclusivamente cierres completos y marcar farmacia sin tickets",()=>{
+ const segments=employeeMonthSegments("2026-10-15","2026-12-29",today);
+ const snapshots=employeeSnapshots(segments,["ABA","VAL"],[row("ABA","2026-11-01",50),row("ABA","2026-11-01",25,"family")]);
+ assert.equal(snapshots.length,4);
+ assert.deepEqual(snapshots.find(r=>r.mon==="2026-11"&&r.site==="VAL").payload,[]);
+ const site=snapshots.find(r=>r.mon==="2026-11"&&r.site==="ABA");
+ assert.equal(site.payload.length,2);assert.equal(site.totals.length,1);
+});
+test("Sumar por empleado, farmacia, mes y familia conserva los PVP desconocidos",()=>{
+ const r=employeeMonthlyRows([row("ABA","2026-12-01",50),row("ABA","2026-12-02",null),
+  row("VAL","2026-12-02",100),row("ABA","2026-12-02",30,"family")]);
+ assert.equal(r.length,3);assert.equal(r[0].sales,null);assert.equal(r[0].tickets,4);assert.equal(r[0].units,6);
+ assert.equal(r[1].sales,100);assert.equal(r[2].sales,30);
+});
+test("Lectura persistente no recorre las ventas y sólo usa las farmacias solicitadas",async()=>{
+ let raw=0;
+ const pool={async query(q){
+  if(q.text.startsWith("CREATE"))return {};
+  assert.match(q.text,/monthly_totals/);
+  assert.deepEqual(q.values,["ampedia",["ABA"],"2026-11","2026-11","2026-12","2026-11-05","2026-11-20"]);
+  return {rows:[{site:"ABA",mon:"2026-11",last_day:"2026-11-30",payload:[row("ABA","2026-11-10",40)]}]};
+ },async connect(){raw++;throw Error("No se esperaba origen")}};
+ const service=createEmployeeHistory(pool,{detailSQL:()=>"",summarySQL:()=>"",sourceScopes:async()=>[],now:()=>today});
+ const rows=await service.read({schema:"demo",tenant:"ampedia",codes:["ABA"],from:"2026-11-05",to:"2026-11-20"},false);
+ assert.equal(rows[0].sales,40);assert.equal(raw,0);
+});
+test("Huecos consultan únicamente sus farmacias y publican incluso un mes vacío",async()=>{
+ let queries=[],entries;
+ const pool={async query(q){
+  if(q.text.startsWith("CREATE"))return {};
+  if(q.text.startsWith("INSERT")){entries=JSON.parse(q.values[2]);return {}}
+  return {rows:[{site:"ABA",mon:"2026-11",last_day:"2026-11-30",payload:[row("ABA","2026-11-10",40)]}]};
+ },async connect(){return {async query(q){if(typeof q==="string")return {};queries.push(q);return {rows:[]}},release(){}}}};
+ const service=createEmployeeHistory(pool,{detailSQL:()=>"detail",summarySQL:()=>"summary",sourceScopes:async()=>[],now:()=>today});
+ const rows=await service.read({schema:"demo",tenant:"ampedia",codes:["VAL","ABA"],from:"2026-11-01",to:"2026-11-30"});
+ assert.deepEqual(queries[0].values,["2026-11-01","2026-11-30",["VAL"],"ampedia"]);
+ assert.deepEqual(entries,[{site:"VAL",mon:"2026-11",last_day:"2026-11-30",payload:[],totals:[],monthly:[],monthly_totals:[]}]);
+ assert.equal(rows.length,1);
+});
+
+test("Los meses completos usan totales reducidos sin reenviar las filas diarias",()=>{
+ const segments=employeeMonthSegments("2026-11-01","2026-11-30",today);
+ const snapshot=employeeSnapshots(segments,["ABA"],[row("ABA","2026-11-01",50),row("ABA","2026-11-30",75)])[0];
+ assert.equal(snapshot.monthly.length,1);
+ const plan=employeeMissingPlan(segments,["ABA"],[{site:"ABA",mon:"2026-11",last_day:"2026-11-30",whole:true,payload:snapshot.monthly}]);
+ assert.equal(plan.missing.length,0);assert.equal(plan.output[0].sales,125);assert.equal(plan.output[0].tickets,4);
+});

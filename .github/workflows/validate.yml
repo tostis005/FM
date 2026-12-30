@@ -149,7 +149,7 @@ jobs:
           node --test api/src/dashboardDailyService.test.js
           node --test api/src/salesInsights.test.js
           node --test api/src/salesDetail.test.js
-          node --test api/src/salesOverview.test.js
+          node --test api/src/salesOverview.test.js api/src/employeePerformance.test.mjs api/src/employeeHistory.test.js
           node --test api/src/articleNames.test.js
           node --check api/src/genericOfferHistory.js
           node --check api/src/genericOfferSales.js
@@ -183,7 +183,7 @@ jobs:
           node --test src/businessAnalytics.test.js
           node --test src/salesPeriods.test.js src/sellOutPeriods.test.js src/salesTicketWindows.test.js
           node --test src/salesHeatmap.test.js
-          node --test src/salesTicketBreakdowns.test.js
+          node --test src/salesTicketBreakdowns.test.js src/employeePerformance.test.mjs
           node --test src/loadingProgress.test.js src/transferidorLoading.test.js src/historicalSummaries.test.js
           node --test src/laboratoryLoadAll.test.js src/asyncBatches.test.js
           node --test src/localeES.test.js
@@ -531,6 +531,7 @@ jobs:
           psql_test --single-transaction < api/src/migrations/061_dashboard_consolidados_anuales.sql
           psql_test --single-transaction < api/src/migrations/062_ventas_panorama_mensual.sql
           TEST_DB_URL=postgres://testfm:testfm@127.0.0.1:5432/farmawao node --test api/src/salesLaboratories.integration.test.js
+          TEST_DB_URL=postgres://testfm:testfm@127.0.0.1:5432/farmawao node --test api/src/employeeHistory.pg.test.js
           TEST_DB_URL=postgres://testfm:testfm@127.0.0.1:5432/farmawao node --test api/src/genericOfferSales.integration.test.js
           TEST_DB_URL=postgres://testfm:testfm@127.0.0.1:5432/farmawao node --test api/src/laboratoryCnRecovery.integration.test.js
           TEST_DB_URL=postgres://testfm:testfm@127.0.0.1:5432/farmawao node --test api/src/promotionCatalogSearch.integration.test.js

@@ -1,0 +1,188 @@
+import {sellOutMonthEnd} from "./sellOutHistory.js";
+// La cobertura se guarda por farmacia y mes, incluso cuando no hay tickets.
+// Los cierres completos se reutilizan; ningún tramo parcial se extrapola.
+const IDENT=/^[a-z][a-z0-9_]{1,62}$/;
+const day=()=>new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Madrid",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+const after=d=>new Date(Date.parse(d+"T00:00:00Z")+86400000).toISOString().slice(0,10);
+const monthOffset=(date,n)=>new Date(Date.UTC(+date.slice(0,4),+date.slice(5,7)-1+n,1)).toISOString().slice(0,7);
+const table=schema=>{if(!IDENT.test(schema))throw Error("Esquema inválido");return '"'+schema+'".fm_employee_months_v1'};
+export function employeeMonthSegments(from,to,today){
+ const segments=[];
+ for(let start=from;start<=to;){
+  const mon=start.slice(0,7),end=sellOutMonthEnd(mon),last=end<to?end:to;
+  // Los datos diarios permiten seleccionar cualquier subrango cubierto.
+  // Sólo se publica el mes completo o el mes abierto hasta hoy.
+  const expected=mon===today.slice(0,7)?today:end;
+  segments.push({mon,from:start,to:last,cacheable:last<=today&&mon>=monthOffset(today,-48),publishable:start===mon+"-01"&&last===expected&&last<=today&&mon>=monthOffset(today,-48)});
+  start=after(last);
+ }
+ return segments;
+}
+export function employeeMissingPlan(segments,codes,cached){
+ const covered=new Map(cached.map(row=>[JSON.stringify([row.site,row.mon]),row]));
+ const output=[],missing=[];
+ for(const segment of segments){
+  const absent=[];
+  for(const site of codes){
+   const item=covered.get(JSON.stringify([site,segment.mon]));
+   if(segment.cacheable&&item?.last_day>=segment.to&&Array.isArray(item.payload)){
+    if(item.whole&&segment.from===segment.mon+"-01"&&segment.to===item.last_day)output.push(...item.payload);
+    else for(const row of item.payload)if(row.day>=segment.from&&row.day<=segment.to)output.push(row);
+   }
+   else absent.push(site);
+  }
+  if(absent.length){
+   const prev=missing.at(-1);
+   if(prev&&after(prev.to)===segment.from&&JSON.stringify(prev.codes)===JSON.stringify(absent)){
+    prev.to=segment.to;prev.segments.push(segment);
+   }else missing.push({from:segment.from,to:segment.to,codes:absent,segments:[segment]});
+  }
+ }
+ return {output,missing};
+}
+export function employeeSnapshots(segments,codes,rows){
+ const grouped=new Map();
+ for(const r of rows){
+  const key=JSON.stringify([r.code,r.month]);
+  if(!grouped.has(key))grouped.set(key,[]);
+  grouped.get(key).push(r);
+ }
+ return segments.filter(s=>s.publishable).flatMap(s=>codes.map(site=>{
+  const payload=grouped.get(JSON.stringify([site,s.mon]))||[],monthly=employeeMonthlyRows(payload);
+  return {site,mon:s.mon,last_day:s.to,payload,totals:payload.filter(r=>r.kind==="total"),
+   monthly,monthly_totals:monthly.filter(r=>r.kind==="total")};
+ }));
+}
+export function employeeMonthlyRows(rows){
+ const grouped=new Map();
+ for(const {day,...row} of rows){
+  const key=JSON.stringify([row.code,row.sellerId,row.month,row.kind,row.family]);
+  const old=grouped.get(key);
+  if(!old){grouped.set(key,{...row});continue}
+  old.tickets+=row.tickets;
+  for(const field of ["sales","units"])old[field]=old[field]==null||row[field]==null?null:old[field]+row[field];
+ }
+ return [...grouped.values()];
+}
+export function createEmployeeHistory(pool,{detailSQL,summarySQL,sourceScopes,now=day,logger=console}){
+ const initialized=new Map(),inflight=new Map(),attempted=new Map();
+ let busy=false;
+ async function ensure(schema){
+  if(!initialized.has(schema)){
+   const name=table(schema);
+   const promise=pool.query({text:`CREATE TABLE IF NOT EXISTS ${name}(
+    tenant text NOT NULL,site text NOT NULL,mon text NOT NULL,last_day date NOT NULL,
+    built timestamptz NOT NULL,payload jsonb NOT NULL,totals jsonb NOT NULL,monthly jsonb NOT NULL,monthly_totals jsonb NOT NULL,PRIMARY KEY(tenant,site,mon))`,query_timeout:8000})
+    .then(()=>true).catch(e=>{initialized.delete(schema);logger.warn("EMPLOYEE_HISTORY_TABLE",e.code||e.name);return false});
+   initialized.set(schema,promise);
+  }
+  return initialized.get(schema);
+ }
+ async function raw(s,detail){
+  const key=JSON.stringify([s.schema,s.tenant,s.from,s.to,s.codes,detail]);
+  if(inflight.has(key))return inflight.get(key);
+  const pending=(async()=>{
+   let conn;
+   try{
+    conn=await pool.connect();
+    await conn.query("BEGIN READ ONLY");
+    await conn.query("SET LOCAL statement_timeout='100s'");
+    const {rows}=await conn.query({text:detail?detailSQL(s.schema):summarySQL(s.schema),
+     values:detail?[s.from,s.to,s.codes,s.tenant]:[s.from,s.to,s.codes],query_timeout:108000});
+    await conn.query("ROLLBACK");
+    return rows;
+   }catch(e){if(conn)await conn.query("ROLLBACK").catch(()=>{});throw e}
+   finally{conn?.release()}
+  })();
+  inflight.set(key,pending);
+  try{return await pending}finally{inflight.delete(key)}
+ }
+ async function publish(s,segments,rows,built){
+  const entries=employeeSnapshots(segments,s.codes,rows);
+  if(!entries.length)return;
+  await pool.query({text:`INSERT INTO ${table(s.schema)} AS existing(tenant,site,mon,last_day,built,payload,totals,monthly,monthly_totals)
+   SELECT $1,x.site,x.mon,x.last_day,$2::timestamptz,x.payload,x.totals,x.monthly,x.monthly_totals
+   FROM jsonb_to_recordset($3::jsonb) AS x(site text,mon text,last_day date,payload jsonb,totals jsonb,monthly jsonb,monthly_totals jsonb)
+   ON CONFLICT(tenant,site,mon) DO UPDATE SET last_day=excluded.last_day,built=excluded.built,payload=excluded.payload,totals=excluded.totals,monthly=excluded.monthly,monthly_totals=excluded.monthly_totals
+   WHERE existing.built<=excluded.built`,values:[s.tenant,built,JSON.stringify(entries)],query_timeout:15000});
+ }
+ async function read(s,detail=true){
+  s={...s,codes:[...new Set(s.codes)].sort()};
+  if(!s.codes.length)return [];
+  const today=now(),segments=employeeMonthSegments(s.from,s.to,today);
+  if(!segments.some(x=>x.cacheable))return employeeMonthlyRows(await raw(s,detail));
+  if(!await ensure(s.schema))return employeeMonthlyRows(await raw(s,detail));
+  let cached=[];
+  try{
+   ({rows:cached}=await pool.query({text:`SELECT site,mon,last_day::text,
+     (mon||'-01'>=$6 AND last_day<=$7::date) AS whole,
+     CASE WHEN mon||'-01'>=$6 AND last_day<=$7::date THEN ${detail?"monthly":"monthly_totals"}
+      ELSE ${detail?"payload":"totals"} END AS payload
+    FROM ${table(s.schema)} WHERE tenant=$1 AND site=ANY($2::text[])
+    AND mon BETWEEN $3 AND $4 AND built>now()-CASE WHEN mon=$5 THEN interval '10 minutes' ELSE interval '72 hours' END`,
+    values:[s.tenant,s.codes,s.from.slice(0,7),s.to.slice(0,7),today.slice(0,7),s.from,s.to],query_timeout:8000}));
+  }catch(e){logger.warn("EMPLOYEE_HISTORY_READ",e.code||e.name);return employeeMonthlyRows(await raw(s,detail))}
+  const {output,missing}=employeeMissingPlan(segments,s.codes,cached);
+  const result=detail?output:output.filter(r=>r.kind==="total");
+  for(const part of missing){
+   const scope={...s,...part},built=new Date().toISOString();
+   const rows=await raw(scope,detail);
+   result.push(...rows);
+   if(detail)try{await publish(scope,part.segments,rows,built)}
+    catch(e){logger.warn("EMPLOYEE_HISTORY_WRITE",e.code||e.name)}
+  }
+  return employeeMonthlyRows(result);
+ }
+ // Calentar el mes actual y los 48 cierres con una sola consulta de origen a la vez.
+ // Priorizar meses sin cobertura y refrescar también las rectificaciones.
+ async function warm(){
+  if(busy)return false;
+  busy=true;
+  let progress=false;
+  try{
+   const today=now(),current=today.slice(0,7);
+   for(const source of await sourceScopes()){
+    if(!IDENT.test(source.schema)||!IDENT.test(source.slug))continue;
+    const codes=[...new Set(source.farms.map(f=>String(f.code||"").trim().toUpperCase()).filter(Boolean))].sort();
+    if(!codes.length||!await ensure(source.schema))continue;
+    const {rows}=await pool.query({text:`SELECT mon,last_day::text,site,extract(epoch FROM (now()-built))/60 age
+     FROM ${table(source.schema)} WHERE tenant=$1 AND site=ANY($2::text[]) AND mon BETWEEN $3 AND $4`,
+     values:[source.slug,codes,monthOffset(today,-48),current],query_timeout:8000});
+    const byMonth=new Map();
+    for(const r of rows){if(!byMonth.has(r.mon))byMonth.set(r.mon,[]);byMonth.get(r.mon).push(r)}
+    const candidates=Array.from({length:49},(_,i)=>{
+     const mon=monthOffset(today,-i),to=i===0?today:sellOutMonthEnd(mon);
+     const matching=(byMonth.get(mon)||[]).filter(r=>r.last_day===to);
+     const missing=matching.length!==codes.length,age=missing?Infinity:Math.max(...matching.map(r=>Number(r.age)));
+     return {mon,to,missing,age,i,due:missing||age>=(i===0?4:i===1?180:2880)};
+    }).filter(r=>r.due&&Date.now()-(attempted.get(source.slug+"|"+r.mon)||0)>300000)
+     .sort((a,b)=>Number(b.i===0)-Number(a.i===0)||Number(b.missing)-Number(a.missing)||Number(b.i===12)-Number(a.i===12)||a.i-b.i);
+    const next=candidates[0];
+    if(!next)continue;
+    const attemptKey=source.slug+"|"+next.mon;
+    attempted.set(attemptKey,Date.now());
+    const s={schema:source.schema,tenant:source.slug,codes,from:next.mon+"-01",to:next.to};
+    try{
+     const built=new Date().toISOString(),segments=employeeMonthSegments(s.from,s.to,today);
+     const result=await raw(s,true);
+     await publish(s,segments,result,built);
+     progress=true;
+     logger.info("EMPLOYEE_MONTH",s.tenant,next.mon);
+     // Retención acotada; los períodos antiguos siguen consultando origen.
+     if(next.i===0)await pool.query(`DELETE FROM ${table(s.schema)} WHERE tenant=$1 AND mon<$2`,[s.tenant,monthOffset(today,-48)]);
+    }catch(e){logger.warn("EMPLOYEE_MONTH",source.slug,next.mon,e.code||e.name)}
+   }
+  }catch(e){logger.warn("EMPLOYEE_HISTORY_WARM",e.code||e.name)}
+  finally{busy=false}
+  return progress;
+ }
+ function start(){
+  const cycle=async()=>{
+   const progress=await warm();
+   setTimeout(cycle,progress?30000:120000).unref();
+  };
+  // No competir con todos los históricos durante el arranque.
+  setTimeout(cycle,45000).unref();
+ }
+ return {read,warm,start};
+}

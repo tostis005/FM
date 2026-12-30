@@ -26,7 +26,7 @@ jobs:
           chmod 600 ~/.ssh/id_fm
           ssh-keyscan -T 10 -H "$VPS_HOST" > ~/.ssh/known_hosts 2>/dev/null
       - name: Auditar correspondencias reales y configuración de índices sin modificar datos
-        if: ${{ !contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_CATEGORY_') }}
+        if: ${{ !contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_') }}
         shell: bash
         run: |
           set -euo pipefail
@@ -249,3 +249,56 @@ jobs:
           JS
           ssh -i ~/.ssh/id_fm -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" \
             'cd /opt/farmawao && docker compose exec -T db psql -X -P pager=off -v ON_ERROR_STOP=1 -U farmawao -d farmawao' < /tmp/fm-employee-category-check.sql
+
+      - name: Verificar cobertura de asignaciones por farmacia sin exponer nombres
+        if: ${{ contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_COVERAGE') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/id_fm -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" \
+            'cd /opt/farmawao && docker compose exec -T db psql -X -P pager=off -v ON_ERROR_STOP=1 -U farmawao -d farmawao' <<'SQL'
+          BEGIN READ ONLY;
+          SET LOCAL statement_timeout='65s';
+          SET LOCAL enable_nestloop=off;
+          SET LOCAL jit=off;
+          WITH RECURSIVE nodes AS MATERIALIZED (
+            SELECT DISTINCT upper(btrim(farmacia_codigo)) site,btrim(origen_id) id,btrim(categoria_padre_id) parent,btrim(nivel) lvl
+            FROM ampedia.categorias WHERE btrim(entorno)='1' AND lower(btrim(activa)) IN ('1','true','t')
+          ), tree AS (
+            SELECT site,id,id AS main FROM nodes WHERE parent='0' AND lvl='1'
+            UNION SELECT n.site,n.id,t.main FROM nodes n JOIN tree t ON t.site=n.site AND t.id=n.parent
+          ), main_sites AS MATERIALIZED (SELECT DISTINCT site FROM tree),
+          raw_a AS MATERIALIZED (
+            SELECT upper(btrim(farmacia_codigo)) site,upper(btrim(articulo_id)) item,btrim(categoria_id) category
+            FROM ampedia.articulos_categorias
+          ), source_sizes AS (
+            SELECT site,count(*) source_rows,count(DISTINCT item) source_articles FROM raw_a GROUP BY site
+          ), numeric_keys AS MATERIALIZED (
+            SELECT upper(btrim(farmacia_codigo)) site,coalesce(nullif(ltrim(upper(btrim(origen_id)),'0'),''),'0') ref
+            FROM ampedia.articulos WHERE upper(btrim(origen_id)) ~ '^[0-9]+$'
+            GROUP BY 1,2 HAVING count(DISTINCT upper(btrim(origen_id)))=1
+          ), a AS MATERIALIZED (
+            SELECT DISTINCT r.site,CASE WHEN nk.ref IS NOT NULL THEN 'N:'||nk.ref ELSE 'E:'||r.item END AS item
+            FROM raw_a r JOIN tree t ON t.site=r.site AND t.id=r.category
+            LEFT JOIN numeric_keys nk ON nk.site=r.site AND r.item ~ '^[0-9]+$' AND nk.ref=coalesce(nullif(ltrim(r.item,'0'),''),'0')
+          ), recent AS MATERIALIZED (
+            SELECT DISTINCT upper(btrim(farmacia_codigo)) site,upper(btrim(articulo_id)) item
+            FROM ampedia.fm_ventas_analitica
+            WHERE fecha>=current_date-2 AND fecha<current_date+1 AND nullif(btrim(articulo_id),'') IS NOT NULL
+          ), v AS MATERIALIZED (
+            SELECT DISTINCT r.site,CASE WHEN nk.ref IS NOT NULL THEN 'N:'||nk.ref ELSE 'E:'||r.item END AS item
+            FROM recent r LEFT JOIN numeric_keys nk ON nk.site=r.site AND r.item ~ '^[0-9]+$' AND nk.ref=coalesce(nullif(ltrim(r.item,'0'),''),'0')
+          ), category_sizes AS (SELECT site,count(*) n FROM a GROUP BY site),
+          matched AS (
+            SELECT v.site,count(*) n,count(a.item) hits FROM v LEFT JOIN a USING(site,item) GROUP BY v.site
+          ), sites AS (
+            SELECT site FROM main_sites UNION SELECT site FROM v UNION SELECT site FROM raw_a
+          )
+          SELECT CASE WHEN site='ABA' THEN 'target' ELSE 'other_'||dense_rank() OVER(ORDER BY site)::text END AS site_group,
+            CASE WHEN coalesce(source_rows,0)=0 THEN 'none' WHEN source_rows<1000 THEN 'less_than_1000' WHEN source_rows=1000 THEN 'exactly_1000' WHEN source_rows<5000 THEN '1001_to_4999' ELSE '5000_or_more' END AS imported_assignment_rows,
+            CASE WHEN coalesce(cs.n,0)=0 THEN 'none' WHEN cs.n<1000 THEN 'less_than_1000' WHEN cs.n<5000 THEN '1000_to_4999' ELSE '5000_or_more' END AS classified_articles,
+            CASE WHEN coalesce(m.n,0)=0 THEN 'no_sales' WHEN hits=0 THEN 'none' WHEN hits*100.0/m.n<5 THEN 'under_5_percent' WHEN hits*100.0/m.n<50 THEN 'under_half' WHEN hits*100.0/m.n<95 THEN 'over_half' ELSE 'nearly_all' END AS sold_article_link_coverage
+          FROM sites LEFT JOIN source_sizes USING(site) LEFT JOIN category_sizes cs USING(site) LEFT JOIN matched m USING(site)
+          ORDER BY site_group;
+          ROLLBACK;
+          SQL

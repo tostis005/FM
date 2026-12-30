@@ -452,3 +452,20 @@ jobs:
           JS
           ssh -i ~/.ssh/id_fm -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" \
             'cd /opt/farmawao && docker compose exec -T db psql -X -P pager=off -v ON_ERROR_STOP=1 -U farmawao -d farmawao' < /tmp/fm-indexed.sql
+
+      - uses: actions/checkout@v4
+        if: ${{ contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_TOTALS') }}
+      - name: Conciliar totales de empleados y categorías con ventas reales
+        if: ${{ contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_TOTALS') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS' > /tmp/fm-totals.sql
+          import {employeeCategorySQL,employeeMonthlySQL} from './api/src/salesOverview.js';
+          console.log("BEGIN READ ONLY; SET LOCAL statement_timeout='65s'; SET LOCAL enable_nestloop=on; SET LOCAL enable_mergejoin=off; SET LOCAL jit=off;");
+          console.log("SELECT array_agg(DISTINCT upper(btrim(farmacia_codigo)))::text AS codes FROM ampedia.categorias WHERE btrim(entorno)='1' "+String.raw`\gset`);
+          console.log("PREPARE fm_totals(text,text,text[],text) AS WITH categorized AS MATERIALIZED ("+employeeCategorySQL("ampedia",{articles:true,families:true})+"), base AS MATERIALIZED ("+employeeMonthlySQL("ampedia")+"), totals AS (SELECT * FROM categorized WHERE kind='total'), diffs AS (SELECT b.code AS bcode,t.code AS tcode,b.sales AS bs,t.sales AS ts,b.tickets AS bt,t.tickets AS tt,b.units AS bu,t.units AS tu FROM base b FULL JOIN totals t ON b.code=t.code AND b.day=t.day AND b.\"sellerId\" IS NOT DISTINCT FROM t.\"sellerId\"), checks AS (SELECT count(*) FILTER (WHERE bcode IS NULL OR tcode IS NULL OR round(bs::numeric,2) IS DISTINCT FROM round(ts::numeric,2) OR bt IS DISTINCT FROM tt OR bu IS DISTINCT FROM tu) AS discrepancies FROM diffs) SELECT (SELECT count(*)>0 FROM base) AS has_sales,discrepancies=0 AS totals_match,NOT EXISTS(SELECT 1 FROM categorized c JOIN totals t ON c.code=t.code AND c.day=t.day AND c.\"sellerId\" IS NOT DISTINCT FROM t.\"sellerId\" WHERE c.kind='category' AND c.tickets>t.tickets) AS category_tickets_valid FROM checks;");
+          console.log("EXECUTE fm_totals((date_trunc('month',current_date)-interval '1 month')::date::text,(date_trunc('month',current_date)-interval '1 day')::date::text,:'codes'::text[],'ampedia'); ROLLBACK;");
+          JS
+          ssh -i ~/.ssh/id_fm -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" \
+            'cd /opt/farmawao && docker compose exec -T db psql -X -P pager=off -v ON_ERROR_STOP=1 -U farmawao -d farmawao' < /tmp/fm-totals.sql

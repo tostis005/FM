@@ -361,3 +361,35 @@ jobs:
           FROM r ORDER BY site_kind,env2_coverage;
           ROLLBACK;
           SQL
+
+      - name: Contrastar cabeceras del Excel con familias y categorías comerciales
+        if: ${{ contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_TAXONOMY') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/id_fm -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" \
+            'cd /opt/farmawao && docker compose exec -T db psql -X -P pager=off -v ON_ERROR_STOP=1 -U farmawao -d farmawao' <<'SQL'
+          BEGIN READ ONLY;
+          SET LOCAL statement_timeout='30s';
+          WITH names(label,variants) AS (
+            VALUES ('DERMOCOSMETICA',ARRAY['DERMOCOSMETICA','DERMO']),
+              ('CAPILAR',ARRAY['CAPILAR']),('CORPORAL',ARRAY['CORPORAL']),
+              ('INFANTIL',ARRAY['INFANTIL']),('ORTOPEDIA BOTIQUIN',ARRAY['ORTOPEDIABOTIQUIN','ORTOPEDIA']),
+              ('DENTAL',ARRAY['DENTAL']),('COMPLEMENTOS ORALES',ARRAY['COMPLEMENTOSORALES'])
+          ), catalog AS (
+            SELECT 'categoria_entorno_'||btrim(entorno)||'_nivel_'||btrim(nivel) AS source,nombre AS name
+            FROM ampedia.categorias WHERE upper(btrim(farmacia_codigo))='ABA'
+              AND lower(btrim(activa)) IN ('1','t','true')
+            UNION ALL SELECT 'familia',nombre FROM ampedia.familias WHERE upper(btrim(farmacia_codigo))='ABA'
+            UNION ALL SELECT 'superfamilia',superfamilia_nombre FROM ampedia.familias WHERE upper(btrim(farmacia_codigo))='ABA'
+          ), normalized AS (
+            SELECT DISTINCT source,regexp_replace(translate(upper(btrim(name)),'ÁÉÍÓÚÜÑ','AEIOUUN'),'[^A-Z]+','','g') name_key
+            FROM catalog WHERE name IS NOT NULL
+          )
+          SELECT names.label,coalesce(string_agg(DISTINCT source||':'||name_key,', ' ORDER BY source||':'||name_key),'sin_coincidencia') AS matches
+          FROM names LEFT JOIN normalized ON name_key=ANY(names.variants)
+          GROUP BY names.label ORDER BY names.label;
+          SELECT count(*) AS families, count(DISTINCT superfamilia_id) AS superfamilies
+          FROM ampedia.familias WHERE upper(btrim(farmacia_codigo))='ABA';
+          ROLLBACK;
+          SQL

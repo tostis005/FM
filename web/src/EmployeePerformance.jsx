@@ -7,7 +7,7 @@ import {useSalesOverviewData} from "./SalesOverview.jsx";
 import {KpiValue} from "./LoadingState.jsx";
 import ListTable from "./ListTable.jsx";
 import {euro,decimal,integer,percentage} from "./localeES.js";
-import {employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,difference,summary,growth,compareEmployees,comparisonSummary,primaryCategories,categoryComparison} from "./employeePerformance.js";
+import {employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,difference,summary,growth,compareEmployees,comparisonSummary,orderCategories,categoryComparison} from "./employeePerformance.js";
 import {BarChart,Bar,XAxis,YAxis,Tooltip,Legend,CartesianGrid,ResponsiveContainer} from "recharts";
 import {ReportExport} from "./ReportExport.jsx";
 import {Users,TrendingUp,Layers3,UserRound,Table2} from "lucide-react";
@@ -59,18 +59,14 @@ function comparisonColumns(){
   ...indicators.slice(3),metric("share","% de la farmacia",percentage)];
 }
 function CategoryPicker({options,selection,setSelection}){
- const main=primaryCategories(options);
- const chosen=(selection??main).filter(f=>options.includes(f));
+ const chosen=(selection??[]).filter(f=>options.includes(f));
  return <div className="fm-employee-category-picker" data-report-filter={chosen.length?"Categorías: "+chosen.join(", "):"Todas las categorías"}>
   <MultiSelectFilter label="Categorías" options={options} value={chosen} onChange={setSelection} placeholder="Todas las categorías"/>
-  {main.length>0&&<button type="button" className="btn btn-secondary btn-sm" onClick={()=>setSelection(null)}>Principales</button>}
   <button type="button" className="btn btn-secondary btn-sm" onClick={()=>setSelection([])}>Todas</button>
  </div>;
 }
 function categorySelection(options,selection){
- if(selection?.length)return selection.filter(f=>options.includes(f));
- const chosen=selection===null?primaryCategories(options):[];
- return chosen.length?chosen:options;
+ return orderCategories(selection?.length?options.filter(f=>selection.includes(f)):options);
 }
 function CategoryComparison({current,prior,employee,kind="category",selection,title}){
  const actual=recordsOf(current),historical=ready(prior)?recordsOf(prior):[];
@@ -187,7 +183,7 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
  });
  const previous=previousYear(period);
  const [matrixPeriod,setMatrixPeriod]=useState("current"),[onlyCurrent,setOnlyCurrent]=useState(false);
- const [categorySelectionState,setCategorySelection]=useState(null),[individualKind,setIndividualKind]=useState("category");
+ const [categorySelectionState,setCategorySelection]=useState([]),[individualKind,setIndividualKind]=useState("category");
  const comparison=useSalesOverviewData("rendimiento-empleados-mensual",{
   clientSlug,period:previous,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime(),enabled:ready(result)
  });

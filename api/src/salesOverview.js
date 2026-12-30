@@ -333,21 +333,21 @@ export function employeeMonthlySQL(schema){
  FROM documents GROUP BY farmacia_codigo,"sellerId",day`;
 }
 
-// Categorías ERP, independientes de las familias globales. Cada artículo
-// cuenta una vez por categoría (incluidos sus ancestros), nunca varias veces
-// por tener varias líneas de asignación o por compartir un ancestro.
+// Sólo se muestran categorías ERP cuyo padre es 1. Las asignaciones de sus
+// descendientes se atribuyen a la categoría principal, sin duplicar artículos
+// cuando existan varias líneas o varias subcategorías de la misma categoría.
 export function employeeCategorySQL(schema){
  const lines=retailLines(schema,"$3","$1","$2",{includeDocument:true,includeSeller:true});
  const q='"'+schema+'"';
  return `WITH RECURSIVE category_tree AS (
-  SELECT farmacia_codigo,origen_id AS descendant_id,origen_id AS ancestor_id,
-   categoria_padre_id AS parent_id,upper(nullif(btrim(nombre),'')) AS name
-  FROM ${q}.categorias WHERE farmacia_codigo=ANY($3::text[])
+  SELECT farmacia_codigo,origen_id AS descendant_id,origen_id AS category_id,
+   upper(nullif(btrim(nombre),'')) AS name
+  FROM ${q}.categorias
+  WHERE farmacia_codigo=ANY($3::text[]) AND categoria_padre_id='1'
   UNION
-  SELECT t.farmacia_codigo,t.descendant_id,p.origen_id,p.categoria_padre_id,
-   upper(nullif(btrim(p.nombre),''))
+  SELECT t.farmacia_codigo,p.origen_id,t.category_id,t.name
   FROM category_tree t JOIN ${q}.categorias p
-   ON p.farmacia_codigo=t.farmacia_codigo AND p.origen_id=t.parent_id
+   ON p.farmacia_codigo=t.farmacia_codigo AND p.categoria_padre_id=t.descendant_id
  ), mapped AS MATERIALIZED (
   SELECT DISTINCT a.farmacia_codigo,a.articulo_id,t.name AS category
   FROM ${q}.articulos_categorias a JOIN category_tree t

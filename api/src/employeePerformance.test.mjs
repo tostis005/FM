@@ -83,7 +83,9 @@ test("El ranking usa las categorías ERP del esquema autorizado, no el maestro d
  const sql=employeeCategorySQL("demo");
  assert.match(sql,/"demo"\.categorias/);
  assert.match(sql,/"demo"\.articulos_categorias/);
- assert.match(sql,/p\.farmacia_codigo=t\.farmacia_codigo/);
+ assert.match(sql,/categoria_padre_id='1'/);
+ assert.match(sql,/p\.farmacia_codigo=t\.farmacia_codigo AND p\.categoria_padre_id=t\.descendant_id/);
+ assert.match(sql,/SELECT t\.farmacia_codigo,p\.origen_id,t\.category_id,t\.name/);
  assert.match(sql,/SELECT DISTINCT a\.farmacia_codigo,a\.articulo_id,t\.name/);
  assert.match(sql,/JOIN mapped m USING \(farmacia_codigo,articulo_id\)/);
  assert.match(sql,/'total' AS kind/);

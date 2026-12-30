@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {performanceRows,summary,employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,difference,growth,compareEmployees,comparisonSummary,primaryCategories,categoryComparison} from "./employeePerformance.js";
+import {performanceRows,summary,employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,difference,growth,compareEmployees,comparisonSummary,orderCategories,categoryComparison} from "./employeePerformance.js";
 
 test("Peso por farmacia, códigos repetidos y medias ponderadas",()=>{
  const rows=performanceRows([
@@ -98,10 +98,10 @@ test("Compara empleados de ambos períodos sin cruzar códigos entre farmacias y
  assert.equal(growth(50,0),null);
  assert.equal(growth(null,100),null);
 });
-test("Categorías principales conservan los nombres de origen y el orden del Excel",()=>{
- assert.deepEqual(primaryCategories(["PASTA","DENTAL","Ortopedia - Botiquín","CORPORAL","Dermocosmética","CAPILAR","INFANTIL","COMPLEMENTOS ORALES"]),
-  ["Dermocosmética","CAPILAR","CORPORAL","INFANTIL","Ortopedia - Botiquín","DENTAL","COMPLEMENTOS ORALES"]);
- assert.deepEqual(primaryCategories(["Subcategoría no identificada"]),[]);
+test("Todas las categorías principales devueltas por el servidor se muestran, conservando el orden del Excel",()=>{
+ assert.deepEqual(orderCategories(["NUTRICIÓN","DENTAL","Ortopedia - Botiquín","CORPORAL","Dermocosmética","CAPILAR","INFANTIL","COMPLEMENTOS ORALES"]),
+  ["Dermocosmética","CAPILAR","CORPORAL","INFANTIL","Ortopedia - Botiquín","DENTAL","COMPLEMENTOS ORALES","NUTRICIÓN"]);
+ assert.deepEqual(orderCategories(["Otra categoría principal"]),["Otra categoría principal"]);
 });
 test("Comparativa de ventas de categorías individuales y globales sin mezclar familias",()=>{
  const a={pharmacyId:1,sellerId:"7",kind:"category",family:"DENTAL",sales:80,tickets:4,units:4};

@@ -118,9 +118,12 @@ export function compareEmployees(current,previous,onlyCurrent=false){
 }
 const normalizedCategory=name=>String(name).normalize("NFD").replace(/\p{Diacritic}/gu,"").toUpperCase().replace(/[^A-Z0-9]+/g," ").trim();
 const primaryNames=["DERMOCOSMETICA","CAPILAR","CORPORAL","INFANTIL","ORTOPEDIA BOTIQUIN","DENTAL","COMPLEMENTOS ORALES","COMPLEMENTOS ALIMENTICIOS"];
-export function primaryCategories(names){
+// El servidor ya limita las categorías por ID de padre. El nombre únicamente
+// sirve para conservar el orden del Excel, nunca para excluir categorías.
+export function orderCategories(names){
  const order=new Map(primaryNames.map((n,i)=>[n,i]));
- return names.filter(n=>order.has(normalizedCategory(n))).sort((a,b)=>order.get(normalizedCategory(a))-order.get(normalizedCategory(b)));
+ const rank=n=>order.get(normalizedCategory(n))??Infinity;
+ return [...names].sort((a,b)=>(rank(a)-rank(b))||a.localeCompare(b,"es"));
 }
 export function categoryComparison(current,previous,{key,kind="category"}={}){
  const totals=records=>{

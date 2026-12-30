@@ -45,7 +45,7 @@ test("PostgreSQL: PVP y tickets por empleado coinciden entre origen, cierres y s
  }
 });
 
-test("PostgreSQL: categoría ERP deduplicada, ancestros y ventas totales no multiplicadas",{
+test("PostgreSQL: sólo categorías padre 1, descendientes deduplicados y totales intactos",{
  skip:!process.env.TEST_DB_URL
 },async()=>{
  const schema="emp_cat_ci_"+process.pid;
@@ -61,10 +61,11 @@ test("PostgreSQL: categoría ERP deduplicada, ancestros y ventas totales no mult
    CREATE TABLE ${schema}.categorias(farmacia_codigo text,origen_id text,categoria_padre_id text,nombre text);
    CREATE TABLE ${schema}.articulos_categorias(farmacia_codigo text,articulo_id text,categoria_id text);
    INSERT INTO ${schema}.categorias VALUES
-    ('A','1',NULL,'Dental'),('A','2','1','Cepillos'),('A','3','1','Pasta'),
-    ('B','1',NULL,'Capilar'),('B','2','1','Champú');
+    ('A','1',NULL,'GENERAL'),('A','2','1','Dental'),('A','3','2','Cepillos'),
+    ('A','4','2','Pasta'),('A','8',NULL,'OTRAS'),('A','9','8','No incluida'),
+    ('B','1',NULL,'GENERAL'),('B','2','1','Capilar'),('B','3','2','Champú');
    INSERT INTO ${schema}.articulos_categorias VALUES
-    ('A','p','2'),('A','p','2'),('A','p','3'),('A','q','1'),('B','p','2');
+    ('A','p','3'),('A','p','3'),('A','p','4'),('A','q','2'),('A','unmapped','9'),('B','p','3');
    INSERT INTO ${schema}.fm_ventas_analitica VALUES
     ('A','erp','1','2026-11-01','p',1,15,20,4,'12',18,0,0,20,2,'1'),
     ('A','erp','1','2026-11-01','q',2,8,10,3,'12',10,0,0,10,0,'2'),
@@ -72,14 +73,17 @@ test("PostgreSQL: categoría ERP deduplicada, ancestros y ventas totales no mult
     ('B','erp','1','2026-11-01','p',1,5,7,2,'12',NULL,0,0,7,0,'1');`);
   const scope={schema,tenant:"ampedia",codes:["A","B"],from:"2026-11-01",to:"2026-11-30"};
   const service=createEmployeeHistory(db,{detailSQL:employeeCategorySQL,summarySQL:employeeMonthlySQL,sourceScopes:async()=>[],
-   tableName:"fm_employee_categories_months_v1",now:()=>"2026-12-29"});
+   tableName:"fm_employee_categories_months_v2",now:()=>"2026-12-29"});
   const rows=await service.read(scope,true);
   const find=(code,kind,family)=>rows.find(r=>r.code===code&&r.kind===kind&&r.family===family);
   assert.equal(find("A","total",null).sales,33);
   assert.equal(find("A","category","DENTAL").sales,28);
   assert.equal(find("A","category","DENTAL").tickets,1);
-  assert.equal(find("A","category","CEPILLOS").sales,18);
-  assert.equal(find("A","category","PASTA").sales,18);
+  assert.equal(find("A","category","CEPILLOS"),undefined);
+  assert.equal(find("A","category","PASTA"),undefined);
+  assert.equal(find("A","category","GENERAL"),undefined);
+  assert.equal(find("A","category","NO INCLUIDA"),undefined);
+  assert.equal(find("B","category","CHAMPÚ"),undefined);
   assert.equal(find("B","category","CAPILAR").sales,null);
   assert.equal(find("B","category","DENTAL"),undefined);
   await db.query(`DROP TABLE ${schema}.fm_ventas_analitica`);

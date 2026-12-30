@@ -126,7 +126,8 @@ export default function ListTable({rows,summaryRow,columns:providedColumns,rowKe
        c.exportValue?c.exportValue(row):c.value(row))));
   };
   return <>
-    <ReportExport kind="table" name={label} remote={serverPagination} disabled={loading||!filtered.length||!csvColumns.length} data={()=>[csvColumns.map(c=>c.exportLabel||c.label),...exportRows.map(r=>csvColumns.map(c=>c.exportValue?c.exportValue(r):c.value(r)))]}/>
+    <ReportExport kind="table" name={label} remote={serverPagination} disabled={loading||!filtered.length||!csvColumns.length} data={()=>[csvColumns.map(c=>c.exportLabel||c.label),...exportRows.map(r=>csvColumns.map(c=>c.exportValue?c.exportValue(r):c.value(r)))]}
+     colors={!externalPage&&csvColumns.some(c=>c.exportColor)?()=>exportRows.map(r=>csvColumns.slice(1).map(c=>c.exportColor?.(r))):undefined}/>
     {React.useContext(ExportScope)&&showExport&&<div className="fm-table-toolbar">
       <span className="fm-table-export-scope">{externalPage?
        "Exportación de las filas de esta página":filtered.length+" resultados disponibles"}</span>

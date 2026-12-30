@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {performanceRows,summary,employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,difference} from "./employeePerformance.js";
+import {performanceRows,summary,employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,difference,growth,compareEmployees,comparisonSummary,primaryCategories,categoryComparison} from "./employeePerformance.js";
 
 test("Peso por farmacia, códigos repetidos y medias ponderadas",()=>{
  const rows=performanceRows([
@@ -75,4 +75,46 @@ test("La matriz ERP usa categorías importadas, agrupa meses y colorea los puest
  assert.equal(rank("5",1,"DENTAL"),undefined);
  assert.equal(rank("2",1,"CAPILAR"),1);
  assert.equal(rank("1",1,"CAPILAR"),2);
+});
+
+test("Compara empleados de ambos períodos sin cruzar códigos entre farmacias y calcula medias ponderadas",()=>{
+ const a=[{pharmacyId:1,sellerId:"7",sales:120,tickets:4,units:8,average:30},
+  {pharmacyId:2,sellerId:"7",sales:50,tickets:1,units:3,average:50}];
+ const b=[{pharmacyId:1,sellerId:"7",sales:100,tickets:5,units:10,average:20},
+  {pharmacyId:2,sellerId:"8",sales:20,tickets:1,units:1,average:20}];
+ const rows=compareEmployees(a,b);
+ assert.equal(rows.length,3);
+ assert.equal(rows[0].salesGrowth,20);
+ assert.equal(rows[0].averageChange,10);
+ assert.equal(rows[1].salesPrior,null);
+ assert.equal(rows[2].sales,null);
+ assert.equal(compareEmployees(a,b,true).length,2);
+ const totals=comparisonSummary(rows);
+ assert.equal(totals.average,34);
+ assert.equal(totals.averagePrior,20);
+ assert.equal(totals.sales,170);
+ assert.equal(totals.salesPrior,120);
+ assert.equal(growth(0,100),-100);
+ assert.equal(growth(50,0),null);
+ assert.equal(growth(null,100),null);
+});
+test("Categorías principales conservan los nombres de origen y el orden del Excel",()=>{
+ assert.deepEqual(primaryCategories(["PASTA","DENTAL","Ortopedia - Botiquín","CORPORAL","Dermocosmética","CAPILAR","INFANTIL","COMPLEMENTOS ORALES"]),
+  ["Dermocosmética","CAPILAR","CORPORAL","INFANTIL","Ortopedia - Botiquín","DENTAL","COMPLEMENTOS ORALES"]);
+ assert.deepEqual(primaryCategories(["Subcategoría no identificada"]),[]);
+});
+test("Comparativa de ventas de categorías individuales y globales sin mezclar familias",()=>{
+ const a={pharmacyId:1,sellerId:"7",kind:"category",family:"DENTAL",sales:80,tickets:4,units:4};
+ const actual=[a,{...a,pharmacyId:2,sales:20,tickets:1},{...a,kind:"family",sales:999}];
+ const prior=[{...a,sales:40,tickets:2}];
+ const global=categoryComparison(actual,prior)[0];
+ assert.equal(global.sales,100);
+ assert.equal(global.growth,150);
+ assert.equal(global.average,20);
+ const individual=categoryComparison(actual,prior,{key:employeeKey(a)})[0];
+ assert.equal(individual.sales,80);
+ assert.equal(individual.growth,100);
+ assert.equal(categoryComparison(actual,[])[0].priorSales,null);
+ const individualOther=categoryComparison(actual,prior,{key:employeeKey({...a,pharmacyId:2})})[0];
+ assert.equal(individualOther.growth,null);
 });

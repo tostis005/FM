@@ -24,3 +24,11 @@ Medir en producción el mismo filtro antes/después, distinguiendo el resumen, l
 La matriz de empleados consulta las entidades `categorias` y `articulos_categorias` del esquema del cliente, asociadas por farmacia e identificador de origen. Incluye categorías directamente asignadas y sus ancestros (sin duplicar ventas dentro de cada nombre de categoría). No debe sumarse la matriz porque un artículo puede pertenecer a varias columnas. El total general sigue siendo el del documento, sin expansión de categorías. La clasificación usa la fotografía actual del maestro, no una clasificación histórica a fecha de venta.
 
 Usa el histórico independiente `fm_employee_categories_months_v1` con la misma cobertura por farmacia, mes y día. Se rellena a demanda y no reutiliza cierres de familias. El período abierto caduca a los 10 minutos y los cerrados a las 72 horas. Cambiar la clasificación de artículos puede requerir esperar al siguiente refresco del cierre. Los clientes sin las tablas importadas reciben un mensaje en la matriz sin bloquear el resto del informe.
+
+## Comparativas y exportación del informe de empleados
+
+- La tabla general compara PVP con descuento, operaciones y ticket medio contra el mismo intervalo del año anterior (medias ponderadas). «Con actividad actual» significa vendedor con movimientos del período; no equivale a empleado en alta laboral.
+- El identificador del vendedor sigue siendo farmacia + código ERP. No se consolidan códigos de distintas farmacias sin una correspondencia común.
+- Las categorías principales se priorizan por coincidencia de nombre con el informe de referencia; «Todas» permite consultar el resto de categorías importadas. La matriz, el crecimiento global y la ficha individual reutilizan las consultas de categorías y su histórico. El detalle por familias se solicita sólo cuando el usuario lo elige.
+- La exportación de página sigue el control común de Farmétrica (imprimir, PDF, PNG). Las tablas exportan todos los resultados filtrados a CSV/Excel, la matriz conserva el color de los tres primeros puestos en Excel y el gráfico exporta datos o imagen. 
+- La distinción de sociedades del Excel requiere validar los códigos de empresa de Farmatic; no se infiere un nombre de sociedad. Los datos laborales y objetivos/plus no están definidos en las fuentes analíticas utilizadas.

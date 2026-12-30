@@ -71,14 +71,14 @@ export function categoryMatrix(records,kind="family"){
  for(const r of entries){const row=keyed.get(employeeKey(r));if(row)row.categories[r.family]=r;}
  return {families,rows};
 }
-export function employeeEvolution(current,previous,period,key){
+export function employeeEvolution(current,previous,period,key,metric="average"){
  const buckets=(records)=>new Map(groupRecords(records.filter(r=>r.kind==="total"&&employeeKey(r)===key),r=>r.month)
   .map(r=>[r.month,r]));
  const a=buckets(current),b=buckets(previous);
  return monthKeys(period).map(month=>{
   const prior=(Number(month.slice(0,4))-1)+month.slice(4);
   return {month,priorMonth:prior,label:month.slice(5)+"/"+month.slice(2,4),
-   current:a.get(month)?.average??null,previous:b.get(prior)?.average??null};
+   current:a.get(month)?.[metric]??null,previous:b.get(prior)?.[metric]??null};
  });
 }
 export function difference(current,previous){
@@ -95,4 +95,59 @@ export function categoryRanks(rows,categories){
   const top=[...new Set(values.map(([,v])=>v))].sort((a,b)=>b-a).slice(0,3);
   return [category,new Map(values.filter(([,v])=>top.includes(v)).map(([key,v])=>[key,top.indexOf(v)+1]))];
  }));
+}
+
+export function growth(current,previous){
+ return Number.isFinite(current)&&Number.isFinite(previous)&&previous>0?100*(current-previous)/previous:null;
+}
+// El código de vendedor es local a la farmacia. Nunca fusionar dos códigos
+// iguales de establecimientos distintos sin un maestro de personal común.
+export function compareEmployees(current,previous,onlyCurrent=false){
+ const a=new Map(current.map(r=>[employeeKey(r),r])),b=new Map(previous.map(r=>[employeeKey(r),r]));
+ const keys=onlyCurrent?[...a.keys()]:[...new Set([...a.keys(),...b.keys()])];
+ return keys.map(key=>{
+  const now=a.get(key),prior=b.get(key),row={...(now||prior),hasCurrent:!!now,hasPrior:!!prior};
+  for(const field of ["sales","tickets","average","units","unitsPerTicket","share"]){
+   row[field]=now?.[field]??null;
+   row[field+"Prior"]=prior?.[field]??null;
+   row[field+"Change"]=difference(now?.[field],prior?.[field]);
+   row[field+"Growth"]=growth(now?.[field],prior?.[field]);
+  }
+  return row;
+ });
+}
+const normalizedCategory=name=>String(name).normalize("NFD").replace(/\p{Diacritic}/gu,"").toUpperCase().replace(/[^A-Z0-9]+/g," ").trim();
+const primaryNames=["DERMOCOSMETICA","CAPILAR","CORPORAL","INFANTIL","ORTOPEDIA BOTIQUIN","DENTAL","COMPLEMENTOS ORALES","COMPLEMENTOS ALIMENTICIOS"];
+export function primaryCategories(names){
+ const order=new Map(primaryNames.map((n,i)=>[n,i]));
+ return names.filter(n=>order.has(normalizedCategory(n))).sort((a,b)=>order.get(normalizedCategory(a))-order.get(normalizedCategory(b)));
+}
+export function categoryComparison(current,previous,{key,kind="category"}={}){
+ const totals=records=>{
+  const categories=records.filter(r=>r.kind===kind&&(!key||employeeKey(r)===key));
+  return new Map(groupRecords(categories,r=>r.family).map(r=>[r.family,r]));
+ };
+ const a=totals(current),b=totals(previous);
+ return [...new Set([...a.keys(),...b.keys()])].sort((x,y)=>x.localeCompare(y,"es")).map(name=>{
+  const now=a.get(name),prior=b.get(name);
+  return {name,sales:now?.sales??null,priorSales:prior?.sales??null,
+   variation:difference(now?.sales,prior?.sales),growth:growth(now?.sales,prior?.sales),
+   tickets:now?.tickets??null,priorTickets:prior?.tickets??null,
+   average:now?.average??null,priorAverage:prior?.average??null};
+ });
+}
+
+export function comparisonSummary(rows){
+ const aggregate=(prior)=>{
+  const active=rows.filter(r=>prior?r.hasPrior:r.hasCurrent);
+  if(!active.length)return {};
+  return summary(active.map(r=>Object.fromEntries(["sales","units","tickets"].map(k=>[k,r[prior?k+"Prior":k]]))));
+ };
+ const actual=aggregate(false),historical=aggregate(true),row={name:"Total",pharmacy:"",sellerId:""};
+ for(const field of ["sales","tickets","average","units","unitsPerTicket"]){
+  row[field]=actual[field]??null;row[field+"Prior"]=historical[field]??null;
+  row[field+"Change"]=difference(actual[field],historical[field]);
+  row[field+"Growth"]=growth(actual[field],historical[field]);
+ }
+ return row;
 }

@@ -63,10 +63,24 @@ export function employeeTotals(records){
  return performanceRows(groupRecords(records.filter(r=>r.kind==="total"),employeeKey));
 }
 const categorySiteKey=(site,name)=>JSON.stringify([String(site),name]);
+// Las farmacias tienen IDs locales; sólo unificar variantes tipográficas del
+// mismo nombre si no hay dos categorías distintas con esa clave en una farmacia.
+const categoryLabelKey=name=>String(name).replace(/^\s*\d{1,3}[. :\-]+/,"")
+ .normalize("NFD").replace(/\p{Diacritic}/gu,"").toUpperCase().replace(/[^A-Z0-9]+/g," ").trim();
 function catalogIndex(catalog,site){
  if(!Array.isArray(catalog))return null;
- const entries=catalog.filter(c=>site==null||String(c.pharmacyId)===String(site));
+ const local=new Map(),ambiguous=new Set(),labels=new Map();
+ for(const c of catalog){
+  const key=categoryLabelKey(c.name),k=categorySiteKey(c.pharmacyId,key);
+  if(local.has(k)&&local.get(k)!==String(c.categoryId))ambiguous.add(key);
+  local.set(k,String(c.categoryId));
+  const old=labels.get(key);
+  if(!old||c.name.length<old.length||(c.name.length===old.length&&c.name.localeCompare(old,"es")<0))labels.set(key,c.name);
+ }
+ const raw=catalog.filter(c=>site==null||String(c.pharmacyId)===String(site));
+ const entries=raw.map(c=>({...c,name:ambiguous.has(categoryLabelKey(c.name))?c.name:labels.get(categoryLabelKey(c.name))}));
  return {names:[...new Set(entries.map(c=>c.name))],sites:new Set(entries.map(c=>categorySiteKey(c.pharmacyId,c.name))),entries,
+  rawNames:new Map(raw.map((c,i)=>[categorySiteKey(c.pharmacyId,c.name),entries[i].name])),
   ids:new Map(entries.map(c=>[categorySiteKey(c.pharmacyId,String(c.categoryId)),c.name]))};
 }
 function linkedCategoryRecords(records,kind,master){
@@ -74,7 +88,7 @@ function linkedCategoryRecords(records,kind,master){
   if(!master)return [r];
   // El nombre del maestro puede cambiar entre el cierre y la consulta.
   const name=r.categoryId!=null?master.ids.get(categorySiteKey(r.pharmacyId,String(r.categoryId))):
-   master.sites.has(categorySiteKey(r.pharmacyId,r.family))?r.family:undefined;
+   master.rawNames.get(categorySiteKey(r.pharmacyId,r.family));
   return name==null?[]:[{...r,family:name}];
  });
 }
@@ -152,7 +166,7 @@ export function compareEmployees(current,previous,onlyCurrent=false){
 }
 const normalizedCategory=name=>String(name).normalize("NFD").replace(/\p{Diacritic}/gu,"").toUpperCase().replace(/[^A-Z0-9]+/g," ").trim();
 const primaryNames=["DERMOCOSMETICA","CAPILAR","CORPORAL","INFANTIL","ORTOPEDIA BOTIQUIN","DENTAL","COMPLEMENTOS ORALES","COMPLEMENTOS ALIMENTICIOS"];
-// El servidor ya limita las categorías por ID de padre. El nombre únicamente
+// El servidor ya limita las categorías al primer nivel comercial activo. El nombre únicamente
 // sirve para conservar el orden del Excel, nunca para excluir categorías.
 export function orderCategories(names){
  const order=new Map(primaryNames.map((n,i)=>[n,i]));

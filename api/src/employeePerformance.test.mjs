@@ -83,10 +83,14 @@ test("El ranking usa las categorías ERP del esquema autorizado, no el maestro d
  const sql=employeeCategorySQL("demo");
  assert.match(sql,/"demo"\.categorias/);
  assert.match(sql,/"demo"\.articulos_categorias/);
- assert.match(sql,/categoria_padre_id='1'/);
+ assert.match(sql,/nivel=1 AND categoria_padre_id='0'/);
+ assert.match(sql,/btrim\(entorno\)='1'/);
+ assert.match(sql,/lower\(btrim\(activa\)\) IN/);
  assert.match(sql,/p\.farmacia_codigo=t\.farmacia_codigo AND p\.categoria_padre_id=t\.descendant_id/);
  assert.match(sql,/SELECT t\.farmacia_codigo,p\.origen_id,t\.category_id,t\.name/);
- assert.match(sql,/upper\(btrim\(a\.articulo_id\)\) AS articulo_id,t\.category_id,t\.name/);
+ assert.match(sql,/upper\(btrim\(a\.articulo_id\)\) AS articulo_id,coalesce\(t\.category_id,path\.category_id\)/);
+ assert.match(sql,/leaf_level DESC NULLS LAST/);
+ assert.match(sql,/btrim\(a\.nivel_2\)/);
  assert.match(sql,/JOIN mapped m USING \(farmacia_codigo,articulo_id\)/);
  assert.match(sql,/'total' AS kind/);
  assert.match(sql,/'category' AS kind/);
@@ -119,7 +123,7 @@ test("El catálogo de categorías depende sólo del maestro autorizado, no de la
  const sql=employeeCategoryCatalogSQL("demo");
  assert.match(sql,/"demo"\.categorias/);
  assert.match(sql,/upper\(btrim\(farmacia_codigo\)\)=ANY\(\$1::text\[\]\)/);
- assert.match(sql,/FROM category_nodes WHERE categoria_padre_id='1'/);
+ assert.match(sql,/FROM category_nodes WHERE nivel=1 AND categoria_padre_id='0'/);
  assert.match(sql,/PARTITION BY farmacia_codigo,base_name/);
  assert.doesNotMatch(sql,/articulos_categorias|fm_ventas|\$2/);
  assert.throws(()=>employeeCategoryCatalogSQL('no"valido'));

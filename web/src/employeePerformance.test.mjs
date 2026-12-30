@@ -160,3 +160,16 @@ test("Un filtro de columnas obsoleto no oculta el catálogo de otra farmacia",()
  assert.equal(categoryMatrix(totals,"category",catalog).rows[0].categories.DENTAL,undefined);
  assert.equal(categoryComparison(totals,[],{catalog,priorCatalog:catalog}).find(r=>r.name==="DENTAL").sales,null);
 });
+
+test("Agrupa sólo variantes tipográficas equivalentes, manteniendo IDs locales",()=>{
+ const catalog=[{pharmacyId:1,categoryId:"409",name:"01.DÉRMOCOSMÉTICA"},{pharmacyId:2,categoryId:"31",name:"DERMOCOSMETICA"}];
+ const base={sellerId:"1",sellerName:"Empleado",pharmacy:"Farmacia",month:"2026-01",tickets:1,sales:20,units:1};
+ const records=catalog.flatMap(c=>[{...base,pharmacyId:c.pharmacyId,kind:"total"},{...base,pharmacyId:c.pharmacyId,kind:"category",categoryId:c.categoryId,family:c.name}]);
+ const matrix=categoryMatrix(records,"category",catalog);
+ assert.deepEqual(matrix.families,["DERMOCOSMETICA"]);
+ assert.equal(matrix.rows.length,2);
+ assert.ok(matrix.rows.every(r=>r.categories.DERMOCOSMETICA.sales===20));
+ assert.equal(categoryComparison(records,records,{catalog,priorCatalog:catalog})[0].sales,40);
+ const ambiguous=[...catalog,{pharmacyId:1,categoryId:"410",name:"DERMOCOSMETICA"}];
+ assert.equal(categoryMatrix(records,"category",ambiguous).families.length,2);
+});

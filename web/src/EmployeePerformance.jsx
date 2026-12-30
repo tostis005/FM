@@ -154,7 +154,7 @@ function CategoryMatrix({records,catalog,selection,setSelection,onlyCurrent,curr
      aria-label={place?euro(value)+", "+place+"º puesto":undefined}>{euro(value)}</span>;
    },align:"center",searchable:false};
  })];
- if(!families.length)return <p className="fm-so-status">No hay categorías con padre 1 importadas para las farmacias seleccionadas.</p>;
+ if(!families.length)return <p className="fm-so-status">No hay categorías comerciales activas de nivel 1 para las farmacias seleccionadas.</p>;
  return <>
   {categoryLinkWarning(records,catalog)&&<p role="status" className="fm-inline-status">Hay ventas, pero no se ha encontrado ninguna asignación a categorías principales en alguna farmacia. Revisa la importación de ArticuCat.</p>}
   <div className="fm-employee-matrix-controls">

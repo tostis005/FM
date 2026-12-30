@@ -342,12 +342,14 @@ const employeeCategoryName="upper(coalesce(nullif(btrim(nombre),''),'CATEGORÍA 
 // Si dos ID distintos de una misma farmacia comparten nombre, no ocultar uno
 // al agrupar columnas. Los nombres únicos mantienen el formato habitual.
 const employeeCategoryLabels=(schema,sites)=>`category_nodes AS MATERIALIZED (
- SELECT DISTINCT upper(btrim(farmacia_codigo)) AS farmacia_codigo,btrim(origen_id) AS origen_id,btrim(categoria_padre_id) AS categoria_padre_id,nombre
+ SELECT DISTINCT upper(btrim(farmacia_codigo)) AS farmacia_codigo,btrim(origen_id) AS origen_id,btrim(categoria_padre_id) AS categoria_padre_id,nombre,
+  CASE WHEN btrim(nivel) ~ '^[0-9]+$' THEN btrim(nivel)::numeric END AS nivel
  FROM "${schema}".categorias
  WHERE upper(btrim(farmacia_codigo))=ANY(${sites}::text[]) AND nullif(btrim(origen_id),'') IS NOT NULL
+  AND btrim(entorno)='1' AND lower(btrim(activa)) IN ('1','true','t')
 ), principal AS (
  SELECT DISTINCT farmacia_codigo,origen_id,${employeeCategoryName} AS base_name
- FROM category_nodes WHERE categoria_padre_id='1' AND origen_id<>'1'
+ FROM category_nodes WHERE nivel=1 AND categoria_padre_id='0'
 ), category_labels AS (
  SELECT farmacia_codigo,origen_id,CASE WHEN count(*) OVER(PARTITION BY farmacia_codigo,base_name)>1
   THEN base_name||' ('||origen_id||')' ELSE base_name END AS name
@@ -413,17 +415,29 @@ export function employeeCategorySQL(schema,{articles=false,synonyms=false}={}){
    ON p.farmacia_codigo=t.farmacia_codigo AND p.categoria_padre_id=t.descendant_id
  ), category_assignments AS MATERIALIZED (
   SELECT DISTINCT upper(btrim(a.farmacia_codigo)) AS farmacia_codigo,
-   upper(btrim(a.articulo_id)) AS articulo_id,t.category_id,t.name AS category
-  FROM ${q}.articulos_categorias a JOIN category_tree t
-   ON t.farmacia_codigo=upper(btrim(a.farmacia_codigo)) AND t.descendant_id=btrim(a.categoria_id)
-  WHERE upper(btrim(a.farmacia_codigo))=ANY($3::text[]) AND nullif(btrim(a.articulo_id),'') IS NOT NULL AND t.name IS NOT NULL AND $4::text IS NOT NULL
+   upper(btrim(a.articulo_id)) AS articulo_id,coalesce(t.category_id,path.category_id) AS category_id,
+   coalesce(t.name,path.name) AS category,n.nivel AS leaf_level,n.origen_id AS leaf_id
+  FROM ${q}.articulos_categorias a JOIN category_nodes n
+   ON n.farmacia_codigo=upper(btrim(a.farmacia_codigo)) AND n.origen_id=btrim(a.categoria_id)
+  LEFT JOIN category_tree t ON t.farmacia_codigo=n.farmacia_codigo AND t.descendant_id=n.origen_id
+  LEFT JOIN LATERAL (
+   SELECT min(c.origen_id) AS category_id,min(c.name) AS name FROM category_labels c
+   WHERE t.category_id IS NULL AND c.farmacia_codigo=n.farmacia_codigo
+    AND c.origen_id IN (btrim(a.nivel_1),btrim(a.nivel_2),btrim(a.nivel_3),btrim(a.nivel_4),
+      btrim(a.nivel_5),btrim(a.nivel_6),btrim(a.nivel_7),btrim(a.nivel_8))
+   HAVING count(DISTINCT c.origen_id)=1
+  ) path ON true
+  WHERE upper(btrim(a.farmacia_codigo))=ANY($3::text[]) AND nullif(btrim(a.articulo_id),'') IS NOT NULL AND $4::text IS NOT NULL
  ), raw_sales AS MATERIALIZED (
   SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,upper(btrim(v.articulo_id)) AS articulo_id,
    to_char(v.fecha,'YYYY-MM-DD') AS day,v.vendedor_id::text AS "sellerId",v.venta,v.unidades
   FROM ${lines} v
  )${keys}, mapped AS MATERIALIZED (
-  SELECT DISTINCT a.farmacia_codigo,${articleKey("a.articulo_id")} AS articulo_id,a.category_id,a.category
-  FROM category_assignments a ${articleJoin("a.farmacia_codigo","a.articulo_id")}
+  SELECT DISTINCT ON (farmacia_codigo,articulo_id) farmacia_codigo,articulo_id,category_id,category
+  FROM (SELECT a.farmacia_codigo,${articleKey("a.articulo_id")} AS articulo_id,a.category_id,a.category,a.leaf_level,a.leaf_id
+   FROM category_assignments a ${articleJoin("a.farmacia_codigo","a.articulo_id")}) classified
+  ORDER BY farmacia_codigo,articulo_id,leaf_level DESC NULLS LAST,
+   CASE WHEN leaf_id ~ '^[0-9]+$' THEN leaf_id::numeric END ASC NULLS LAST,leaf_id,category_id
  ), sales_lines AS MATERIALIZED (
   SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,${articleKey("v.articulo_id")} AS articulo_id,
    v.day,v."sellerId",v.venta,v.unidades
@@ -440,6 +454,7 @@ export function employeeCategorySQL(schema,{articles=false,synonyms=false}={}){
    CASE WHEN count(v.venta)=count(*) THEN sum(v.venta) END AS sales,
    CASE WHEN count(v.unidades)=count(*) THEN sum(v.unidades) END AS units
   FROM sales_lines v JOIN mapped m USING (farmacia_codigo,articulo_id)
+  WHERE m.category_id IS NOT NULL
   GROUP BY v.farmacia_codigo,v.sistema_origen,v.documento_id,v.day,v."sellerId",m.category_id,m.category
  )
  SELECT farmacia_codigo AS code,"sellerId",left(day,7) AS month,day,kind,family,"categoryId",
@@ -520,7 +535,7 @@ export function setupSalesOverview(app,pool,{requireTenant,employeeHistory,categ
    res.json(category?{rows:named,categories}:{rows:named});
   }catch(error){
    if(conn)await conn.query("ROLLBACK").catch(()=>{});
-   if(category&&error.code==="42P01")return res.status(409).json({error:"No están disponibles las tablas de categorías para este cliente. Comprueba la sincronización."});
+   if(category&&["42P01","42703"].includes(error.code))return res.status(409).json({error:"No están disponibles las tablas de categorías para este cliente. Comprueba la sincronización."});
    next(error);
   }
   finally{conn?.release()}

@@ -26,7 +26,7 @@ jobs:
           chmod 600 ~/.ssh/id_fm
           ssh-keyscan -T 10 -H "$VPS_HOST" > ~/.ssh/known_hosts 2>/dev/null
       - name: Auditar correspondencias reales y configuración de índices sin modificar datos
-        if: ${{ !contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_CATEGORY_KEYS') }}
+        if: ${{ !contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_CATEGORY_') }}
         shell: bash
         run: |
           set -euo pipefail
@@ -175,5 +175,46 @@ jobs:
             ) conflicts
           )
           SELECT name,CASE WHEN n=0 THEN 'no_source' WHEN matched=0 THEN 'none' WHEN matched=n THEN 'all' WHEN matched*100.0/n<5 THEN 'under_5_percent' WHEN matched*100.0/n<50 THEN 'under_half' WHEN matched*100.0/n<95 THEN 'over_half' ELSE 'nearly_all' END AS coverage FROM checks ORDER BY name;
+          ROLLBACK;
+          SQL
+
+      - name: Comprobar niveles y raíz comercial sin exponer identificadores
+        if: ${{ contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_CATEGORY_ROOTS') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/id_fm -o BatchMode=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST" \
+            'cd /opt/farmawao && docker compose exec -T db psql -X -P pager=off -v ON_ERROR_STOP=1 -U farmawao -d farmawao' <<'SQL'
+          BEGIN READ ONLY;
+          SET LOCAL statement_timeout='45s';
+          WITH nodes AS MATERIALIZED (
+            SELECT DISTINCT upper(btrim(farmacia_codigo)) site,btrim(origen_id) id,btrim(categoria_padre_id) parent,
+             btrim(nivel) lvl,btrim(entorno) env,lower(btrim(activa)) active
+            FROM ampedia.categorias
+          ), sites AS (
+            SELECT site,dense_rank() OVER(ORDER BY site) AS site_group FROM (SELECT DISTINCT site FROM nodes) s
+          )
+          SELECT site_group,lvl,CASE WHEN parent='1' THEN 'one' WHEN parent='0' THEN 'zero' WHEN nullif(parent,'') IS NULL THEN 'empty' ELSE 'other' END AS parent_kind,
+           env,active,count(*) AS catalog_nodes
+          FROM nodes JOIN sites USING(site) WHERE lvl IN ('0','1','2') OR parent IN ('0','1')
+          GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,4,5;
+          WITH nodes AS MATERIALIZED (
+            SELECT DISTINCT upper(btrim(farmacia_codigo)) site,btrim(origen_id) id,btrim(categoria_padre_id) parent,
+             btrim(nivel) lvl,btrim(entorno) env,lower(btrim(activa)) active
+            FROM ampedia.categorias
+          ), sites AS (
+            SELECT site,dense_rank() OVER(ORDER BY site) AS site_group FROM (SELECT DISTINCT site FROM nodes) s
+          ), a AS MATERIALIZED (
+            SELECT DISTINCT upper(btrim(farmacia_codigo)) site,btrim(categoria_id) id,btrim(nivel_1) n1,btrim(nivel_2) n2
+            FROM ampedia.articulos_categorias
+          ), path AS MATERIALIZED (
+            SELECT a.site,n.id,n.lvl,n.parent,n.env,n.active,'leaf' field FROM a JOIN nodes n USING(site,id)
+            UNION ALL SELECT a.site,n.id,n.lvl,n.parent,n.env,n.active,'level_1' FROM a JOIN nodes n ON n.site=a.site AND n.id=a.n1
+            UNION ALL SELECT a.site,n.id,n.lvl,n.parent,n.env,n.active,'level_2' FROM a JOIN nodes n ON n.site=a.site AND n.id=a.n2
+          )
+          SELECT site_group,field,lvl,CASE WHEN parent='1' THEN 'one' WHEN parent='0' THEN 'zero' WHEN nullif(parent,'') IS NULL THEN 'empty' ELSE 'other' END AS parent_kind,
+           env,active,count(DISTINCT id) AS category_nodes
+          FROM path JOIN sites USING(site)
+          GROUP BY 1,2,3,4,5,6 ORDER BY 1,2,3,4,5,6;
           ROLLBACK;
           SQL

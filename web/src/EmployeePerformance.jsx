@@ -7,7 +7,7 @@ import {useSalesOverviewData} from "./SalesOverview.jsx";
 import {KpiValue} from "./LoadingState.jsx";
 import ListTable from "./ListTable.jsx";
 import {euro,decimal,integer,percentage} from "./localeES.js";
-import {employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,difference,summary,growth,compareEmployees,comparisonSummary,orderCategories,categoryComparison} from "./employeePerformance.js";
+import {employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,difference,summary,growth,compareEmployees,comparisonSummary,selectCategories,categoryComparison} from "./employeePerformance.js";
 import {BarChart,Bar,XAxis,YAxis,Tooltip,Legend,CartesianGrid,ResponsiveContainer} from "recharts";
 import {ReportExport} from "./ReportExport.jsx";
 import {Users,TrendingUp,Layers3,UserRound,Table2} from "lucide-react";
@@ -63,15 +63,15 @@ function CategoryPicker({options,selection,setSelection}){
  return <div className="fm-employee-category-picker" data-report-filter={chosen.length?"Categorías: "+chosen.join(", "):"Todas las categorías"}>
   <MultiSelectFilter label="Categorías" options={options} value={chosen} onChange={setSelection} placeholder="Todas las categorías"/>
   <button type="button" className="btn btn-secondary btn-sm" onClick={()=>setSelection([])}>Todas</button>
+  <small>{chosen.length||options.length} de {options.length} categorías</small>
  </div>;
-}
-function categorySelection(options,selection){
- return orderCategories(selection?.length?options.filter(f=>selection.includes(f)):options);
 }
 function CategoryComparison({current,prior,employee,kind="category",selection,title}){
  const actual=recordsOf(current),historical=ready(prior)?recordsOf(prior):[];
- const data=useMemo(()=>categoryComparison(actual,historical,{kind,key:employee?employeeKey(employee):undefined}),[actual,historical,kind,employee]);
- const visible=kind==="category"?categorySelection(data.map(r=>r.name),selection):data.map(r=>r.name);
+ const catalog=current.data?.categories,priorCatalog=prior.data?.categories;
+ const data=useMemo(()=>categoryComparison(actual,historical,{kind,key:employee?employeeKey(employee):undefined,
+  catalog,priorCatalog,priorReady:ready(prior)}),[actual,historical,kind,employee,catalog,priorCatalog,prior.status]);
+ const visible=kind==="category"?selectCategories(data.map(r=>r.name),selection):data.map(r=>r.name);
  const filtered=visible.map(name=>data.find(r=>r.name===name)).filter(Boolean);
  return <section className="card fm-so-family">
   <SalesCardHeading icon={Layers3} title={title}/>
@@ -139,9 +139,9 @@ function EmployeeDetail({employee,current,prior,currentRecords,priorRecords,peri
   </section>
  </>;
 }
-function CategoryMatrix({records,selection,setSelection,onlyCurrent,currentKeys}){
- const {families,rows}=useMemo(()=>categoryMatrix(records,"category"),[records]);
- const visible=categorySelection(families,selection);
+function CategoryMatrix({records,catalog,selection,setSelection,onlyCurrent,currentKeys}){
+ const {families,rows}=useMemo(()=>categoryMatrix(records,"category",catalog),[records,catalog]);
+ const visible=selectCategories(families,selection);
  const cohort=onlyCurrent?rows.filter(r=>currentKeys.has(employeeKey(r))):rows;
  const ranks=useMemo(()=>categoryRanks(cohort,families),[cohort,families]);
  const cols=[...identityColumns,...visible.map(f=>{
@@ -154,7 +154,7 @@ function CategoryMatrix({records,selection,setSelection,onlyCurrent,currentKeys}
      aria-label={place?euro(value)+", "+place+"º puesto":undefined}>{euro(value)}</span>;
    },align:"center",searchable:false};
  })];
- if(!families.length)return <p className="fm-so-status">No hay ventas vinculadas a categorías importadas en este período y farmacias.</p>;
+ if(!families.length)return <p className="fm-so-status">No hay categorías con padre 1 importadas para las farmacias seleccionadas.</p>;
  return <>
   <div className="fm-employee-matrix-controls">
    <CategoryPicker options={families} selection={selection} setSelection={setSelection}/>
@@ -165,7 +165,7 @@ function CategoryMatrix({records,selection,setSelection,onlyCurrent,currentKeys}
   <ListTable rows={cohort} columns={cols} rowKey={employeeKey}
    tableClass="fm-employee-category-matrix" defaultSort={{key:visible.length?"category:"+visible[0]:"name",direction:visible.length?"desc":"asc"}}
    label="Ventas por empleado y categoría" exportFileName="Ventas por empleado y categoría"/>
-  <small>Los empates comparten puesto. Un artículo puede pertenecer a varias categorías; las columnas no deben sumarse.</small>
+  <small>0 €: sin ventas vinculadas; —: importe desconocido o categoría no disponible en la farmacia. Las columnas no deben sumarse.</small>
  </>;
 }
 
@@ -238,7 +238,7 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
   {!period.valid?<p role="alert">{period.reason}</p>:
    result.status==="error"?<p className="fm-so-status fm-so-error" role="alert">{result.error}</p>:
    result.status==="loading"?<p className="fm-so-status" role="status">{result.message||"Consultando tickets por empleado…"}</p>:
-   !rows.length&&comparison.status==="ready"&&!priorRows.length?<p className="fm-so-status">No hay tickets para esta selección ni para el año anterior.</p>:<>
+   <>
     <div className="fm-demo-kpis">{indicators.map(col=>
      <div key={col.key} className="card fm-demo-kpi"><span>{col.label}</span>
       <KpiValue loading={false} label={col.label} value={col.render(totals)}/>
@@ -265,7 +265,7 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
       <button type="button" aria-pressed={matrixPeriod==="previous"} className={matrixPeriod==="previous"?"is-active":""} onClick={()=>setMatrixPeriod("previous")}>Año anterior</button>
      </div>
      {!ready(matrixResult)?<QueryStatus result={matrixResult} label="Consultando categorías importadas…"/>:
-      <CategoryMatrix records={recordsOf(matrixResult)} selection={categorySelectionState} setSelection={setCategorySelection} onlyCurrent={onlyCurrent} currentKeys={currentKeys}/>}
+      <CategoryMatrix records={recordsOf(matrixResult)} catalog={matrixResult.data?.categories} selection={categorySelectionState} setSelection={setCategorySelection} onlyCurrent={onlyCurrent} currentKeys={currentKeys}/>}
     </section>
     <CategoryComparison current={categories} prior={priorCategories} selection={categorySelectionState} title="Crecimiento por categoría"/>
     <section className="card fm-so-family">

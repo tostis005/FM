@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {setupSalesOverview,employeePerformanceSQL,employeePerformanceDetailSQL,employeeMonthlySQL,employeeCategorySQL} from "./salesOverview.js";
+import {setupSalesOverview,employeePerformanceSQL,employeePerformanceDetailSQL,employeeMonthlySQL,employeeCategorySQL,employeeCategoryCatalogSQL} from "./salesOverview.js";
 import {retailLines} from "./retailSales.js";
 
 test("La consulta conserva la identidad del documento y el PVP de Sell out",()=>{
@@ -96,7 +96,11 @@ test("El ranking usa las categorías ERP del esquema autorizado, no el maestro d
 test("La ruta de categorías usa el mismo control de acceso y el histórico independiente",async()=>{
  let route,scope;
  const app={get(path,fn){if(path.endsWith("/rendimiento-empleados-categorias"))route=fn}};
- setupSalesOverview(app,{}, {requireTenant:()=>[],categoryHistory:{async read(s,detail){
+ const pool={async query(q){
+  assert.deepEqual(q.values,[["ABA"]]);assert.match(q.text,/FROM category_labels/);
+  return {rows:[{code:"ABA",categoryId:"7",name:"DENTAL"},{code:"ABA",categoryId:"9",name:"SIN VENTAS"}]};
+ }};
+ setupSalesOverview(app,pool, {requireTenant:()=>[],categoryHistory:{async read(s,detail){
   scope=s;assert.equal(detail,true);return [{code:"ABA",kind:"category",family:"DENTAL",sellerId:"1",sales:30}];
  }}});
  const req={context:{role:"gestor",client:{schema:"demo",slug:"test"},sections:{ventas:true},modules:{ventas:true},
@@ -108,4 +112,14 @@ test("La ruta de categorías usa el mismo control de acceso y el histórico inde
  req.query.farmacias="1";await run();assert.deepEqual(scope.codes,["ABA"]);
  assert.equal(res.data.rows[0].family,"DENTAL");
  assert.equal(res.data.rows[0].pharmacyId,1);
+ assert.deepEqual(res.data.categories,[{categoryId:"7",name:"DENTAL",pharmacyId:1},{categoryId:"9",name:"SIN VENTAS",pharmacyId:1}]);
+});
+
+test("El catálogo de categorías depende sólo del maestro autorizado, no de las ventas ni del histórico",()=>{
+ const sql=employeeCategoryCatalogSQL("demo");
+ assert.match(sql,/"demo"\.categorias/);
+ assert.match(sql,/farmacia_codigo=ANY\(\$1::text\[\]\) AND categoria_padre_id='1'/);
+ assert.match(sql,/PARTITION BY farmacia_codigo,base_name/);
+ assert.doesNotMatch(sql,/articulos_categorias|fm_ventas|\$2/);
+ assert.throws(()=>employeeCategoryCatalogSQL('no"valido'));
 });

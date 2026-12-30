@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import pg from "pg";
-import {employeeMonthlySQL,employeePerformanceDetailSQL,employeeCategorySQL} from "./salesOverview.js";
+import {employeeMonthlySQL,employeePerformanceDetailSQL,employeeCategorySQL,employeeCategoryCatalogSQL} from "./salesOverview.js";
 import {createEmployeeHistory} from "./employeeHistory.js";
 
 test("PostgreSQL: PVP y tickets por empleado coinciden entre origen, cierres y subrangos",{
@@ -62,7 +62,8 @@ test("PostgreSQL: sólo categorías padre 1, descendientes deduplicados y totale
    CREATE TABLE ${schema}.articulos_categorias(farmacia_codigo text,articulo_id text,categoria_id text);
    INSERT INTO ${schema}.categorias VALUES
     ('A','1',NULL,'GENERAL'),('A','2','1','Dental'),('A','3','2','Cepillos'),
-    ('A','4','2','Pasta'),('A','8',NULL,'OTRAS'),('A','9','8','No incluida'),
+    ('A','4','2','Pasta'),('A','6','1','Sin ventas'),('A','7','1','Nutrición'),('A','10','1','Nutrición'),('A','11','1',''),
+    ('A','8',NULL,'OTRAS'),('A','9','8','No incluida'),
     ('B','1',NULL,'GENERAL'),('B','2','1','Capilar'),('B','3','2','Champú');
    INSERT INTO ${schema}.articulos_categorias VALUES
     ('A','p','3'),('A','p','3'),('A','p','4'),('A','q','2'),('A','unmapped','9'),('B','p','3');
@@ -73,7 +74,10 @@ test("PostgreSQL: sólo categorías padre 1, descendientes deduplicados y totale
     ('B','erp','1','2026-11-01','p',1,5,7,2,'12',NULL,0,0,7,0,'1');`);
   const scope={schema,tenant:"ampedia",codes:["A","B"],from:"2026-11-01",to:"2026-11-30"};
   const service=createEmployeeHistory(db,{detailSQL:employeeCategorySQL,summarySQL:employeeMonthlySQL,sourceScopes:async()=>[],
-   tableName:"fm_employee_categories_months_v2",now:()=>"2026-12-29"});
+   tableName:"fm_employee_categories_months_v3",now:()=>"2026-12-29"});
+  const catalog=await db.query(employeeCategoryCatalogSQL(schema),[scope.codes]);
+  assert.deepEqual(catalog.rows.filter(r=>r.code==="A").map(r=>r.name).sort(),["CATEGORÍA 11","DENTAL","NUTRICIÓN (10)","NUTRICIÓN (7)","SIN VENTAS"].sort());
+  assert.deepEqual(catalog.rows.filter(r=>r.code==="B").map(r=>r.name),["CAPILAR"]);
   const rows=await service.read(scope,true);
   const find=(code,kind,family)=>rows.find(r=>r.code===code&&r.kind===kind&&r.family===family);
   assert.equal(find("A","total",null).sales,33);

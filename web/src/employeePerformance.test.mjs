@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {performanceRows,summary,employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,difference,growth,compareEmployees,comparisonSummary,orderCategories,categoryComparison} from "./employeePerformance.js";
+import {performanceRows,summary,employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,difference,growth,compareEmployees,comparisonSummary,orderCategories,selectCategories,categoryComparison} from "./employeePerformance.js";
 
 test("Peso por farmacia, códigos repetidos y medias ponderadas",()=>{
  const rows=performanceRows([
@@ -117,4 +117,34 @@ test("Comparativa de ventas de categorías individuales y globales sin mezclar f
  assert.equal(categoryComparison(actual,[])[0].priorSales,null);
  const individualOther=categoryComparison(actual,prior,{key:employeeKey({...a,pharmacyId:2})})[0];
  assert.equal(individualOther.growth,null);
+});
+
+test("El maestro aporta todas las columnas, incluso sin ventas, y distingue cero de PVP desconocido",()=>{
+ const base={pharmacyId:1,sellerId:"7",sales:80,tickets:4,units:4};
+ const catalog=[{pharmacyId:1,categoryId:"2",name:"DENTAL"},{pharmacyId:1,categoryId:"3",name:"SIN VENTAS"},
+  {pharmacyId:2,categoryId:"4",name:"CAPILAR"}];
+ const actual=[{...base,kind:"total"},{...base,kind:"category",family:"DENTAL",sales:null},
+  {...base,kind:"category",family:"ANTIGUA",sales:100}];
+ const {families,rows}=categoryMatrix(actual,"category",catalog);
+ assert.deepEqual(families,["CAPILAR","DENTAL","SIN VENTAS"]);
+ assert.equal(rows[0].categories["SIN VENTAS"].sales,0);
+ assert.equal(rows[0].categories.DENTAL.sales,null);
+ assert.equal(rows[0].categories.CAPILAR,undefined);
+ assert.equal(rows[0].categories.ANTIGUA,undefined);
+ assert.equal(categoryRanks(rows,families).get("SIN VENTAS").size,0);
+ assert.deepEqual(categoryMatrix([],"category",catalog).families,families);
+ assert.deepEqual(categoryMatrix(actual,"category",[]).families,[]);
+ const comp=categoryComparison(actual,[],{catalog,priorCatalog:catalog});
+ assert.equal(comp.find(r=>r.name==="SIN VENTAS").sales,0);
+ assert.equal(comp.find(r=>r.name==="SIN VENTAS").priorSales,0);
+ assert.equal(comp.find(r=>r.name==="DENTAL").sales,null);
+ assert.equal(comp.find(r=>r.name==="ANTIGUA"),undefined);
+ const individual=categoryComparison(actual,[],{key:employeeKey(base),catalog,priorCatalog:catalog,priorReady:false});
+ assert.deepEqual(individual.map(r=>r.name),["DENTAL","SIN VENTAS"]);
+ assert.equal(individual[1].priorSales,null);
+});
+
+test("Un filtro de columnas obsoleto no oculta el catálogo de otra farmacia",()=>{
+ assert.deepEqual(selectCategories(["CAPILAR","DENTAL"],["ANTIGUA"]),["CAPILAR","DENTAL"]);
+ assert.deepEqual(selectCategories(["CAPILAR","DENTAL"],["DENTAL"]),["DENTAL"]);
 });

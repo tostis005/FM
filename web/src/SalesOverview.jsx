@@ -28,6 +28,7 @@ export function useSalesOverviewData(resource,{clientSlug,period,pharmacyIds,rel
     {token,status:"loading"});
    // El primer cierre mensual puede tardar en prepararse. No interrumpir
    // consultas válidas a los 40 s; la API tiene un límite mayor y controlado.
+   const categoryResource=resource==="rendimiento-empleados-categorias";
    const employeeResource=["rendimiento-empleados-mensual","rendimiento-empleados-detalle","rendimiento-empleados-categorias"].includes(resource);
    const windows=["ticket-medio-rapido","ticket-actividad","ticket-familias"].includes(resource)||employeeResource?
     salesTicketWindows(period.from,period.to):null;
@@ -55,7 +56,7 @@ export function useSalesOverviewData(resource,{clientSlug,period,pharmacyIds,rel
       if(resource==="ticket-medio-rapido"&&(!Array.isArray(part.pharmacies)||!Number.isFinite(Number(part.tickets)))||
        resource==="ticket-actividad"&&(!Array.isArray(part.sellers)||!Array.isArray(part.series))||
        resource==="ticket-familias"&&!Array.isArray(part.families)||
-       employeeResource&&!Array.isArray(part.rows))
+       employeeResource&&!Array.isArray(part.rows)||categoryResource&&!Array.isArray(part.categories))
        throw Error("Respuesta de tickets incompleta");
       return part;
      },{concurrency:resource==="ticket-familias"||employeeResource?1:2,onProgress:(done,total)=>{
@@ -66,7 +67,7 @@ export function useSalesOverviewData(resource,{clientSlug,period,pharmacyIds,rel
      if(!controller.signal.aborted)setResult({token,status:"ready",
       data:resource==="ticket-medio-rapido"?mergeSalesTicketCounts(parts):
        resource==="ticket-actividad"?mergeTicketActivity(parts):
-       employeeResource?{rows:parts.flatMap(p=>p.rows)}:mergeTicketFamilies(parts)});
+       employeeResource?{rows:parts.flatMap(p=>p.rows),...(categoryResource?{categories:[...new Map(parts.flatMap(p=>p.categories).map(c=>[JSON.stringify([c.pharmacyId,c.categoryId]),c])).values()]}:{})}:mergeTicketFamilies(parts)});
      return;
     }
     if(resource==="ticket-actividad")params.set("granularidad",granularity||"month");
@@ -86,6 +87,7 @@ export function useSalesOverviewData(resource,{clientSlug,period,pharmacyIds,rel
      return;
     }
     if(!response.ok)throw Error(data.error||"No se pudo consultar el análisis");
+    if(categoryResource&&(!Array.isArray(data.categories)||!Array.isArray(data.rows)))throw Error("Respuesta incompleta del maestro de categorías");
     setResult({token,status:"ready",data});
    }catch(error){
     clearTimeout(timeout);

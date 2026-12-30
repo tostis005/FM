@@ -336,14 +336,32 @@ export function employeeMonthlySQL(schema){
 // Sólo se muestran categorías ERP cuyo padre es 1. Las asignaciones de sus
 // descendientes se atribuyen a la categoría principal, sin duplicar artículos
 // cuando existan varias líneas o varias subcategorías de la misma categoría.
+// El catálogo no depende de las ventas ni de los cierres históricos. Se consulta
+// directamente al maestro para incluir incluso categorías sin artículos o ventas.
+const employeeCategoryName="upper(coalesce(nullif(btrim(nombre),''),'CATEGORÍA '||origen_id))";
+// Si dos ID distintos de una misma farmacia comparten nombre, no ocultar uno
+// al agrupar columnas. Los nombres únicos mantienen el formato habitual.
+const employeeCategoryLabels=(schema,sites)=>`principal AS (
+ SELECT farmacia_codigo,origen_id,${employeeCategoryName} AS base_name
+ FROM "${schema}".categorias
+ WHERE farmacia_codigo=ANY(${sites}::text[]) AND categoria_padre_id='1'
+), category_labels AS (
+ SELECT farmacia_codigo,origen_id,CASE WHEN count(*) OVER(PARTITION BY farmacia_codigo,base_name)>1
+  THEN base_name||' ('||origen_id||')' ELSE base_name END AS name
+ FROM principal
+)`;
+export function employeeCategoryCatalogSQL(schema){
+ if(!SCHEMA.test(schema))throw Error("Esquema SQL no permitido");
+ return `WITH ${employeeCategoryLabels(schema,"$1")}
+ SELECT farmacia_codigo AS code,origen_id AS "categoryId",name
+ FROM category_labels ORDER BY code,name,"categoryId"`;
+}
 export function employeeCategorySQL(schema){
  const lines=retailLines(schema,"$3","$1","$2",{includeDocument:true,includeSeller:true});
  const q='"'+schema+'"';
- return `WITH RECURSIVE category_tree AS (
-  SELECT farmacia_codigo,origen_id AS descendant_id,origen_id AS category_id,
-   upper(nullif(btrim(nombre),'')) AS name
-  FROM ${q}.categorias
-  WHERE farmacia_codigo=ANY($3::text[]) AND categoria_padre_id='1'
+ return `WITH RECURSIVE ${employeeCategoryLabels(schema,"$3")}, category_tree AS (
+  SELECT farmacia_codigo,origen_id AS descendant_id,origen_id AS category_id,name
+  FROM category_labels
   UNION
   SELECT t.farmacia_codigo,p.origen_id,t.category_id,t.name
   FROM category_tree t JOIN ${q}.categorias p
@@ -416,9 +434,17 @@ export function setupSalesOverview(app,pool,{requireTenant,employeeHistory,categ
     return res.status(403).json({error:"Acceso a ventas no autorizado"});
    const s=salesScope(req,res);if(!s)return;
    res.setHeader("Cache-Control","private, no-store");
-   if(!s.ids.length)return res.json({rows:[]});
+   if(!s.ids.length)return res.json(category?{rows:[],categories:[]}:{rows:[]});
    const sites=new Map(ctx.pharmacies.filter(p=>s.ids.includes(Number(p.id)))
     .map(p=>[String(p.databaseCode||p.sourceCode).trim().toUpperCase(),p]));
+   let categories;
+   if(category){
+    const catalog=await pool.query({text:employeeCategoryCatalogSQL(s.schema),values:[s.codes],query_timeout:8000});
+    categories=catalog.rows.flatMap(({code,...row})=>{
+     const site=sites.get(String(code).trim().toUpperCase());
+     return site?[{...row,pharmacyId:site.id}]:[];
+    });
+   }
    let rows;
    const history=category?categoryHistory:employeeHistory;
    if(history)rows=await history.read(s,detail);
@@ -438,7 +464,7 @@ export function setupSalesOverview(app,pool,{requireTenant,employeeHistory,categ
    let named=records;
    try{named=await nameCommercialRows(pool,ctx,records)}
    catch{ /* El código sigue identificando al empleado si falta el maestro. */ }
-   res.json({rows:named});
+   res.json(category?{rows:named,categories}:{rows:named});
   }catch(error){
    if(conn)await conn.query("ROLLBACK").catch(()=>{});
    if(category&&error.code==="42P01")return res.status(409).json({error:"No están disponibles las tablas de categorías para este cliente. Comprueba la sincronización."});

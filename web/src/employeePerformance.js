@@ -62,12 +62,25 @@ function groupRecords(records,key){
 export function employeeTotals(records){
  return performanceRows(groupRecords(records.filter(r=>r.kind==="total"),employeeKey));
 }
-export function categoryMatrix(records,kind="family"){
- const families=[...new Set(records.filter(r=>r.kind===kind).map(r=>r.family))]
+const categorySiteKey=(site,name)=>JSON.stringify([String(site),name]);
+function catalogIndex(catalog,site){
+ if(!Array.isArray(catalog))return null;
+ const entries=catalog.filter(c=>site==null||String(c.pharmacyId)===String(site));
+ return {names:[...new Set(entries.map(c=>c.name))],sites:new Set(entries.map(c=>categorySiteKey(c.pharmacyId,c.name)))};
+}
+export function categoryMatrix(records,kind="family",catalog){
+ const master=kind==="category"?catalogIndex(catalog):null;
+ const categoryRecords=records.filter(r=>r.kind===kind&&(!master||master.sites.has(categorySiteKey(r.pharmacyId,r.family))));
+ const families=(master?master.names:[...new Set(categoryRecords.map(r=>r.family))])
   .sort((a,b)=>a==="Sin clasificar"?1:b==="Sin clasificar"?-1:a.localeCompare(b,"es"));
- const entries=groupRecords(records.filter(r=>r.kind===kind),r=>JSON.stringify([employeeKey(r),r.family]));
+ const entries=groupRecords(categoryRecords,r=>JSON.stringify([employeeKey(r),r.family]));
  const rows=employeeTotals(records).map(r=>({...r,categories:Object.create(null)}));
  const keyed=new Map(rows.map(r=>[employeeKey(r),r]));
+ // Sólo un cero cuando la categoría existe en esa farmacia y no hay ventas
+ // vinculadas. Una categoría ausente del maestro local sigue siendo desconocida.
+ if(master)for(const row of rows)for(const name of families){
+  if(master.sites.has(categorySiteKey(row.pharmacyId,name)))row.categories[name]=metrics(0,0,0);
+ }
  for(const r of entries){const row=keyed.get(employeeKey(r));if(row)row.categories[r.family]=r;}
  return {families,rows};
 }
@@ -125,14 +138,24 @@ export function orderCategories(names){
  const rank=n=>order.get(normalizedCategory(n))??Infinity;
  return [...names].sort((a,b)=>(rank(a)-rank(b))||a.localeCompare(b,"es"));
 }
-export function categoryComparison(current,previous,{key,kind="category"}={}){
- const totals=records=>{
-  const categories=records.filter(r=>r.kind===kind&&(!key||employeeKey(r)===key));
+export function selectCategories(options,selection){
+ const selected=options.filter(name=>selection?.includes(name));
+ return orderCategories(selected.length?selected:options);
+}
+export function categoryComparison(current,previous,{key,kind="category",catalog,priorCatalog,priorReady=true}={}){
+ const pharmacy=key?JSON.parse(key)[0]:null;
+ const master=kind==="category"?catalogIndex(catalog,pharmacy):null;
+ const priorMaster=kind==="category"?catalogIndex(priorCatalog,pharmacy):null;
+ const totals=(records,lookup)=>{
+  const categories=records.filter(r=>r.kind===kind&&(!key||employeeKey(r)===key)&&
+   (!lookup||lookup.sites.has(categorySiteKey(r.pharmacyId,r.family))));
   return new Map(groupRecords(categories,r=>r.family).map(r=>[r.family,r]));
  };
- const a=totals(current),b=totals(previous);
- return [...new Set([...a.keys(),...b.keys()])].sort((x,y)=>x.localeCompare(y,"es")).map(name=>{
-  const now=a.get(name),prior=b.get(name);
+ const a=totals(current,master),b=totals(previous,priorMaster);
+ const names=master?master.names:[...new Set([...a.keys(),...b.keys()])];
+ return names.sort((x,y)=>x.localeCompare(y,"es")).map(name=>{
+  const now=a.get(name)??(master?.names.includes(name)?metrics(0,0,0):null);
+  const prior=priorReady?(b.get(name)??(priorMaster?.names.includes(name)?metrics(0,0,0):null)):null;
   return {name,sales:now?.sales??null,priorSales:prior?.sales??null,
    variation:difference(now?.sales,prior?.sales),growth:growth(now?.sales,prior?.sales),
    tickets:now?.tickets??null,priorTickets:prior?.tickets??null,

@@ -220,16 +220,20 @@ jobs:
           SQL
 
       - uses: actions/checkout@v4
-        if: ${{ contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_CATEGORY_FIXED') }}
+        if: ${{ (contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_CATEGORY_FIXED') || contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_CATEGORY_TARGET')) }}
       - name: Contrastar cruce numérico comercial con ventas reales (solo lectura)
-        if: ${{ contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_CATEGORY_FIXED') }}
+        env:
+          TARGET_CHECK: ${{ contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_CATEGORY_TARGET') }}
+        if: ${{ (contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_CATEGORY_FIXED') || contains(github.event.head_commit.message, 'AUDIT_EMPLOYEE_CATEGORY_TARGET')) }}
         shell: bash
         run: |
           set -euo pipefail
           node --input-type=module <<'JS' > /tmp/fm-employee-category-check.sql
           import {employeeCategorySQL} from './api/src/salesOverview.js';
           console.log("BEGIN READ ONLY; SET LOCAL statement_timeout='100s'; SET LOCAL enable_nestloop=off; SET LOCAL jit=off;");
-          console.log("SELECT array_agg(DISTINCT upper(btrim(farmacia_codigo)))::text AS codes FROM ampedia.categorias WHERE btrim(entorno)='1' AND btrim(nivel)='1' AND btrim(categoria_padre_id)='0' AND lower(btrim(activa)) IN ('1','true','t') " + String.raw`\gset`);
+          const target=process.env.TARGET_CHECK==="true";
+          if(target)console.log("SELECT CASE WHEN upper(btrim(farmacia_codigo))='ABA' THEN 'target' ELSE 'other' END AS site_kind, CASE WHEN count(*)=1000 THEN 'exactly_1000' WHEN count(*)<1000 THEN 'less_than_1000' WHEN count(*)<5000 THEN '1001_to_4999' ELSE '5000_or_more' END AS assignment_size FROM ampedia.articulos_categorias GROUP BY upper(btrim(farmacia_codigo)) ORDER BY site_kind,assignment_size;");
+          console.log("SELECT array_agg(DISTINCT upper(btrim(farmacia_codigo)))::text AS codes FROM ampedia.categorias WHERE btrim(entorno)='1' AND btrim(nivel)='1' AND btrim(categoria_padre_id)='0' AND lower(btrim(activa)) IN ('1','true','t') " + (target?"AND upper(btrim(farmacia_codigo))='ABA' ":"") + String.raw`\gset`);
           console.log("SELECT count(*)=3 AS use_synonyms FROM information_schema.columns WHERE table_schema='ampedia' AND table_name='sinonimos' AND column_name IN ('farmacia_codigo','articulo_id','codigo') " + String.raw`\gset`);
           console.log(String.raw`\if :use_synonyms`);
           function check(synonyms){

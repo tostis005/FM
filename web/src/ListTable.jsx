@@ -182,7 +182,7 @@ export default function ListTable({rows,summaryRow,columns:providedColumns,rowKe
              onClick={e=>e.stopPropagation()} onKeyDown={e=>e.stopPropagation()}
              onChange={e=>{e.stopPropagation();toggleSelection(String(rowKey(row)))}}/>
            </td>}
-          {columns.map(col=><td key={col.key} className={columnClass(col)}>{col.render?col.render(row):String(col.value(row)??"—")}</td>)}
+          {columns.map(col=><td key={col.key} className={[columnClass(col),col.cellClassName?.(row)].filter(Boolean).join(" ")}>{col.render?col.render(row):String(col.value(row)??"—")}</td>)}
         </tr>
         {renderExpandedRow&&expandedRowKeys.includes(String(rowKey(row)))&&<tr className="fm-expanded-row">
          <td colSpan={columns.length+(selection?1:0)}>{renderExpandedRow(row)}</td>

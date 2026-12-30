@@ -30,7 +30,7 @@ import {setupSalesSummary} from "./salesSummary.js";
 import {setupSalesTotals} from "./salesTotals.js";
 import {setupDashboardConsolidations} from "./dashboardConsolidationService.js";
 import {setupSalesInsights} from "./salesInsights.js";
-import {setupSalesOverview,employeeMonthlySQL,employeePerformanceDetailSQL} from "./salesOverview.js";
+import {setupSalesOverview,employeeMonthlySQL,employeePerformanceDetailSQL,employeeCategorySQL} from "./salesOverview.js";
 import {createEmployeeHistory} from "./employeeHistory.js";
 import {setupSalesLaboratories,startSellOutHistory} from "./salesLaboratories.js";
 import {setupSalesActivity} from "./salesActivity.js";
@@ -198,7 +198,10 @@ const dashboardCache=setupDashboardConsolidations(app,pool,{requireTenant});
 setupSalesTotals(app,pool,{requireTenant,consolidations:dashboardCache});
 setupSalesInsights(app,pool,{requireTenant});
 const employeeHistory=createEmployeeHistory(pool,{detailSQL:employeePerformanceDetailSQL,summarySQL:employeeMonthlySQL,sourceScopes:dashboardCache.sourceScopes});
-setupSalesOverview(app,pool,{requireTenant,employeeHistory});
+// Caché separada para no reutilizar los cierres del maestro de familias.
+const categoryHistory=createEmployeeHistory(pool,{detailSQL:employeeCategorySQL,summarySQL:employeeMonthlySQL,
+ sourceScopes:dashboardCache.sourceScopes,tableName:"fm_employee_categories_months_v1"});
+setupSalesOverview(app,pool,{requireTenant,employeeHistory,categoryHistory});
 setupSalesLaboratories(app,pool,{requireTenantModule});
 setupSalesActivity(app,pool,{requireTenant});
 setupSalesPanorama(app,pool,{requireTenant});

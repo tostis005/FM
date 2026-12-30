@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {setupSalesOverview,employeePerformanceSQL,employeePerformanceDetailSQL,employeeMonthlySQL} from "./salesOverview.js";
+import {setupSalesOverview,employeePerformanceSQL,employeePerformanceDetailSQL,employeeMonthlySQL,employeeCategorySQL} from "./salesOverview.js";
 import {retailLines} from "./retailSales.js";
 
 test("La consulta conserva la identidad del documento y el PVP de Sell out",()=>{
@@ -77,4 +77,33 @@ test("El resumen mensual evita el maestro de familias y ambas consultas reutiliz
   assert.equal((sql.match(/fm_ventas_cabeceras/g)||[]).length,1);
   assert.match(sql,/pvp_con_descuento AS venta/);
  }
+});
+
+test("El ranking usa las categorías ERP del esquema autorizado, no el maestro de familias",()=>{
+ const sql=employeeCategorySQL("demo");
+ assert.match(sql,/"demo"\.categorias/);
+ assert.match(sql,/"demo"\.articulos_categorias/);
+ assert.match(sql,/p\.farmacia_codigo=t\.farmacia_codigo/);
+ assert.match(sql,/SELECT DISTINCT a\.farmacia_codigo,a\.articulo_id,t\.name/);
+ assert.match(sql,/JOIN mapped m USING \(farmacia_codigo,articulo_id\)/);
+ assert.match(sql,/'total' AS kind/);
+ assert.match(sql,/'category' AS kind/);
+ assert.doesNotMatch(sql,/familias_globales/);
+ assert.throws(()=>employeeCategorySQL('no"valido'));
+});
+test("La ruta de categorías usa el mismo control de acceso y el histórico independiente",async()=>{
+ let route,scope;
+ const app={get(path,fn){if(path.endsWith("/rendimiento-empleados-categorias"))route=fn}};
+ setupSalesOverview(app,{}, {requireTenant:()=>[],categoryHistory:{async read(s,detail){
+  scope=s;assert.equal(detail,true);return [{code:"ABA",kind:"category",family:"DENTAL",sellerId:"1",sales:30}];
+ }}});
+ const req={context:{role:"gestor",client:{schema:"demo",slug:"test"},sections:{ventas:true},modules:{ventas:true},
+  allowedPharmacyIds:[1],pharmacies:[{id:1,databaseCode:"ABA",name:"Centro"}]},
+  query:{desde:"2026-01-01",hasta:"2026-01-31",farmacias:"2"}};
+ const res={status(code){this.code=code;return this},json(data){this.data=data},setHeader(){}};
+ const run=()=>route(req,res,e=>{throw e});
+ await run();assert.equal(res.code,403);assert.equal(scope,undefined);
+ req.query.farmacias="1";await run();assert.deepEqual(scope.codes,["ABA"]);
+ assert.equal(res.data.rows[0].family,"DENTAL");
+ assert.equal(res.data.rows[0].pharmacyId,1);
 });

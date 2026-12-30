@@ -333,7 +333,52 @@ export function employeeMonthlySQL(schema){
  FROM documents GROUP BY farmacia_codigo,"sellerId",day`;
 }
 
-export function setupSalesOverview(app,pool,{requireTenant,employeeHistory}){
+// Categorías ERP, independientes de las familias globales. Cada artículo
+// cuenta una vez por categoría (incluidos sus ancestros), nunca varias veces
+// por tener varias líneas de asignación o por compartir un ancestro.
+export function employeeCategorySQL(schema){
+ const lines=retailLines(schema,"$3","$1","$2",{includeDocument:true,includeSeller:true});
+ const q='"'+schema+'"';
+ return `WITH RECURSIVE category_tree AS (
+  SELECT farmacia_codigo,origen_id AS descendant_id,origen_id AS ancestor_id,
+   categoria_padre_id AS parent_id,upper(nullif(btrim(nombre),'')) AS name
+  FROM ${q}.categorias WHERE farmacia_codigo=ANY($3::text[])
+  UNION
+  SELECT t.farmacia_codigo,t.descendant_id,p.origen_id,p.categoria_padre_id,
+   upper(nullif(btrim(p.nombre),''))
+  FROM category_tree t JOIN ${q}.categorias p
+   ON p.farmacia_codigo=t.farmacia_codigo AND p.origen_id=t.parent_id
+ ), mapped AS MATERIALIZED (
+  SELECT DISTINCT a.farmacia_codigo,a.articulo_id,t.name AS category
+  FROM ${q}.articulos_categorias a JOIN category_tree t
+   ON t.farmacia_codigo=a.farmacia_codigo AND t.descendant_id=a.categoria_id
+  WHERE a.farmacia_codigo=ANY($3::text[]) AND t.name IS NOT NULL AND $4::text IS NOT NULL
+ ), sales_lines AS MATERIALIZED (
+  SELECT farmacia_codigo,sistema_origen,documento_id,articulo_id,
+   to_char(fecha,'YYYY-MM-DD') AS day,vendedor_id::text AS "sellerId",venta,unidades
+  FROM ${lines} v
+ ), documents AS (
+  SELECT farmacia_codigo,sistema_origen,documento_id,day,"sellerId",
+   'total' AS kind,NULL::text AS family,
+   CASE WHEN count(venta)=count(*) THEN sum(venta) END AS sales,
+   CASE WHEN count(unidades)=count(*) THEN sum(unidades) END AS units
+  FROM sales_lines GROUP BY farmacia_codigo,sistema_origen,documento_id,day,"sellerId"
+  UNION ALL
+  SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,v.day,v."sellerId",
+   'category' AS kind,m.category AS family,
+   CASE WHEN count(v.venta)=count(*) THEN sum(v.venta) END AS sales,
+   CASE WHEN count(v.unidades)=count(*) THEN sum(v.unidades) END AS units
+  FROM sales_lines v JOIN mapped m USING (farmacia_codigo,articulo_id)
+  GROUP BY v.farmacia_codigo,v.sistema_origen,v.documento_id,v.day,v."sellerId",m.category
+ )
+ SELECT farmacia_codigo AS code,"sellerId",left(day,7) AS month,day,kind,family,
+  count(*)::int AS tickets,
+  CASE WHEN count(sales)=count(*) THEN sum(sales)::float8 END AS sales,
+  CASE WHEN count(units)=count(*) THEN sum(units)::float8 END AS units
+ FROM documents GROUP BY farmacia_codigo,"sellerId",day,kind,family`;
+}
+
+export function setupSalesOverview(app,pool,{requireTenant,employeeHistory,categoryHistory}){
  app.get("/api/analytics/ventas/rendimiento-empleados",...requireTenant(),async(req,res,next)=>{
   let conn;
   try{
@@ -363,7 +408,7 @@ export function setupSalesOverview(app,pool,{requireTenant,employeeHistory}){
   }catch(error){if(conn)await conn.query("ROLLBACK").catch(()=>{});next(error)}
   finally{conn?.release()}
  });
- const employees=(detail)=>async(req,res,next)=>{
+ const employees=(detail,category=false)=>async(req,res,next)=>{
   let conn;
   try{
    const ctx=req.context;
@@ -375,12 +420,13 @@ export function setupSalesOverview(app,pool,{requireTenant,employeeHistory}){
    const sites=new Map(ctx.pharmacies.filter(p=>s.ids.includes(Number(p.id)))
     .map(p=>[String(p.databaseCode||p.sourceCode).trim().toUpperCase(),p]));
    let rows;
-   if(employeeHistory)rows=await employeeHistory.read(s,detail);
+   const history=category?categoryHistory:employeeHistory;
+   if(history)rows=await history.read(s,detail);
    else{
     conn=await pool.connect();
     await conn.query("BEGIN READ ONLY");
     await conn.query("SET LOCAL statement_timeout='100s'");
-    ({rows}=await conn.query({text:detail?employeePerformanceDetailSQL(s.schema):employeeMonthlySQL(s.schema),
+    ({rows}=await conn.query({text:category?employeeCategorySQL(s.schema):detail?employeePerformanceDetailSQL(s.schema):employeeMonthlySQL(s.schema),
      values:detail?[s.from,s.to,s.codes,s.tenant]:[s.from,s.to,s.codes],query_timeout:108000}));
     await conn.query("ROLLBACK");
     conn.release();conn=null;
@@ -393,9 +439,14 @@ export function setupSalesOverview(app,pool,{requireTenant,employeeHistory}){
    try{named=await nameCommercialRows(pool,ctx,records)}
    catch{ /* El código sigue identificando al empleado si falta el maestro. */ }
    res.json({rows:named});
-  }catch(error){if(conn)await conn.query("ROLLBACK").catch(()=>{});next(error)}
+  }catch(error){
+   if(conn)await conn.query("ROLLBACK").catch(()=>{});
+   if(category&&error.code==="42P01")return res.status(409).json({error:"No están disponibles las tablas de categorías para este cliente. Comprueba la sincronización."});
+   next(error);
+  }
   finally{conn?.release()}
  };
+ app.get("/api/analytics/ventas/rendimiento-empleados-categorias",...requireTenant(),employees(true,true));
  app.get("/api/analytics/ventas/rendimiento-empleados-detalle",...requireTenant(),employees(true));
  app.get("/api/analytics/ventas/rendimiento-empleados-mensual",...requireTenant(),employees(false));
  app.get("/api/analytics/ventas/familias-ranking",...requireTenant(),async(req,res,next)=>{

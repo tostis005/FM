@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import pg from "pg";
-import {employeeMonthlySQL,employeePerformanceDetailSQL} from "./salesOverview.js";
+import {employeeMonthlySQL,employeePerformanceDetailSQL,employeeCategorySQL} from "./salesOverview.js";
 import {createEmployeeHistory} from "./employeeHistory.js";
 
 test("PostgreSQL: PVP y tickets por empleado coinciden entre origen, cierres y subrangos",{
@@ -39,6 +39,51 @@ test("PostgreSQL: PVP y tickets por empleado coinciden entre origen, cierres y s
   const partial=await service.read({...scope,codes:["EMP-CI-A"],from:"2026-11-02",to:"2026-11-02"},true);
   assert.equal(find(partial,"EMP-CI-A").tickets,1);
   assert.equal(find(partial,"EMP-CI-A").sales,15);
+ }finally{
+  await db.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+  await db.end();
+ }
+});
+
+test("PostgreSQL: categoría ERP deduplicada, ancestros y ventas totales no multiplicadas",{
+ skip:!process.env.TEST_DB_URL
+},async()=>{
+ const schema="emp_cat_ci_"+process.pid;
+ const db=new pg.Pool({connectionString:process.env.TEST_DB_URL});
+ try{
+  await db.query(`CREATE SCHEMA ${schema};
+   CREATE TABLE ${schema}.fm_ventas_analitica(
+    farmacia_codigo text,sistema_origen text,documento_id text,fecha timestamp,articulo_id text,
+    unidades numeric,neto_farmatic numeric,pvp_sin_descuento numeric,coste_historico numeric,
+    vendedor_id text,pvp_con_descuento numeric,descuento_operacion_documento numeric,
+    descuento_operacion numeric,importe_bruto numeric,descuentos numeric,linea_id text);
+   CREATE TABLE ${schema}.fm_ventas_cabeceras(farmacia_codigo text,sistema_origen text,documento_id text,descuento_global_tipo text);
+   CREATE TABLE ${schema}.categorias(farmacia_codigo text,origen_id text,categoria_padre_id text,nombre text);
+   CREATE TABLE ${schema}.articulos_categorias(farmacia_codigo text,articulo_id text,categoria_id text);
+   INSERT INTO ${schema}.categorias VALUES
+    ('A','1',NULL,'Dental'),('A','2','1','Cepillos'),('A','3','1','Pasta'),
+    ('B','1',NULL,'Capilar'),('B','2','1','Champú');
+   INSERT INTO ${schema}.articulos_categorias VALUES
+    ('A','p','2'),('A','p','2'),('A','p','3'),('A','q','1'),('B','p','2');
+   INSERT INTO ${schema}.fm_ventas_analitica VALUES
+    ('A','erp','1','2026-11-01','p',1,15,20,4,'12',18,0,0,20,2,'1'),
+    ('A','erp','1','2026-11-01','q',2,8,10,3,'12',10,0,0,10,0,'2'),
+    ('A','erp','1','2026-11-01','unmapped',1,5,5,3,'12',5,0,0,5,0,'3'),
+    ('B','erp','1','2026-11-01','p',1,5,7,2,'12',NULL,0,0,7,0,'1');`);
+  const scope={schema,tenant:"ampedia",codes:["A","B"],from:"2026-11-01",to:"2026-11-30"};
+  const service=createEmployeeHistory(db,{detailSQL:employeeCategorySQL,summarySQL:employeeMonthlySQL,sourceScopes:async()=>[],
+   tableName:"fm_employee_categories_months_v1",now:()=>"2026-12-29"});
+  const rows=await service.read(scope,true);
+  const find=(code,kind,family)=>rows.find(r=>r.code===code&&r.kind===kind&&r.family===family);
+  assert.equal(find("A","total",null).sales,33);
+  assert.equal(find("A","category","DENTAL").sales,28);
+  assert.equal(find("A","category","DENTAL").tickets,1);
+  assert.equal(find("A","category","CEPILLOS").sales,18);
+  assert.equal(find("A","category","PASTA").sales,18);
+  assert.equal(find("B","category","CAPILAR").sales,null);
+  assert.equal(find("B","category","DENTAL"),undefined);
+  await db.query(`DROP TABLE ${schema}.fm_ventas_analitica`);
+  assert.deepEqual(await service.read(scope,true),rows);
  }finally{
   await db.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
   await db.end();

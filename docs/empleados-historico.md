@@ -18,3 +18,9 @@ ORDER BY mon DESC;
 ```
 
 Medir en producción el mismo filtro antes/después, distinguiendo el resumen, las categorías y la comparación del año anterior. El primer recorrido puede tardar mientras se generan los cierres; no se ha medido todavía una duración real.
+
+## Matriz de categorías Farmatic
+
+La matriz de empleados consulta las entidades `categorias` y `articulos_categorias` del esquema del cliente, asociadas por farmacia e identificador de origen. Incluye categorías directamente asignadas y sus ancestros (sin duplicar ventas dentro de cada nombre de categoría). No debe sumarse la matriz porque un artículo puede pertenecer a varias columnas. El total general sigue siendo el del documento, sin expansión de categorías. La clasificación usa la fotografía actual del maestro, no una clasificación histórica a fecha de venta.
+
+Usa el histórico independiente `fm_employee_categories_months_v1` con la misma cobertura por farmacia, mes y día. Se rellena a demanda y no reutiliza cierres de familias. El período abierto caduca a los 10 minutos y los cerrados a las 72 horas. Cambiar la clasificación de artículos puede requerir esperar al siguiente refresco del cierre. Los clientes sin las tablas importadas reciben un mensaje en la matriz sin bloquear el resto del informe.

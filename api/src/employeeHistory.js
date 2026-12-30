@@ -5,7 +5,7 @@ const IDENT=/^[a-z][a-z0-9_]{1,62}$/;
 const day=()=>new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Madrid",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 const after=d=>new Date(Date.parse(d+"T00:00:00Z")+86400000).toISOString().slice(0,10);
 const monthOffset=(date,n)=>new Date(Date.UTC(+date.slice(0,4),+date.slice(5,7)-1+n,1)).toISOString().slice(0,7);
-const table=schema=>{if(!IDENT.test(schema))throw Error("Esquema inválido");return '"'+schema+'".fm_employee_months_v1'};
+
 export function employeeMonthSegments(from,to,today){
  const segments=[];
  for(let start=from;start<=to;){
@@ -64,7 +64,9 @@ export function employeeMonthlyRows(rows){
  }
  return [...grouped.values()];
 }
-export function createEmployeeHistory(pool,{detailSQL,summarySQL,sourceScopes,now=day,logger=console}){
+export function createEmployeeHistory(pool,{detailSQL,summarySQL,sourceScopes,now=day,logger=console,tableName="fm_employee_months_v1"}){
+ if(!IDENT.test(tableName))throw Error("Tabla de histórico inválida");
+ const table=schema=>{if(!IDENT.test(schema))throw Error("Esquema inválido");return `"${schema}"."${tableName}"`};
  const initialized=new Map(),inflight=new Map(),attempted=new Map();
  let busy=false;
  async function ensure(schema){

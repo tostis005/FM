@@ -62,10 +62,10 @@ function groupRecords(records,key){
 export function employeeTotals(records){
  return performanceRows(groupRecords(records.filter(r=>r.kind==="total"),employeeKey));
 }
-export function categoryMatrix(records){
- const families=[...new Set(records.filter(r=>r.kind==="family").map(r=>r.family))]
+export function categoryMatrix(records,kind="family"){
+ const families=[...new Set(records.filter(r=>r.kind===kind).map(r=>r.family))]
   .sort((a,b)=>a==="Sin clasificar"?1:b==="Sin clasificar"?-1:a.localeCompare(b,"es"));
- const entries=groupRecords(records.filter(r=>r.kind==="family"),r=>JSON.stringify([employeeKey(r),r.family]));
+ const entries=groupRecords(records.filter(r=>r.kind===kind),r=>JSON.stringify([employeeKey(r),r.family]));
  const rows=employeeTotals(records).map(r=>({...r,categories:Object.create(null)}));
  const keyed=new Map(rows.map(r=>[employeeKey(r),r]));
  for(const r of entries){const row=keyed.get(employeeKey(r));if(row)row.categories[r.family]=r;}
@@ -83,4 +83,16 @@ export function employeeEvolution(current,previous,period,key){
 }
 export function difference(current,previous){
  return Number.isFinite(current)&&Number.isFinite(previous)?current-previous:null;
+}
+
+// Ranking por columna sobre todos los empleados del período/farmacias elegidos.
+// Empates a céntimos comparten puesto; no premiar ventas nulas, cero o negativas,
+// ni movimientos sin vendedor identificado.
+export function categoryRanks(rows,categories){
+ return new Map(categories.map(category=>{
+  const values=rows.filter(r=>String(r.sellerId??"").trim()&&Number.isFinite(r.categories[category]?.sales)&&Math.round(r.categories[category].sales*100)>0)
+   .map(r=>[employeeKey(r),Math.round(r.categories[category].sales*100)]);
+  const top=[...new Set(values.map(([,v])=>v))].sort((a,b)=>b-a).slice(0,3);
+  return [category,new Map(values.filter(([,v])=>top.includes(v)).map(([key,v])=>[key,top.indexOf(v)+1]))];
+ }));
 }

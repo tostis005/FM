@@ -28,7 +28,7 @@ export function useSalesOverviewData(resource,{clientSlug,period,pharmacyIds,rel
     {token,status:"loading"});
    // El primer cierre mensual puede tardar en prepararse. No interrumpir
    // consultas válidas a los 40 s; la API tiene un límite mayor y controlado.
-   const employeeResource=["rendimiento-empleados-mensual","rendimiento-empleados-detalle"].includes(resource);
+   const employeeResource=["rendimiento-empleados-mensual","rendimiento-empleados-detalle","rendimiento-empleados-categorias"].includes(resource);
    const windows=["ticket-medio-rapido","ticket-actividad","ticket-familias"].includes(resource)||employeeResource?
     salesTicketWindows(period.from,period.to):null;
    // Cada tramo anual conserva el timeout del servidor. La consulta completa

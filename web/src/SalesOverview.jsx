@@ -4,7 +4,7 @@ import {Layers3,Search,Store} from "lucide-react";
 import SalesCardHeading from "./SalesCardHeading.jsx";
 import {euro,integer,numberFormatES} from "./localeES.js";
 import DashboardInsights from "./DashboardInsights.jsx";
-import {salesTicketWindows,mergeSalesTicketCounts,mapTicketWindows} from "./salesTicketWindows.js";
+import {salesTicketWindows,mergeSalesTicketCounts,mapTicketWindows,employeeCategoryWindows} from "./salesTicketWindows.js";
 import {mergeTicketActivity,mergeTicketFamilies} from "./salesTicketBreakdowns.js";
 import "./salesOverview.css";
 
@@ -30,8 +30,9 @@ export function useSalesOverviewData(resource,{clientSlug,period,pharmacyIds,rel
    // consultas válidas a los 40 s; la API tiene un límite mayor y controlado.
    const categoryResource=resource==="rendimiento-empleados-categorias";
    const employeeResource=["rendimiento-empleados-mensual","rendimiento-empleados-detalle","rendimiento-empleados-categorias"].includes(resource);
-   const windows=["ticket-medio-rapido","ticket-actividad","ticket-familias"].includes(resource)||employeeResource?
-    salesTicketWindows(period.from,period.to):null;
+   const windows=categoryResource?employeeCategoryWindows(period.from,period.to):
+    ["ticket-medio-rapido","ticket-actividad","ticket-familias"].includes(resource)||employeeResource?
+     salesTicketWindows(period.from,period.to):null;
    // Cada tramo anual conserva el timeout del servidor. La consulta completa
    // de varios años ya no queda cortada por el plazo de una sola petición.
    const maxWait=windows?.length>1?

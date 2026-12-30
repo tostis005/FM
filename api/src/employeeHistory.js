@@ -18,7 +18,7 @@ export function employeeMonthSegments(from,to,today){
  }
  return segments;
 }
-export function employeeMissingPlan(segments,codes,cached){
+export function employeeMissingPlan(segments,codes,cached,maxMonthsPerQuery=Infinity){
  const covered=new Map(cached.map(row=>[JSON.stringify([row.site,row.mon]),row]));
  const output=[],missing=[];
  for(const segment of segments){
@@ -33,7 +33,7 @@ export function employeeMissingPlan(segments,codes,cached){
   }
   if(absent.length){
    const prev=missing.at(-1);
-   if(prev&&after(prev.to)===segment.from&&JSON.stringify(prev.codes)===JSON.stringify(absent)){
+   if(prev&&prev.segments.length<maxMonthsPerQuery&&after(prev.to)===segment.from&&JSON.stringify(prev.codes)===JSON.stringify(absent)){
     prev.to=segment.to;prev.segments.push(segment);
    }else missing.push({from:segment.from,to:segment.to,codes:absent,segments:[segment]});
   }
@@ -64,7 +64,7 @@ export function employeeMonthlyRows(rows){
  }
  return [...grouped.values()];
 }
-export function createEmployeeHistory(pool,{detailSQL,summarySQL,sourceScopes,now=day,logger=console,tableName="fm_employee_months_v1",refreshUnlinkedCategories=false}){
+export function createEmployeeHistory(pool,{detailSQL,summarySQL,sourceScopes,now=day,logger=console,tableName="fm_employee_months_v1",refreshUnlinkedCategories=false,maxMonthsPerQuery=Infinity}){
  if(!IDENT.test(tableName))throw Error("Tabla de histórico inválida");
  const table=schema=>{if(!IDENT.test(schema))throw Error("Esquema inválido");return `"${schema}"."${tableName}"`};
  const initialized=new Map(),inflight=new Map(),attempted=new Map();
@@ -112,8 +112,13 @@ export function createEmployeeHistory(pool,{detailSQL,summarySQL,sourceScopes,no
   s={...s,codes:[...new Set(s.codes)].sort()};
   if(!s.codes.length)return [];
   const today=now(),segments=employeeMonthSegments(s.from,s.to,today);
-  if(!segments.some(x=>x.cacheable))return employeeMonthlyRows(await raw(s,detail));
-  if(!await ensure(s.schema))return employeeMonthlyRows(await raw(s,detail));
+  const uncached=async()=>{
+   const rows=[];
+   for(const part of employeeMissingPlan(segments,s.codes,[],maxMonthsPerQuery).missing)rows.push(...await raw({...s,...part},detail));
+   return employeeMonthlyRows(rows);
+  };
+  if(!segments.some(x=>x.cacheable))return uncached();
+  if(!await ensure(s.schema))return uncached();
   let cached=[];
   try{
    ({rows:cached}=await pool.query({text:`SELECT site,mon,last_day::text,
@@ -123,8 +128,8 @@ export function createEmployeeHistory(pool,{detailSQL,summarySQL,sourceScopes,no
     FROM ${table(s.schema)} WHERE tenant=$1 AND site=ANY($2::text[])
     AND mon BETWEEN $3 AND $4 AND built>now()-CASE WHEN mon=$5${refreshUnlinkedCategories?` OR (jsonb_array_length(monthly_totals)>0 AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(monthly) AS r WHERE r->>'kind'='category'))`:''} THEN interval '10 minutes' ELSE interval '72 hours' END`,
     values:[s.tenant,s.codes,s.from.slice(0,7),s.to.slice(0,7),today.slice(0,7),s.from,s.to],query_timeout:8000}));
-  }catch(e){logger.warn("EMPLOYEE_HISTORY_READ",e.code||e.name);return employeeMonthlyRows(await raw(s,detail))}
-  const {output,missing}=employeeMissingPlan(segments,s.codes,cached);
+  }catch(e){logger.warn("EMPLOYEE_HISTORY_READ",e.code||e.name);return uncached()}
+  const {output,missing}=employeeMissingPlan(segments,s.codes,cached,maxMonthsPerQuery);
   const result=detail?output:output.filter(r=>r.kind==="total");
   for(const part of missing){
    const scope={...s,...part},built=new Date().toISOString();

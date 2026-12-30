@@ -47,6 +47,9 @@ try{
     FROM (${await employeeCategorySQLForSchema("ampedia",db)}) result GROUP BY code) sites`,
    values:[period[0].start,period[0].finish,codes,"ampedia"],query_timeout:70000});
   Object.assign(flags,status[0]);
+  const start=Date.now();
+  const {rows:historical}=await db.query({text:`SELECT count(DISTINCT family) FILTER(WHERE code='ABA' AND kind='category' AND sales>0) AS positive_groups FROM (${await employeeCategorySQLForSchema("ampedia",db)}) result`,values:[new Date(Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth()-2,1)).toISOString().slice(0,10),new Date(Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth(),0)).toISOString().slice(0,10),codes,"ampedia"],query_timeout:70000});
+  console.log("EMPLOYEE_CATEGORY_HISTORICAL",JSON.stringify({positive_groups:historical[0].positive_groups,elapsed_ms:Date.now()-start}));
  }
  console.log("EMPLOYEE_CATEGORY_LINKS",JSON.stringify(flags));
  await db.query("ROLLBACK");

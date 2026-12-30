@@ -451,9 +451,11 @@ async function employeeCategoryFeatures(schema,conn){
 // y variantes de relleno numérico inequívocas. Nunca inferir CN.
 export async function employeeCategorySQLForSchema(schema,conn){
  if(!SCHEMA.test(schema))throw Error("Esquema SQL no permitido");
- // Las claves calculadas no tienen estadísticas de expresión en el esquema
- // importado. Evitar bucles anidados sobre maestros completos en este informe.
- await conn.query("SET LOCAL enable_nestloop = off");
+ // Los índices de fecha y documento de la venta necesitan un nested loop.
+ // Desactivarlo obliga a recorrer millones de líneas para períodos pequeños.
+ // Evitar merge joins sobre la farmacia sola en los maestros normalizados.
+ await conn.query("SET LOCAL enable_nestloop = on");
+ await conn.query("SET LOCAL enable_mergejoin = off");
  await conn.query("SET LOCAL jit = off");
  return employeeCategorySQL(schema,await employeeCategoryFeatures(schema,conn));
 }

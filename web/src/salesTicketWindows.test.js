@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {salesTicketWindows,mergeSalesTicketCounts,mapTicketWindows} from "./salesTicketWindows.js";
+import {salesTicketWindows,mergeSalesTicketCounts,mapTicketWindows,employeeCategoryWindows} from "./salesTicketWindows.js";
 test("periodos cortos: una sola consulta",()=>{
  assert.deepEqual(salesTicketWindows("2025-11-12","2026-11-12"),
   [{from:"2025-11-12",to:"2026-11-12"}]);
@@ -41,4 +41,13 @@ test("un error en un tramo detiene trabajos nuevos y no publica progreso tardío
  await new Promise(resolve=>setTimeout(resolve,20));
  assert.deepEqual(started,[0,1]);
  assert.deepEqual(progress,[]);
+});
+
+test("Las categorías dividen los períodos largos en tramos de dos meses naturales",()=>{
+ assert.deepEqual(employeeCategoryWindows("2025-11-15","2026-03-08"),[
+  {from:"2025-11-15",to:"2025-12-31"},
+  {from:"2026-01-01",to:"2026-02-28"},
+  {from:"2026-03-01",to:"2026-03-08"}
+ ]);
+ assert.deepEqual(employeeCategoryWindows("2024-02-01","2024-02-29"),[{from:"2024-02-01",to:"2024-02-29"}]);
 });

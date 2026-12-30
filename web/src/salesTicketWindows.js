@@ -6,6 +6,19 @@ const daysBetween=(from,to)=>Math.round((Date.parse(to+"T00:00:00Z")-Date.parse(
 export function salesTicketWindows(from,to){
  return daysBetween(from,to)>366?splitHistoricalYears(from,to):[{from,to}];
 }
+// Cada petición de categorías cubre como máximo dos meses naturales.
+// Alinear los límites de mes permite reutilizar y publicar cierres completos.
+export function employeeCategoryWindows(from,to){
+ const windows=[];
+ for(let start=from;start<=to;){
+  const [year,month]=start.split("-").map(Number);
+  const boundary=new Date(Date.UTC(year,month+1,0)).toISOString().slice(0,10);
+  const end=boundary<to?boundary:to;
+  windows.push({from:start,to:end});
+  start=new Date(Date.parse(end+"T00:00:00Z")+DAY).toISOString().slice(0,10);
+ }
+ return windows;
+}
 export function mergeSalesTicketCounts(parts){
  const pharmacies=new Map();
  for(const part of parts){

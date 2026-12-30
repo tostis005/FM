@@ -61,3 +61,20 @@ test("Los meses completos usan totales reducidos sin reenviar las filas diarias"
  const plan=employeeMissingPlan(segments,["ABA"],[{site:"ABA",mon:"2026-11",last_day:"2026-11-30",whole:true,payload:snapshot.monthly}]);
  assert.equal(plan.missing.length,0);assert.equal(plan.output[0].sales,125);assert.equal(plan.output[0].tickets,4);
 });
+
+test("El histórico de categorías acota cada consulta a dos meses sin omitir días ni farmacias",()=>{
+ const segments=employeeMonthSegments("2026-07-15","2026-12-20",today);
+ const {missing}=employeeMissingPlan(segments,["ABA","VAL"],[],2);
+ assert.deepEqual(missing.map(({from,to,codes})=>({from,to,codes})),[
+  {from:"2026-07-15",to:"2026-08-31",codes:["ABA","VAL"]},
+  {from:"2026-09-01",to:"2026-10-31",codes:["ABA","VAL"]},
+  {from:"2026-11-01",to:"2026-12-20",codes:["ABA","VAL"]}
+ ]);
+});
+test("La consulta sin caché también respeta el límite del tramo",async()=>{
+ const calls=[];
+ const pool={async query(){throw Error("sin caché")},async connect(){return {async query(q){if(typeof q==="string")return {};calls.push(q.values);return {rows:[]}},release(){}}}};
+ const service=createEmployeeHistory(pool,{detailSQL:()=>"detail",summarySQL:()=>"summary",sourceScopes:async()=>[],now:()=>today,maxMonthsPerQuery:2,logger:{warn(){}}});
+ await service.read({schema:"demo",tenant:"ampedia",codes:["ABA"],from:"2026-07-01",to:"2026-11-30"});
+ assert.deepEqual(calls.map(v=>v.slice(0,2)),[["2026-07-01","2026-08-31"],["2026-09-01","2026-10-31"],["2026-11-01","2026-11-30"]]);
+});

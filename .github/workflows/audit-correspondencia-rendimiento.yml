@@ -109,5 +109,71 @@ jobs:
             UNION ALL SELECT 'sales_in_sites_with_tree_assignments',count(*),count(k.site) FROM v LEFT JOIN tree_sites k USING(site)
           )
           SELECT name,CASE WHEN n=0 THEN 'no_source' WHEN matched=0 THEN 'none' WHEN matched=n THEN 'all' WHEN matched*100.0/n<5 THEN 'under_5_percent' WHEN matched*100.0/n<50 THEN 'under_half' WHEN matched*100.0/n<95 THEN 'over_half' ELSE 'nearly_all' END AS coverage FROM checks ORDER BY name;
+          -- Localizar la etapa de la jerarquía que no coincide.
+          WITH RECURSIVE nodes AS MATERIALIZED (
+            SELECT DISTINCT upper(btrim(farmacia_codigo)) site,btrim(origen_id) id,btrim(categoria_padre_id) parent,upper(btrim(nombre)) name
+            FROM ampedia.categorias
+          ), tree AS (
+            SELECT site,id,id main FROM nodes WHERE parent='1' AND id<>'1'
+            UNION SELECT n.site,n.id,t.main FROM nodes n JOIN tree t ON t.site=n.site AND t.id=n.parent
+          ), node_keys AS MATERIALIZED (SELECT DISTINCT site,id FROM nodes),
+          tree_keys AS MATERIALIZED (SELECT DISTINCT site,id FROM tree),
+          any_node_keys AS MATERIALIZED (SELECT DISTINCT id FROM nodes),
+          any_tree_keys AS MATERIALIZED (SELECT DISTINCT id FROM tree),
+          a AS MATERIALIZED (
+            SELECT DISTINCT upper(btrim(farmacia_codigo)) site,btrim(categoria_id) id,upper(btrim(articulo_id)) item,
+              btrim(valor) val,btrim(nivel_1) n1,btrim(nivel_2) n2,btrim(nivel_3) n3,btrim(nivel_4) n4,
+              btrim(nivel_5) n5,btrim(nivel_6) n6,btrim(nivel_7) n7,btrim(nivel_8) n8
+            FROM ampedia.articulos_categorias
+          ), source_sites AS MATERIALIZED (
+            SELECT DISTINCT site FROM a UNION SELECT DISTINCT site FROM nodes
+          ), sales_sites AS MATERIALIZED (
+            SELECT DISTINCT upper(btrim(farmacia_codigo)) site FROM ampedia.fm_ventas_analitica
+            WHERE fecha>=current_date-2 AND fecha<current_date+1
+          ), root_sites AS MATERIALIZED (SELECT DISTINCT site FROM tree),
+          a_flags AS MATERIALIZED (
+            SELECT a.site,a.id,a.item,local.id IS NOT NULL AS in_local,lt.id IS NOT NULL AS in_tree,
+             glob.id IS NOT NULL AS in_any,gt.id IS NOT NULL AS in_any_tree,
+             a.id='1' AS root_assignment,
+             coalesce(t0.id,t1.id,t2.id,t3.id,t4.id,t5.id,t6.id,t7.id,t8.id) IS NOT NULL AS path_ref
+            FROM a LEFT JOIN node_keys local USING(site,id)
+            LEFT JOIN tree_keys lt USING(site,id)
+            LEFT JOIN any_node_keys glob USING(id)
+            LEFT JOIN any_tree_keys gt USING(id)
+            LEFT JOIN tree_keys t0 ON t0.site=a.site AND t0.id=a.val
+            LEFT JOIN tree_keys t1 ON t1.site=a.site AND t1.id=a.n1
+            LEFT JOIN tree_keys t2 ON t2.site=a.site AND t2.id=a.n2
+            LEFT JOIN tree_keys t3 ON t3.site=a.site AND t3.id=a.n3
+            LEFT JOIN tree_keys t4 ON t4.site=a.site AND t4.id=a.n4
+            LEFT JOIN tree_keys t5 ON t5.site=a.site AND t5.id=a.n5
+            LEFT JOIN tree_keys t6 ON t6.site=a.site AND t6.id=a.n6
+            LEFT JOIN tree_keys t7 ON t7.site=a.site AND t7.id=a.n7
+            LEFT JOIN tree_keys t8 ON t8.site=a.site AND t8.id=a.n8
+          ), site_summary AS (
+            SELECT ss.site,rs.site IS NOT NULL AS has_root,vs.site IS NOT NULL AS has_sales,
+             count(af.site)>0 AS has_assignments,count(*) FILTER(WHERE af.in_local)>0 AS has_valid_local_categories,
+             count(*) FILTER(WHERE af.in_tree)>0 AS has_local_tree,
+             count(*) FILTER(WHERE af.in_any_tree)>0 AS has_global_tree,
+             count(*) FILTER(WHERE af.path_ref)>0 AS has_path
+            FROM source_sites ss LEFT JOIN root_sites rs USING(site) LEFT JOIN sales_sites vs USING(site)
+              LEFT JOIN a_flags af USING(site)
+            GROUP BY ss.site,rs.site,vs.site
+          ), checks AS (
+            SELECT 'assignment_category_in_local_master' name,count(*) n,count(*) FILTER(WHERE in_local) matched FROM a_flags
+            UNION ALL SELECT 'assignment_category_in_any_master',count(*),count(*) FILTER(WHERE in_any) FROM a_flags
+            UNION ALL SELECT 'assignment_category_in_any_tree',count(*),count(*) FILTER(WHERE in_any_tree) FROM a_flags
+            UNION ALL SELECT 'assignment_category_equals_root',count(*),count(*) FILTER(WHERE root_assignment) FROM a_flags
+            UNION ALL SELECT 'assignment_paths_refer_to_local_tree',count(*),count(*) FILTER(WHERE path_ref) FROM a_flags
+            UNION ALL SELECT 'sales_sites_have_root_categories',count(*),count(*) FILTER(WHERE has_root) FROM site_summary WHERE has_sales
+            UNION ALL SELECT 'sales_sites_have_assignments',count(*),count(*) FILTER(WHERE has_assignments) FROM site_summary WHERE has_sales
+            UNION ALL SELECT 'sales_sites_have_valid_local_categories',count(*),count(*) FILTER(WHERE has_valid_local_categories) FROM site_summary WHERE has_sales
+            UNION ALL SELECT 'sales_sites_have_local_tree_assignments',count(*),count(*) FILTER(WHERE has_local_tree) FROM site_summary WHERE has_sales
+            UNION ALL SELECT 'sales_sites_have_global_tree_assignments',count(*),count(*) FILTER(WHERE has_global_tree) FROM site_summary WHERE has_sales
+            UNION ALL SELECT 'sales_sites_have_path_to_local_tree',count(*),count(*) FILTER(WHERE has_path) FROM site_summary WHERE has_sales
+            UNION ALL SELECT 'category_ids_in_multiple_sites_with_conflicting_parent_or_name',count(*),count(*) FILTER(WHERE conflict) FROM (
+              SELECT id,count(DISTINCT (parent,name))>1 AS conflict FROM nodes GROUP BY id HAVING count(DISTINCT site)>1
+            ) conflicts
+          )
+          SELECT name,CASE WHEN n=0 THEN 'no_source' WHEN matched=0 THEN 'none' WHEN matched=n THEN 'all' WHEN matched*100.0/n<5 THEN 'under_5_percent' WHEN matched*100.0/n<50 THEN 'under_half' WHEN matched*100.0/n<95 THEN 'over_half' ELSE 'nearly_all' END AS coverage FROM checks ORDER BY name;
           ROLLBACK;
           SQL

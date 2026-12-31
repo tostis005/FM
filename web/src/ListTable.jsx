@@ -140,7 +140,7 @@ export default function ListTable({heading,beforeTable,visualTable=false,rows,su
   const download=<ReportExport visualTable={visualTable} kind="table" name={label} remote={serverPagination} disabled={loading||!filtered.length||!csvColumns.length} data={()=>[csvColumns.map(c=>c.exportLabel||c.label),...exportRows.map(r=>csvColumns.map(c=>c.exportValue?c.exportValue(r):c.value(r)))]}
      colors={!externalPage&&csvColumns.some(c=>c.exportColor)?()=>exportRows.map(r=>csvColumns.slice(1).map(c=>c.exportColor?.(r))):undefined}/>;
   return <>
-    {heading?<div style={{display:"flex",flexWrap:"wrap",alignItems:"center",justifyContent:"space-between",gap:12}}>
+    {visualTable?<>{download}{heading}</>:heading?<div style={{display:"flex",flexWrap:"wrap",alignItems:"center",justifyContent:"space-between",gap:12}}>
      {heading}{download}
     </div>:download}
     {beforeTable}

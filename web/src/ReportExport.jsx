@@ -5,12 +5,12 @@ import {notifyActivity} from "./activityAudit.js";
 import "./ReportExport.css";
 
 export const ExportScope=createContext(null);
-export function ReportExport({name,data,kind="chart",disabled=false,remote,colors,visualTable=false}){
+export function ReportExport({name,data,kind="chart",disabled=false,remote,colors,visualTable=false,excelExport}){
  const scope=useContext(ExportScope),button=useRef(),latest=useRef(),cancel=useRef(false);
  latest.current={remote,data,disabled};
  const [open,setOpen]=useState(false),[progress,setProgress]=useState(""),[error,setError]=useState("");
  if(!scope)return null;
- const page=kind==="page",table=kind==="table";
+ const page=kind==="page",table=kind==="table",iconOnly=!page&&(!table||visualTable);
  async function collect(){
   const first=latest.current.remote;
   if(!first||!first.pageSize||first.total<=first.pageSize)return data();
@@ -49,12 +49,13 @@ export function ReportExport({name,data,kind="chart",disabled=false,remote,color
    const rows=["CSV","Excel"].includes(format)?await collect():null;
    if(!button.current||cancel.current)return;
    if(rows&&rows.length<2)throw Error("No hay filas para exportar.");
-   await module.deliver({format,target,rows,name,scope,colors:colors?.(),page});
+   if(format==="Excel"&&excelExport)await excelExport();
+   else await module.deliver({format,target,rows,name,scope,colors:colors?.(),page});
    notifyActivity("export_requested",scope.page,rows?rows.length-1:null);setOpen(false);
   }catch(e){setError(e.message||"No se pudo exportar el informe.")}
   finally{setProgress("")}
  }
- return <><button ref={button} disabled={disabled} type="button" className={"fm-export fm-export-"+kind} aria-label={"Exportar "+name} title={"Exportar "+name} onClick={()=>{setError("");setOpen(true)}}><Download size={16}/>{page?"Exportar / Imprimir":table?"Exportar datos":null}</button>
+ return <><button ref={button} disabled={disabled} type="button" className={"fm-export fm-export-"+(iconOnly?"chart":kind)} aria-haspopup="dialog" aria-expanded={open} aria-label={"Exportar "+name} title={"Exportar "+name} onClick={()=>{setError("");setOpen(true)}}><Download size={16}/>{page?"Exportar / Imprimir":table&&!visualTable?"Exportar datos":null}</button>
  {open&&createPortal(<div className="fm-export-mask" onClick={e=>{if(e.target===e.currentTarget&&!progress)setOpen(false)}} onKeyDown={e=>{if(e.key==="Escape"&&!progress)setOpen(false)}}>
  <div role="dialog" aria-modal="true" aria-label={"Exportar "+name} className="fm-export-dialog">
  <button type="button" autoFocus aria-label="Cerrar" disabled={!!progress} onClick={()=>setOpen(false)}><X size={18}/></button>

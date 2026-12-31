@@ -56,8 +56,8 @@ async function visual({target,scope,name,page,format}){
   html,body,main.main-content{display:block!important;margin:0!important;padding:0!important;width:auto!important;max-width:none!important;height:auto!important;overflow:visible!important;background:white!important;color:#183344;print-color-adjust:exact;-webkit-print-color-adjust:exact}
   body{padding:15px!important;font-family:Arial,sans-serif}
   .card,svg,.fm-heat-grid,tr{break-inside:avoid}thead{display:table-header-group}
-  .fm-heat-sticky,th{position:static!important}
-  .fm-so-rank-scroll,.fm-sl-ranking,.fm-heat-scroll,.table-scroll,.fm-seller-list,.card,[class*=scroll]{overflow:visible!important;max-height:none!important;height:auto}
+  .fm-heat-sticky,.fm-employee-category-matrix td:first-child,th{position:static!important}
+  .fm-so-rank-scroll,.fm-sl-ranking,.fm-heat-scroll,.fm-color-report-scroll,.table-scroll,.fm-seller-list,.card,[class*=scroll]{overflow:visible!important;max-height:none!important;height:auto}
   *{animation:none!important;transition:none!important;box-shadow:none!important}
   .fm-demo-chart,.fm-profit-chart,.fm-purchase-pie,.fm-generic-chart-inner,.fm-sl-pie{height:auto!important}
   `;

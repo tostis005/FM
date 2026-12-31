@@ -248,11 +248,29 @@ try{
           await page.locator(".fm-report-nav .fm-export-page").waitFor({state:"visible"});
           for(const [name,formats] of cases){
            const button=report.getByRole("button",{name:"Exportar "+name,exact:true});
+           if(!await button.evaluate(el=>el.classList.contains("fm-export-chart")&&!el.textContent.trim()))throw Error("El visual no usa el icono de descarga común: "+name);
            await button.click();
            const dialog=page.getByRole("dialog",{name:"Exportar "+name,exact:true});
            for(const format of formats)await dialog.getByRole("button",{name:format,exact:true}).waitFor({state:"visible"});
            await dialog.getByRole("button",{name:"Cerrar"}).click();
           }
+          const matrixButton=report.getByRole("button",{name:"Exportar Ventas por empleado y categoría",exact:true});
+          await report.locator(".fm-employee-category-matrix td.fm-employee-rank-1").first().waitFor({state:"visible"});
+          await matrixButton.click();
+          const imageDownload=page.waitForEvent("download",{timeout:30000});
+          await page.getByRole("dialog",{name:"Exportar Ventas por empleado y categoría"}).getByRole("button",{name:"PNG",exact:true}).click();
+          const imageFile=await imageDownload;
+          const png=await readFile(await imageFile.path());
+          if(png.subarray(0,8).toString("hex")!=="89504e470d0a1a0a")throw Error("La matriz no se exporta como imagen PNG");
+          const greenPixels=await page.evaluate(async base64=>{
+           const image=new Image();image.src="data:image/png;base64,"+base64;await image.decode();
+           const canvas=document.createElement("canvas");canvas.width=image.width;canvas.height=image.height;
+           const context=canvas.getContext("2d");context.drawImage(image,0,0);
+           const {data}=context.getImageData(0,0,canvas.width,canvas.height);let count=0;
+           for(let i=0;i<data.length;i+=4)if(data[i]===166&&data[i+1]===207&&data[i+2]===142)count++;
+           return count;
+          },png.toString("base64"));
+          if(greenPixels<100)throw Error("La imagen de la matriz no conserva el color de clasificación");
           await report.getByRole("button",{name:"Exportar Rendimiento por empleado y farmacia",exact:true}).click();
           const download=page.waitForEvent("download");
           await page.getByRole("dialog",{name:"Exportar Rendimiento por empleado y farmacia"}).getByRole("button",{name:"CSV",exact:true}).click();

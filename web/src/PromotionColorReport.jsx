@@ -1,6 +1,7 @@
 import {numberFormatES} from "./localeES.js";
-import React,{useMemo,useState} from "react";
+import React,{useContext,useMemo,useState} from "react";
 import {ArrowDownToLine,Copy,Store,Tag,CalendarClock} from "lucide-react";
+import {ReportExport,ExportScope} from "./ReportExport.jsx";
 import {exportObjectiveTrackingExcel} from "./exportaciones.js";
 import {trackingColorRows} from "./promotionTrackingPace.js";
 import "./PromotionColorReport.css";
@@ -57,6 +58,7 @@ function Meter({value,kind}){
  </div>;
 }
 export default function PromotionColorReport({campaigns=[],pharmacyName,month="",today="",salesReady=false,onMessage}){
+ const exportScope=useContext(ExportScope);
  const [mode,setMode]=useState("promotion");
  const [chosenPharmacy,setChosenPharmacy]=useState("");
  const ids=[...new Set(campaigns.flatMap(p=>Object.keys(p.targets||{})))];
@@ -91,22 +93,22 @@ export default function PromotionColorReport({campaigns=[],pharmacyName,month=""
     onMessage?.("Tabla copiada con formato y colores. Pégala en el correo.");
    }else if(navigator.clipboard?.writeText){
     await navigator.clipboard.writeText(plain());
-    onMessage?.("Tabla copiada en texto. Para conservar los colores, utiliza Descargar Excel.");
+    onMessage?.("Tabla copiada en texto. Para conservar los colores, utiliza la opción Excel de exportación.");
    }else throw Error("El navegador no permite copiar directamente");
-  }catch(error){onMessage?.("No se pudo copiar: "+error.message+". Utiliza Descargar Excel.");}
+  }catch(error){onMessage?.("No se pudo copiar: "+error.message+". Utiliza la opción Excel de exportación.");}
  }
  async function download(){
   if(!filtered.length||!salesReady)return;
-  try{
-   await exportObjectiveTrackingExcel(filtered,{title,month,mode});
-   onMessage?.("Tabla de seguimiento descargada en Excel.");
-  }catch(error){onMessage?.("Error al generar el Excel: "+error.message);}
+  await exportObjectiveTrackingExcel(filtered,{title,month,mode});
+  onMessage?.("Tabla de seguimiento descargada en Excel.");
  }
  return <section className="card fm-color-report" aria-label="Tabla de seguimiento">
+  <ReportExport name={title} kind="table" visualTable disabled={!salesReady||!filtered.length}
+   data={()=>[headings,...filtered.map(cellValues)]} excelExport={download}/>
   <div className="section-heading fm-color-report-heading">
    <div><h2>Tabla de seguimiento</h2>
     <p>Avance de objetivos y ritmo respecto a los días transcurridos.</p></div>
-   <span className="count-label">{filtered.length} {filtered.length===1?"fila":"filas"}</span>
+   <span className="count-label" style={exportScope?{marginRight:36}:undefined}>{filtered.length} {filtered.length===1?"fila":"filas"}</span>
   </div>
   <div className="fm-color-report-body">
    <div className="fm-color-report-controls">
@@ -124,8 +126,8 @@ export default function PromotionColorReport({campaigns=[],pharmacyName,month=""
     <div className="fm-color-report-actions">
      <button type="button" className="btn btn-secondary" onClick={()=>void copy()}
       disabled={!salesReady||!filtered.length}><Copy size={16}/> Copiar para correo</button>
-     <button type="button" className="btn btn-secondary" onClick={()=>void download()}
-      disabled={!salesReady||!filtered.length}><ArrowDownToLine size={16}/> Descargar Excel</button>
+     {!exportScope&&<button type="button" className="btn btn-secondary" onClick={()=>void download().catch(error=>onMessage?.("Error al generar el Excel: "+error.message))}
+      disabled={!salesReady||!filtered.length}><ArrowDownToLine size={16}/> Descargar Excel</button>}
     </div>
    </div>
    <div className="fm-color-report-period"><CalendarClock size={15}/>
@@ -135,7 +137,7 @@ export default function PromotionColorReport({campaigns=[],pharmacyName,month=""
    {!salesReady?<p className="fm-color-report-message" role="status">La tabla estará disponible cuando termine de cargarse la información de ventas reales.</p>:
     !rows.length?<p className="fm-color-report-message">No hay objetivos configurados en esta selección.</p>:
     <div className="fm-color-report-scroll"><table>
-     <ColumnTableHead table={table}/>
+     <ColumnTableHead table={table} showExport={!exportScope}/>
      <tbody>{!filtered.length&&<tr><td colSpan={headings.length}>No hay filas que coincidan con los filtros.</td></tr>}{filtered.slice(0,30).map((row,i)=>{
       const remaining=remainingInfo(row);
       return <tr key={row.promotion+row.pharmacy+i}>
@@ -157,7 +159,7 @@ export default function PromotionColorReport({campaigns=[],pharmacyName,month=""
      </tr>;
      })}</tbody>
     </table></div>}
-   {filtered.length>30&&<small className="fm-color-report-preview">Vista previa de 30 filas. Copiar y Descargar incluyen las {filtered.length} filas filtradas.</small>}
+   {filtered.length>30&&<small className="fm-color-report-preview">Vista previa de 30 filas. CSV, Excel y Copiar incluyen las {filtered.length} filas filtradas.</small>}
    <p className="fm-color-report-note">El avance muestra las unidades vendidas frente al objetivo total. El plazo indica los días de vigencia transcurridos. El color compara las ventas con las esperadas hasta la fecha; en meses futuros se muestra «Por comenzar».</p>
   </div>
  </section>;

@@ -127,8 +127,8 @@ function TicketMeanCards({totals,priorTotals,priorReady,priorLoading,detail,prio
  </section>;
 }
 function PendingTableHeading({icon,title,name=title}){
- return <div className="fm-employee-export-heading"><SalesCardHeading icon={icon} title={title}/>
-  <ReportExport name={name} kind="table" visualTable disabled data={()=>[]}/></div>;
+ return <><ReportExport name={name} kind="table" visualTable disabled data={()=>[]}/>
+  <SalesCardHeading icon={icon} title={title}/></>;
 }
 function CategoryMatrix({matrix,groups,keys,rankingKeys,matrixMetric,setMatrixMetric,periodControls,result}){
  const metrics={sales:["Ventas",euro,"€"],average:["Ticket medio",euro,"€"],tickets:["Tickets",integer,"tickets"]};

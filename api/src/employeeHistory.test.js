@@ -113,3 +113,54 @@ test("El precalentamiento de categorías consulta únicamente las farmacias que 
  assert.equal(await service.warm(),true);
  assert.deepEqual(calls,[["2026-12-01",today,["VAL"],"ampedia"]]);
 });
+
+test("Lectura conjunta de cierres devuelve sólo los huecos por farmacia sin tocar ventas",async()=>{
+ let pending;
+ const pool={async query(q){
+  if(q.text.startsWith("CREATE"))return {};
+  return {rows:["ABA","VAL"].map(site=>({site,mon:"2026-10",last_day:"2026-10-31",whole:true,
+   payload:employeeMonthlyRows([row(site,"2026-10-02",25)])})).concat(
+   {site:"VAL",mon:"2026-11",last_day:"2026-11-30",whole:true,payload:[]})};
+ },async connect(){assert.fail("Sin consulta al ERP")}};
+ const service=createEmployeeHistory(pool,{now:()=>today,maxMonthsPerQuery:2,refreshUnlinkedCategories:true});
+ const scope={schema:"demo",tenant:"ampedia",codes:["ABA","VAL"],from:"2026-10-01",to:"2026-11-30"};
+ const result=await service.read(scope,true,{cachedOnly:true,onMissing:parts=>{pending=parts}});
+ assert.equal(result.length,2);
+ assert.deepEqual(pending.map(p=>[p.from,p.to,p.codes]),[["2026-11-01","2026-11-30",["ABA"]]]);
+ assert.equal(await service.read(scope,true,{cachedOnly:true}),null);
+});
+
+test("Comparativa parcial publica un cierre reutilizable sin incluir días ajenos",async()=>{
+ let entry,reads=0;
+ const pool={async query(q){
+  if(q.text.startsWith("CREATE"))return {};
+  if(q.text.startsWith("INSERT")){[entry]=JSON.parse(q.values[2]);return {}}
+  return {rows:entry?[{...entry,whole:true,payload:entry.monthly}]:[]};
+ },async connect(){return {async query(q){
+  if(typeof q==="string")return {};
+  reads++;
+  assert.deepEqual(q.values.slice(0,2),["2026-11-01","2026-11-30"]);
+  return {rows:[row("ABA","2026-11-01",10),row("ABA","2026-11-11",20),row("ABA","2026-11-30",30)]};
+ },release(){}}}};
+ const service=createEmployeeHistory(pool,{now:()=>today,detailSQL:()=>"detail",refreshUnlinkedCategories:true});
+ const scope={schema:"demo",tenant:"ampedia",codes:["ABA"],from:"2026-11-05",to:"2026-11-18"};
+ assert.equal((await service.read(scope))[0].sales,20);
+ assert.equal(entry.last_day,"2026-11-30");
+ assert.equal((await service.read({...scope,from:"2026-11-01",to:"2026-11-30"},true,{cachedOnly:true}))[0].sales,60);
+ assert.equal(reads,1);
+});
+
+test("El precálculo reduce el lote cuando excede el tiempo de consulta",async()=>{
+ const calls=[];
+ const pool={async query(){return {rows:[]}},async connect(){return {async query(q){
+  if(typeof q==="string")return {};
+  calls.push(q.values[2]);
+  if(calls.length===1)throw Object.assign(Error("timeout"),{code:"57014"});
+  return {rows:[]};
+ },release(){}}}};
+ const service=createEmployeeHistory(pool,{now:()=>today,detailSQL:()=>"detail",logger:{warn(){},info(){}},
+  sourceScopes:async()=>[{slug:"ampedia",schema:"demo",farms:[{code:"ABA"},{code:"VAL"}]}]});
+ assert.equal(await service.warm(),false);
+ assert.equal(await service.warm(),true);
+ assert.deepEqual(calls,[["ABA","VAL"],["ABA"]]);
+});

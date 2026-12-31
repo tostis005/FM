@@ -36,7 +36,8 @@ const columns=[
 const identityColumns=columns.slice(0,2);
 const rankColors={1:"#a6cf8e",2:"#f6bc78",3:"#ffeb9d"};
 const ready=r=>r.status==="ready";
-const recordsOf=r=>r.data?.rows||[];
+const emptyRows=[];
+const recordsOf=r=>r.data?.rows||emptyRows;
 const sign=(value,format)=>value==null?"—":(value>0?"+":"")+format(value);
 const changeMetric=(key,label,format)=>({...metric(key,label,format),render:r=>sign(r[key],format)});
 function QueryStatus({result,label}){
@@ -125,10 +126,10 @@ function TicketMeanCards({totals,priorTotals,priorReady,priorLoading,detail,prio
   <small className="fm-employee-scope-note">Los tickets mixtos cuentan una vez en cada segmento que contienen y una sola vez en el consolidado.</small>
  </section>;
 }
-function CategoryMatrix({records,catalog,groups,keys,rankingKeys,matrixMetric,setMatrixMetric}){
+function CategoryMatrix({matrix,groups,keys,rankingKeys,matrixMetric,setMatrixMetric}){
  const metrics={sales:["Ventas",euro,"€"],average:["Ticket medio",euro,"€"],tickets:["Tickets",integer,"tickets"]};
  const [metricLabel,metricFormat,metricUnit]=metrics[matrixMetric];
- const {families,rows}=useMemo(()=>categoryMatrix(records,"category",catalog),[records,catalog]);
+ const {families,rows}=matrix;
  const visible=groups.filter(f=>families.includes(f));
  const cohort=filterEmployeeRecords(rows,keys);
  const ranks=useMemo(()=>categoryRanks(filterEmployeeRecords(rows,rankingKeys),families,matrixMetric),[rows,rankingKeys,families,matrixMetric]);
@@ -244,39 +245,47 @@ export default function EmployeePerformance({clientSlug,pharmacies,role}){
  const [asOf,refresh]=useState(()=>new Date());
  const zone=clientSlug==="ampedia"?"Europe/Madrid":Intl.DateTimeFormat().resolvedOptions().timeZone;
  const period=resolveSalesPeriod(form.period,asOf,{from:form.customFrom,to:form.customTo},zone);
- const result=useSalesOverviewData("rendimiento-empleados-mensual",{
+ const monthly=useSalesOverviewData("rendimiento-empleados-mensual",{
   clientSlug,period,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime()
  });
  const previous=previousYear(period);
  const [matrixPeriod,setMatrixPeriod]=useState("current"),[matrixMetric,setMatrixMetric]=useState("sales"),[group,setGroup]=useState("");
  const [selectedEmployees,setSelectedEmployees]=useState([]),[showReferences,setShowReferences]=useState(false);
  const kind="category";
- const comparison=useSalesOverviewData("rendimiento-empleados-mensual",{
+ const priorMonthly=useSalesOverviewData("rendimiento-empleados-mensual",{
   clientSlug,period:previous,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime()
  });
  const resource="rendimiento-empleados-categorias";
- const detail=useSalesOverviewData(resource,{clientSlug,period,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime(),enabled:ready(result)});
- const priorDetail=useSalesOverviewData(resource,{clientSlug,period:previous,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime(),enabled:ready(result)});
+ const detail=useSalesOverviewData(resource,{clientSlug,period,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime()});
+ const priorDetail=useSalesOverviewData(resource,{clientSlug,period:previous,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime()});
+ // Los cierres detallados ya incluyen el total de documentos. No esperar
+ // al resumen si los cierres terminan antes o el resumen falla.
+ const result=ready(detail)?detail:monthly,comparison=ready(priorDetail)?priorDetail:priorMonthly;
  const actual=recordsOf(detail),historical=recordsOf(priorDetail),catalog=detail.data?.categories,priorCatalog=priorDetail.data?.categories;
  const options=useMemo(()=>[...new Set([...employeeGroupOptions(actual,kind,catalog),...employeeGroupOptions(historical,kind,priorCatalog)])],[actual,historical,kind,catalog,priorCatalog]);
  const currentSource=group?detail:result,priorSource=group?priorDetail:comparison;
  const currentRecords=useMemo(()=>scopedEmployeeRecords(recordsOf(currentSource),{kind,catalog,group}),[currentSource.data,kind,catalog,group]);
  const priorRecords=useMemo(()=>scopedEmployeeRecords(recordsOf(priorSource),{kind,catalog:priorCatalog,group}),[priorSource.data,kind,priorCatalog,group]);
  const allCurrent=useMemo(()=>employeeTotals(currentRecords),[currentRecords]),allPrior=useMemo(()=>employeeTotals(priorRecords),[priorRecords]);
- const baseCurrent=useMemo(()=>employeeTotals(recordsOf(result)),[result.data]),basePrior=useMemo(()=>employeeTotals(recordsOf(comparison)),[comparison.data]);
- const rankingKeys=[...new Set([...baseCurrent,...basePrior].map(employeeKey))];
+ const baseCurrent=useMemo(()=>group?employeeTotals(recordsOf(result)):allCurrent,[result.data,group,allCurrent]);
+ const basePrior=useMemo(()=>group?employeeTotals(recordsOf(comparison)):allPrior,[comparison.data,group,allPrior]);
+ const rankingKeys=useMemo(()=>[...new Set([...baseCurrent,...basePrior].map(employeeKey))],[baseCurrent,basePrior]);
  const employeeOptions=[...new Map([...baseCurrent,...basePrior].map(r=>[employeeKey(r),{value:employeeKey(r),label:r.name+" · "+r.pharmacy}])).values()];
- const keys=rankingKeys.filter(key=>!selectedEmployees.length||selectedEmployees.includes(key));
+ const keys=useMemo(()=>rankingKeys.filter(key=>!selectedEmployees.length||selectedEmployees.includes(key)),[rankingKeys,selectedEmployees]);
  const rows=filterEmployeeRecords(allCurrent,keys),priorRows=filterEmployeeRecords(allPrior,keys);
  const totals=summary(rows),priorTotals=summary(priorRows);
  const currentReady=ready(currentSource),priorReady=ready(priorSource);
  const tableRows=employeeBenchmarks(compareEmployees(rows,priorRows,false),allCurrent,allPrior,priorReady);
- const currentSegments=ready(detail)?employeeSegmentSummary(actual,catalog,group,keys,currentRecords):null;
- const priorSegments=ready(priorDetail)?employeeSegmentSummary(historical,priorCatalog,group,keys,priorRecords):null;
+ const currentSegments=useMemo(()=>ready(detail)?employeeSegmentSummary(actual,catalog,group,keys,currentRecords):null,[detail.status,actual,catalog,group,keys,currentRecords]);
+ const priorSegments=useMemo(()=>ready(priorDetail)?employeeSegmentSummary(historical,priorCatalog,group,keys,priorRecords):null,[priorDetail.status,historical,priorCatalog,group,keys,priorRecords]);
  const individual=selectedEmployees.length===1&&[...baseCurrent,...basePrior].find(r=>employeeKey(r)===selectedEmployees[0]&&r.sellerId!=null&&String(r.sellerId).trim());
  const matrixResult=matrixPeriod==="current"?detail:priorDetail;
  const groups=group?[group]:options;
- const categoryRows=useMemo(()=>ready(detail)?reportCategoryComparison(actual,historical,{kind,catalog,priorCatalog,groups,keys,priorReady:ready(priorDetail)}):[],[detail.data,priorDetail.data,detail.status,priorDetail.status,kind,catalog,priorCatalog,group,options,keys.join("|")]);
+ const matrix=useMemo(()=>categoryMatrix(actual,kind,catalog),[actual,catalog]);
+ const priorMatrix=useMemo(()=>categoryMatrix(historical,kind,priorCatalog),[historical,priorCatalog]);
+ const linkWarning=useMemo(()=>categoryLinkWarning(actual,catalog)||categoryLinkWarning(historical,priorCatalog),[actual,catalog,historical,priorCatalog]);
+ const categoryRows=useMemo(()=>ready(detail)?reportCategoryComparison(actual,historical,{matrix,priorMatrix,groups,keys,priorReady:ready(priorDetail)}):[],
+  [matrix,priorMatrix,detail.status,priorDetail.status,group,options,keys]);
  function change(patch){
   setForm(prev=>({...prev,...patch}));
   updateSharedReportFilters(clientSlug,patch);
@@ -286,7 +295,7 @@ export default function EmployeePerformance({clientSlug,pharmacies,role}){
  const dates=(customFrom,customTo)=>change({period:"custom",customFrom,customTo});
  return <div className="fm-demo fm-demo-v2">
   <ReportPageHeader title="Rendimiento de empleados" period={period}
-   refreshing={result.status==="loading"} onRefresh={()=>refresh(new Date())}/>
+   refreshing={result.status==="loading"||detail.status==="loading"||priorDetail.status==="loading"} onRefresh={()=>refresh(new Date())}/>
   <ReportFilterBar periodKey={form.period} periodOptions={periods}
    onPeriodChange={key=>{
     if(key==="first_semester"||key==="second_semester"){
@@ -324,22 +333,23 @@ export default function EmployeePerformance({clientSlug,pharmacies,role}){
       <button type="button" aria-pressed={matrixPeriod==="previous"} className={matrixPeriod==="previous"?"is-active":""} onClick={()=>setMatrixPeriod("previous")}>Año anterior</button>
      </div>
      {!ready(matrixResult)?<QueryStatus result={matrixResult} label="Consultando categorías…"/>:
-      <CategoryMatrix records={recordsOf(matrixResult)} catalog={matrixResult.data?.categories} groups={groups} keys={keys} rankingKeys={rankingKeys} matrixMetric={matrixMetric} setMatrixMetric={setMatrixMetric}/>}
+      <CategoryMatrix matrix={matrixPeriod==="current"?matrix:priorMatrix} groups={groups} keys={keys} rankingKeys={rankingKeys} matrixMetric={matrixMetric} setMatrixMetric={setMatrixMetric}/>}
     </section>
     <section className="card fm-so-family">
-     <SalesCardHeading icon={Users} title="Rendimiento por empleado y farmacia"/>
+     <ListTable visualTable heading={<SalesCardHeading icon={Users} title="Rendimiento por empleado y farmacia"/>}
+      beforeTable={<>
      <div className="fm-so-controls"><button type="button" className="btn btn-secondary btn-sm" aria-pressed={showReferences} onClick={()=>setShowReferences(v=>!v)}>{showReferences?"Ocultar referencias de farmacia":"Mostrar referencias de farmacia"}</button></div>
      {totals.sales==null&&<p role="status" className="fm-inline-status">Faltan importes PVP o asignaciones. Los valores incompletos se muestran con un guion.</p>}
      {!priorReady&&<QueryStatus result={priorSource} label="Consultando datos del año anterior…"/>}
-     <ListTable visualTable paginationScroll="table" rows={tableRows} columns={comparisonColumns(showReferences)} rowKey={employeeKey} onRowClick={r=>setSelectedEmployees([employeeKey(r)])}
-      defaultSort={{key:"sales",direction:"desc"}} summaryRow={items=>employeeBenchmarkSummary(items,allCurrent,allPrior,priorReady)} label="Ventas y ticket medio por empleado"
+      </>} paginationScroll="table" rows={tableRows} columns={comparisonColumns(showReferences)} rowKey={employeeKey} onRowClick={r=>setSelectedEmployees([employeeKey(r)])}
+      defaultSort={{key:"sales",direction:"desc"}} summaryRow={items=>employeeBenchmarkSummary(items,allCurrent,allPrior,priorReady)} label="Rendimiento por empleado y farmacia"
       exportFileName="Rendimiento de empleados"/>
     </section>
     <section className="card fm-so-family">
      <SalesCardHeading icon={Layers3} title="Crecimiento por categoría"/>
      {!ready(detail)?<QueryStatus result={detail} label="Consultando agrupaciones…"/>:<>
       {!ready(priorDetail)&&<QueryStatus result={priorDetail} label="Consultando año anterior…"/>}
-      {(categoryLinkWarning(actual,catalog)||categoryLinkWarning(historical,priorCatalog))&&<p role="status" className="fm-inline-status">Faltan asignaciones de artículos en alguna farmacia o período.</p>}
+      {linkWarning&&<p role="status" className="fm-inline-status">Faltan asignaciones de artículos en alguna farmacia o período.</p>}
       <ListTable visualTable paginationScroll="table" rows={categoryRows} columns={[
        {key:"name",label:"Categoría",value:r=>r.name},
        metric("priorSales","PVP año anterior",euro),metric("sales","PVP actual",euro),

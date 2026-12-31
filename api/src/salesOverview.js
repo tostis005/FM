@@ -682,18 +682,27 @@ export function setupSalesOverview(app,pool,{requireTenant,employeeHistory,categ
    if(!s.ids.length)return res.json(category?{rows:[],categories:[]}:{rows:[]});
    const sites=new Map(ctx.pharmacies.filter(p=>s.ids.includes(Number(p.id)))
     .map(p=>[String(p.databaseCode||p.sourceCode).trim().toUpperCase(),p]));
-   let categories;
-   if(category){
-    const catalog=await employeeCatalog(s);
-    categories=catalog.rows.flatMap(({code,...row})=>{
-     const site=sites.get(String(code).trim().toUpperCase());
-     return site?[{...row,pharmacyId:site.id}]:[];
-    });
-   }
-   let rows;
    const history=category?categoryHistory:detail?employeeHistory:categoryHistory||employeeHistory;
-   if(history)rows=await history.read(s,detail);
-   else{
+   const cachedOnly=category&&req.query.cierres==="1";
+   const pending=[];
+   const onMissing=cachedOnly&&req.query.compacto==="1"?parts=>{
+    for(const part of parts){
+     const ids=part.codes.map(code=>sites.get(code)?.id);
+     if(!ids.length||ids.some(id=>!id))throw Error("Falta la farmacia del cierre");
+     pending.push({from:part.from,to:part.to,ids});
+    }
+   }:undefined;
+   let rows,categories;
+   if(history){
+    // Solapar la consulta del maestro con la de los cierres. Si falta algún
+    // mes, el navegador volverá por tramos con su propio límite de tiempo.
+    const [data,catalog]=await Promise.all([history.read(s,detail,{cachedOnly,onMissing}),category?employeeCatalog(s):null]);
+    if(data===null)return res.json({missing:true});
+    rows=data;
+    categories=catalog?.rows;
+   }else{
+    if(cachedOnly)return res.json({missing:true});
+    if(category)categories=(await employeeCatalog(s)).rows;
     conn=await pool.connect();
     await conn.query("BEGIN READ ONLY");
     await conn.query("SET LOCAL statement_timeout='100s'");
@@ -701,6 +710,28 @@ export function setupSalesOverview(app,pool,{requireTenant,employeeHistory,categ
      values:detail?[s.from,s.to,s.codes,s.tenant]:[s.from,s.to,s.codes],query_timeout:108000}));
     await conn.query("ROLLBACK");
     conn.release();conn=null;
+   }
+   if(category)categories=categories.flatMap(({code,...row})=>{
+    const site=sites.get(String(code).trim().toUpperCase());
+    return site?[{...row,pharmacyId:site.id}]:[];
+   });
+   if(category&&req.query.compacto==="1"){
+    // Enviar farmacia y nombre sólo una vez por vendedor, no en cada
+    // combinación de mes, categoría y segmento.
+    const index=new Map(),people=[],values=[];
+    for(const r of rows){
+     const site=sites.get(String(r.code).trim().toUpperCase());
+     if(!site)continue;
+     const key=JSON.stringify([site.id,r.sellerId]);
+     if(!index.has(key)){
+      index.set(key,people.length);
+      people.push({pharmacyId:site.id,pharmacy:site.name,sellerId:r.sellerId});
+     }
+     values.push([index.get(key),r.month,r.kind,r.categoryId,r.family,r.sales,r.units,r.tickets]);
+    }
+    let sellers=people;
+    try{sellers=await nameCommercialRows(pool,ctx,people)}catch{/* Conservar el código ERP. */}
+    return res.json({sellers,values,categories,pending});
    }
    const records=rows.flatMap(({code,...row})=>{
     const site=sites.get(String(code).trim().toUpperCase());

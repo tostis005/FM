@@ -246,11 +246,14 @@ export function filterEmployeeRecords(records,keys){
  const selected=new Set(keys);
  return records.filter(r=>selected.has(employeeKey(r)));
 }
-export function reportCategoryComparison(current,previous,{kind="category",catalog,priorCatalog,groups,keys,priorReady}){
- const calc=(records,master,name)=>summary(employeeTotals(filterEmployeeRecords(scopedEmployeeRecords(records,{kind,catalog:master,group:name}),keys)));
- const currentNames=new Set(employeeGroupOptions(current,kind,catalog)),priorNames=new Set(employeeGroupOptions(previous,kind,priorCatalog));
+export function reportCategoryComparison(current,previous,{kind="category",catalog,priorCatalog,groups,keys,priorReady,
+ matrix=categoryMatrix(current,kind,catalog),priorMatrix=priorReady?categoryMatrix(previous,kind,priorCatalog):null}){
+ // Una pasada por período. Las celdas de la matriz ya diferencian
+ // categorías desconocidas de categorías sin movimientos.
+ const collect=m=>m?categoryMatrixSummary(filterEmployeeRecords(m.rows,keys),m.families).categories:{};
+ const now=collect(matrix),before=priorMatrix&&priorReady?collect(priorMatrix):Object.create(null);
  return groups.map(name=>{
-  const a=currentNames.has(name)?calc(current,catalog,name):{},b=priorReady&&priorNames.has(name)?calc(previous,priorCatalog,name):{};
+  const a=now[name]||{},b=before[name]||{};
   return {name,sales:a.sales??null,priorSales:b.sales??null,variation:difference(a.sales,b.sales),growth:growth(a.sales,b.sales),
    tickets:a.tickets??null,priorTickets:b.tickets??null,average:a.average??null,priorAverage:b.average??null};
  });
@@ -318,8 +321,7 @@ export function employeeBenchmarkSummary(rows,allCurrent,allPrior,priorReady){
 // categorías ni segmentos: un documento mixto pertenece a ambos segmentos.
 export function employeeSegmentSummary(records,catalog,group,keys,scopeRecords){
  const selected=new Set(keys),master=group?catalogIndex(catalog):null;
- const relevant=records.filter(r=>selected.has(employeeKey(r))&&
-  (group?r.kind==="category_segment"&&master?.ids.get(categorySiteKey(r.pharmacyId,String(r.categoryId)))===group:r.kind==="segment"));
+ const relevant=records.filter(r=>(group?r.kind==="category_segment"&&master?.ids.get(categorySiteKey(r.pharmacyId,String(r.categoryId)))===group:r.kind==="segment")&&selected.has(employeeKey(r)));
  const missing=scopeRecords.some(r=>selected.has(employeeKey(r))&&!Number.isFinite(r.tickets));
  const result={};
  for(const segment of ["MEDICACION","PARAFARMACIA","SIN_DETERMINAR"]){
@@ -334,8 +336,8 @@ export function employeeSegmentSummary(records,catalog,group,keys,scopeRecords){
 export function segmentReport(records,catalog,group,keys,scope,yearOffset=0){
  const selected=new Set(keys),index=group?catalogIndex(catalog):null;
  const base=filterEmployeeRecords(scope,keys);
- const segments=records.filter(r=>selected.has(employeeKey(r))&&(group?
-  r.kind==="category_segment"&&index?.ids.get(categorySiteKey(r.pharmacyId,String(r.categoryId)))===group:r.kind==="segment"));
+ const segments=records.filter(r=>(group?
+  r.kind==="category_segment"&&index?.ids.get(categorySiteKey(r.pharmacyId,String(r.categoryId)))===group:r.kind==="segment")&&selected.has(employeeKey(r)));
  const dimensions=["Consolidado","MEDICACION","PARAFARMACIA"];
  const buckets=(rows,getKey)=>{
   const map=new Map();
@@ -372,4 +374,15 @@ export function segmentComparisons(a,b,dimension){
     average:x.average??null,priorAverage:y.average??null,change:difference(x.average,y.average)};
   });
  });
+}
+
+export function unpackCategories(body){
+ if(!Array.isArray(body?.values)||!Array.isArray(body.sellers))return body;
+ const rows=body.values.map(([id,month,kind,categoryId,family,sales,units,tickets])=>{
+  const seller=body.sellers[id];
+  if(!seller)throw Error("Falta el empleado en el desglose de categorías");
+  return {pharmacyId:seller.pharmacyId,pharmacy:seller.pharmacy,sellerId:seller.sellerId,
+   sellerName:seller.sellerName,month,kind,categoryId,family,sales,units,tickets};
+ });
+ return {rows,categories:body.categories};
 }

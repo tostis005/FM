@@ -4,6 +4,7 @@ import {Layers3,Search,Store} from "lucide-react";
 import SalesCardHeading from "./SalesCardHeading.jsx";
 import {euro,integer,numberFormatES} from "./localeES.js";
 import DashboardInsights from "./DashboardInsights.jsx";
+import {unpackCategories} from "./employeePerformance.js";
 import {salesTicketWindows,mergeSalesTicketCounts,mapTicketWindows,employeeCategoryWindows} from "./salesTicketWindows.js";
 import {mergeTicketActivity,mergeTicketFamilies} from "./salesTicketBreakdowns.js";
 import "./salesOverview.css";
@@ -29,6 +30,7 @@ export function useSalesOverviewData(resource,{clientSlug,period,pharmacyIds,rel
    // El primer cierre mensual puede tardar en prepararse. No interrumpir
    // consultas válidas a los 40 s; la API tiene un límite mayor y controlado.
    const categoryResource=resource==="rendimiento-empleados-categorias";
+   if(categoryResource)params.set("compacto","1");
    const employeeResource=["rendimiento-empleados-mensual","rendimiento-empleados-detalle","rendimiento-empleados-categorias"].includes(resource);
    const windows=categoryResource?employeeCategoryWindows(period.from,period.to):
     ["ticket-medio-rapido","ticket-actividad","ticket-familias"].includes(resource)||employeeResource?
@@ -44,15 +46,38 @@ export function useSalesOverviewData(resource,{clientSlug,period,pharmacyIds,rel
     controller.abort();
    },maxWait);
    try{
+    let cached=null,remaining=windows;
+    if(categoryResource&&windows.length>1&&windows.length<=25){
+     // Un semestre o año ya cerrado no necesita una petición por bimestre.
+     const query=new URLSearchParams(params);
+     query.set("cierres","1");
+     const fast=await fetch("/api/analytics/ventas/"+resource+"?"+query,{
+      credentials:"same-origin",cache:"no-store",headers:{"X-Farmetrica-Cliente":clientSlug},signal:controller.signal
+     }).then(res=>res.ok?res.json():null).catch(()=>null);
+     if(controller.signal.aborted)return;
+     if(fast&&!fast.missing&&Array.isArray(fast.categories)){
+      const data=unpackCategories(fast);
+      if(Array.isArray(data.rows)&&fast.pending?.length){
+       cached=data;
+       remaining=fast.pending;
+      }else if(Array.isArray(data.rows)){
+       clearTimeout(timeout);
+       setResult({token,status:"ready",data});
+       return;
+      }
+     }
+    }
     if(windows?.length>1){
-     const parts=await mapTicketWindows(windows,async window=>{
+     const parts=await mapTicketWindows(remaining,async window=>{
       const query=new URLSearchParams(params);
+      if(categoryResource&&window.ids?.length)query.set("farmacias",window.ids.join(","));
       query.set("desde",window.from);query.set("hasta",window.to);
       if(resource==="ticket-actividad")query.set("granularidad",granularity||"month");
       const response=await fetch("/api/analytics/ventas/"+resource+"?"+query,{
        credentials:"same-origin",cache:"no-store",
        headers:{"X-Farmetrica-Cliente":clientSlug},signal:controller.signal});
-      const part=await response.json().catch(()=>({}));
+      const body=await response.json().catch(()=>({}));
+      const part=categoryResource?unpackCategories(body):body;
       if(!response.ok)throw Error(part.error||"No se pudieron consultar los tickets");
       if(resource==="ticket-medio-rapido"&&(!Array.isArray(part.pharmacies)||!Number.isFinite(Number(part.tickets)))||
        resource==="ticket-actividad"&&(!Array.isArray(part.sellers)||!Array.isArray(part.series))||
@@ -64,6 +89,7 @@ export function useSalesOverviewData(resource,{clientSlug,period,pharmacyIds,rel
       if(!controller.signal.aborted)setResult({token,status:"loading",
        message:"Consultando tickets históricos ("+done+" de "+total+" tramos)…"});
      }});
+     if(cached)parts.unshift(cached);
      clearTimeout(timeout);
      if(!controller.signal.aborted)setResult({token,status:"ready",
       data:resource==="ticket-medio-rapido"?mergeSalesTicketCounts(parts):
@@ -76,7 +102,8 @@ export function useSalesOverviewData(resource,{clientSlug,period,pharmacyIds,rel
      credentials:"same-origin",cache:"no-store",
      headers:{"X-Farmetrica-Cliente":clientSlug},signal:controller.signal
     });
-    const data=await response.json().catch(()=>({}));
+    const body=await response.json().catch(()=>({}));
+    const data=categoryResource?unpackCategories(body):body;
     clearTimeout(timeout);
     if(controller.signal.aborted)return;
     if(response.status===202&&data.status==="preparing"){

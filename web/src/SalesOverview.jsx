@@ -285,6 +285,7 @@ function PharmacySales({activity,tickets,selectedPharmacies}){
 }
 export default function SalesOverview({clientSlug,period,pharmacyIds=[],pharmacies=[],reloadKey=0,
  enabled=true,tickets,ticketActivity=null,onRequestTickets=()=>{},onNavigate=()=>{},canNavigate=()=>false}){
+ const [view,setView]=useState("Resumen");
  const scope={clientSlug,period,pharmacyIds,reloadKey,enabled};
  const [needFamilyTickets,setNeedFamilyTickets]=useState(false);
  const familyTickets=useSalesOverviewData("ticket-familias",{
@@ -301,6 +302,10 @@ export default function SalesOverview({clientSlug,period,pharmacyIds=[],pharmaci
   pharmacies.filter(p=>pharmacyIds.map(String).includes(String(p.id))):pharmacies;
  const showPharmacySales=selectedPharmacies.length>1;
  return <>
+  <div className="fm-so-segment" role="group" aria-label="Facturación global" style={{flexWrap:"wrap",marginBottom:14}}>
+   {["Resumen","Cuadro de ventas","Farmacias"].map(name=><button type="button" key={name} aria-pressed={view===name} className={view===name?"is-active":""} onClick={()=>setView(name)}>{name}</button>)}
+  </div>
+  {view!=="Resumen"?<AnnualSales scope={scope} sites={selectedPharmacies} view={view} onSite={()=>setView("Farmacias")}/>:<>
   <div className="fm-so-overview" aria-label="Análisis global de ventas">
    <div className={"fm-so-grid"+(!showPharmacySales?" fm-so-grid-single":"")}>
     <FamilyRanking result={families} tickets={tickets||{status:"loading"}}
@@ -313,6 +318,134 @@ export default function SalesOverview({clientSlug,period,pharmacyIds=[],pharmaci
    pharmacyIds={pharmacyIds} pharmacies={pharmacies} reloadKey={reloadKey}
    salesActivity={activity} ticketActivity={ticketActivity} onRequestTickets={onRequestTickets}
     onNavigate={onNavigate} canNavigate={canNavigate}/>
+  </>}
  </>;
 }
 
+
+// El consolidado usa los documentos totales, incluidos los tickets mixtos.
+const salesMonths="Enero Febrero Marzo Abril Mayo Junio Julio Agosto Septiembre Octubre Noviembre Diciembre".split(" ");
+function salesIndex(rows){
+ const index=new Map();
+ for(const r of rows){
+  if(r.kind!=="total"&&r.kind!=="segment")continue;
+  const key=String(r.pharmacyId)+"|"+Number(r.month.slice(5,7));
+  if(!index.has(key))index.set(key,{total:0,med:0,para:0,tickets:0,seen:false,split:false});
+  const item=index.get(key);
+  function add(k,v){item[k]=item[k]!=null&&Number.isFinite(v)?item[k]+v:null}
+  if(r.kind==="total"){
+   add("total",r.sales);add("tickets",r.tickets);item.seen=true;
+  }else{
+   item.split=true;
+   if(r.family==="MEDICACION")add("med",r.sales);
+   if(r.family==="PARAFARMACIA")add("para",r.sales);
+  }
+ }
+ return index;
+}
+function salesSum(index,ids,start,end){
+ const out={total:0,med:0,para:0,tickets:0};
+ for(const id of ids)for(let m=start;m<=end;m++){
+  const item=index.get(id+"|"+m);
+  for(const key of Object.keys(out)){
+   const v=item?.seen&&(item.split||key==="total"||key==="tickets"||item.tickets===0)?item[key]:null;
+   out[key]=out[key]!=null&&v!=null?out[key]+v:null;
+  }
+ }
+ out.mean=out.tickets>0&&out.total!=null?out.total/out.tickets:null;
+ out.other=out.total!=null&&out.med!=null&&out.para!=null?out.total-out.med-out.para:null;
+ return out;
+}
+const salesRatio=(a,b)=>a!=null&&b>0?100*a/b:null;
+const salesDiff=(a,b)=>a!=null&&b!=null?Math.round((a-b)*100)/100:null;
+function salesPair(a,b){const d=salesDiff(b,a);return [a??null,b??null,d,salesRatio(d,a)]}
+
+function AnnualSales({scope,sites,view,onSite}){
+ const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Madrid"}).format(new Date());
+ const last=new Date(today.slice(0,7)+"-01T00:00:00Z");
+ last.setUTCDate(0);
+ const max=last.toISOString().slice(0,7);
+ const [cut,setCut]=useState(max),[retry,setRetry]=useState(0);
+ const year=Number(cut.slice(0,4)),end=Number(cut.slice(5)),prior=year-1;
+ const config={...scope,reloadKey:scope.reloadKey+"-"+retry};
+ const before=useSalesOverviewData("rendimiento-empleados-categorias",{...config,
+  period:{valid:true,from:prior+"-01-01",to:prior+"-12-31"}});
+ const now=useSalesOverviewData("rendimiento-empleados-categorias",{...config,
+  period:{valid:true,from:year+"-01-01",to:new Date(Date.UTC(year,end,0)).toISOString().slice(0,10)}});
+ const old=useMemo(()=>salesIndex(before.data?.rows||[]),[before.data]);
+ const cur=useMemo(()=>salesIndex(now.data?.rows||[]),[now.data]);
+ const [chosen,setChosen]=useState("");
+ const site=sites.find(p=>String(p.id)===chosen)||sites[0];
+ const detail=view!=="Cuadro de ventas";
+ const ids=detail&&site?[site.id]:sites.map(p=>p.id);
+ const a=salesSum(old,ids,1,end),b=salesSum(cur,ids,1,end),full=salesSum(old,ids,1,12);
+ const ready=before.status==="ready"&&now.status==="ready"&&!!site;
+ const error=before.error||now.error;
+ const rows=[];
+ const segments=[["med","Farmacia · Medicación"],["para",scope.clientSlug==="ampedia"?"Ampedia Mercantil · Parafarmacia":"Parafarmacia"]];
+ const pairLabels=name=>[name+" "+prior,name+" "+year,"Δ €","Δ %"];
+ const headers=detail?["Mes",...pairLabels("Farmacia"),...pairLabels("Parafarmacia"),...pairLabels("Consolidado")]:
+  ["Punto de venta",...pairLabels("Ventas"),prior+" completo","Peso %"];
+ headers.push("Oper. "+prior,"Oper. "+year,"Δ oper.","Ticket "+prior,"Ticket "+year);
+ const activity=(x,y)=>[x.tickets,y.tickets,salesDiff(y.tickets,x.tickets),x.mean,y.mean];
+ function monthly(label,x,y,strong=false){
+  rows.push({strong,cells:[label,...["med","para","total"].flatMap(k=>salesPair(x[k],y[k])),...activity(x,y)]});
+ }
+ function group(label,x,y,z,id){
+  rows.push({strong:true,id,cells:[label,...salesPair(x.total,y.total),z.total,salesRatio(y.total,b.total),...activity(x,y)]});
+  if(id==null)return;
+  for(const [k,name] of [...segments,["other","Sin clasificar"]]){
+   if(k==="other"&&![x,y,z].some(t=>Math.abs(t.other)>.005))continue;
+   rows.push({cells:[name,...salesPair(x[k],y[k]),z[k],salesRatio(y[k],y.total),null,null,null,null,null]});
+  }
+ }
+ if(ready&&detail){
+  salesMonths.forEach((name,i)=>monthly(name,salesSum(old,ids,i+1,i+1),i<end?salesSum(cur,ids,i+1,i+1):{}));
+  monthly("Total comparable",a,b,true);
+  monthly(prior+" completo",full,{},true);
+ }else if(ready){
+  for(const p of sites)group(p.name,salesSum(old,[p.id],1,end),salesSum(cur,[p.id],1,end),salesSum(old,[p.id],1,12),p.id);
+  group("Total grupo",a,b,full);
+ }
+ const title=(detail?site?.name:view)+" · Enero – "+salesMonths[end-1]+" "+year+" vs. "+prior;
+ return <section className="card fm-annual">
+  <style>{`
+   .fm-annual{min-width:0;position:relative;padding:18px}
+   .fm-annual table{border-collapse:separate;border-spacing:0;font-size:13px;width:100%;white-space:nowrap}
+   .fm-annual :is(td,th){padding:10px;text-align:right;border-bottom:1px solid #dceae5}
+   .fm-annual th{background:#145749;color:white}
+   .fm-annual tr>*:first-child{position:sticky;left:0;text-align:left;background:#fff}
+   .fm-annual tr th:first-child{background:#145749}
+   .fm-annual .subtotal td{background:#e8f5ef;font-weight:700}
+   .fm-annual .subtotal td:first-child{background:#e8f5ef}
+   .fm-annual button.site{border:0;background:transparent;color:#08684d;font:inherit;cursor:pointer;text-decoration:underline}
+   .fm-annual select{padding:7px;border:1px solid #bdd6ce;border-radius:8px;background:white;color:inherit}
+  `}</style>
+  <div style={{display:"flex",gap:16,flexWrap:"wrap",paddingRight:42}}>
+   <label>Acumulado hasta <select value={cut} onChange={e=>setCut(e.target.value)}>
+    {Array.from({length:60},(_,i)=>{const d=new Date(Date.UTC(last.getUTCFullYear(),last.getUTCMonth()-i,1));
+     const value=d.toISOString().slice(0,7);return <option key={value} value={value}>{salesMonths[d.getUTCMonth()]} {d.getUTCFullYear()}</option>})}
+   </select></label>
+   {detail&&<label>Farmacia <select value={site?.id??""} onChange={e=>setChosen(e.target.value)}>
+    {sites.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
+  </div>
+  <ReportExport kind="table" visualTable name={title} disabled={!ready} data={()=>[headers.map((h,i)=>h.startsWith("Δ")&&h!=="Δ oper."?headers[i-(h==="Δ €"?2:3)].split(" ")[0]+" "+h:h),...rows.map(r=>r.cells.map((v,i)=>v==null?"":headers[i].endsWith("%")?percent(v):v))]}/>
+  {!site?<p>Sin farmacias seleccionadas.</p>:error?<p role="alert">{error} <button onClick={()=>setRetry(n=>n+1)}>Reintentar</button></p>:!ready?<p role="status">Preparando comparativa mensual…</p>:<>
+   <h3>{title}</h3>
+   {detail&&<p>{segments.map(([k,name])=><span key={k} style={{marginRight:22}}>{name} <b>{salesRatio(b[k],b.total)==null?"—":percent(salesRatio(b[k],b.total))}</b></span>)}
+   {Math.abs(b.other)>.005&&<>Sin clasificar {money(b.other)}</>}</p>}
+   <div style={{overflowX:"auto"}}><table>
+    <thead><tr>{headers.map((h,i)=><th key={i}>{h}</th>)}</tr></thead>
+    <tbody>{rows.map(({strong,cells,id},j)=><tr key={j} className={strong?"subtotal":""}>
+     {cells.map((v,i)=>{
+      const h=headers[i],change=h.startsWith("Δ")&&v!=null&&v!==0;
+      const val=v==null?"—":!i?v:h.endsWith("%")?percent(v):/oper/i.test(h)?number(v):money(v);
+      return <td key={i} style={change?{color:v>0?"#087354":"#ae352c",background:v>0?"#e1f6e9":"#ffebe6"}:{}}>
+       {!i&&id!=null?<button className="site" onClick={()=>{setChosen(String(id));onSite()}}>{v}</button>:<>{change&&v>0?"+":""}{val}</>}
+      </td>})}
+    </tr>)}</tbody>
+   </table></div>
+   <small>— Sin datos o no aplicable. Los meses posteriores al corte se excluyen del total comparable. {detail?"El consolidado incluye ventas sin clasificar.":"Peso de cada farmacia sobre el grupo y de cada segmento sobre su farmacia."}</small>
+  </>}
+ </section>;
+}

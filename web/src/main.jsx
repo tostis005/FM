@@ -230,7 +230,7 @@ const NAV=[
  {id:"stock-inmovilizado",label:"Stock inmovilizado",icon:PackageSearch,module:"stock",super:true,childOf:"stock"},
  {id:"ventas",label:"Facturación global",icon:TrendingUp,module:"ventas"},
  {id:"ventas-laboratorios",label:"Análisis por laboratorio",icon:BarChart3,module:"ventas"},
- {id:"ventas-empleados",label:"Rendimiento de empleados",icon:Users,module:"ventas",childOf:"ventas"},
+ {id:"ventas-empleados",label:"Empleados",icon:Users,module:"ventas",childOf:"ventas"},
  {id:"ventas-sell-out",label:"Sell out",icon:TrendingUp,module:"ventas",childOf:"ventas"},
  {id:"ventas-tickets",label:"Tickets",icon:ClipboardList,module:"ventas",childOf:"ventas"},
  {id:"ventas-devoluciones",label:"Devoluciones y anulaciones",icon:RefreshCcw,module:"ventas",childOf:"ventas"},

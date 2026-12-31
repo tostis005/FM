@@ -307,7 +307,7 @@ export default function EmployeePerformance({clientSlug,pharmacies,role}){
  const to=form.period==="custom"?form.customTo:period.to;
  const dates=(customFrom,customTo)=>change({period:"custom",customFrom,customTo});
  return <div className="fm-demo fm-demo-v2">
-  <ReportPageHeader title="Rendimiento de empleados" period={period}
+  <ReportPageHeader title="Empleados" period={period}
    refreshing={result.status==="loading"||detail.status==="loading"||priorDetail.status==="loading"} onRefresh={()=>refresh(new Date())}/>
   <ReportFilterBar periodKey={form.period} periodOptions={periods}
    onPeriodChange={key=>{

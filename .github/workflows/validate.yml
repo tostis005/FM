@@ -149,7 +149,7 @@ jobs:
           node --test api/src/dashboardDailyService.test.js
           node --test api/src/salesInsights.test.js
           node --test api/src/salesDetail.test.js
-          node --test api/src/salesOverview.test.js api/src/employeePerformance.test.mjs api/src/employeeHistory.test.js
+          node --test api/src/salesOverview.test.js api/src/employeePerformance.test.mjs api/src/employeeHistory.test.js api/src/employeeFastReport.test.mjs
           node --test api/src/articleNames.test.js
           node --check api/src/genericOfferHistory.js
           node --check api/src/genericOfferSales.js
@@ -745,3 +745,4 @@ jobs:
           END;
           $test$;
           SQL
+

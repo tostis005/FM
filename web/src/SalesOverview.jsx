@@ -32,6 +32,46 @@ export function useSalesOverviewData(resource,{clientSlug,period,pharmacyIds,rel
    const categoryResource=resource==="rendimiento-empleados-categorias";
    if(categoryResource)params.set("compacto","1");
    const employeeResource=["rendimiento-empleados-mensual","rendimiento-empleados-detalle","rendimiento-empleados-categorias"].includes(resource);
+   // El informe de empleados consulta primero cierres persistentes de todo el
+   // rango. Si faltan, el servidor los prepara una sola vez, por farmacia/mes.
+   // No mantener una petición HTTP abierta durante una agregación de ventas.
+   if(categoryResource||resource==="rendimiento-empleados-mensual"){
+    params.set("preparar","1");
+    try{
+     timeout=setTimeout(()=>{
+      if(!controller.signal.aborted){
+       setResult({token,status:"error",error:"No se pudo contactar con el servicio de históricos. Vuelve a actualizar."});
+       controller.abort();
+      }
+     },135000);
+     const response=await fetch("/api/analytics/ventas/"+resource+"?"+params,{
+      credentials:"same-origin",cache:"no-store",headers:{"X-Farmetrica-Cliente":clientSlug},signal:controller.signal
+     });
+     const body=await response.json().catch(()=>({}));
+     clearTimeout(timeout);
+     if(controller.signal.aborted)return;
+     if(response.status===202&&body.status==="preparing"){
+      setResult({token,status:"loading",message:"Preparando histórico de empleados ("+Number(body.missing||0)+
+       " cierres pendientes). Los cierres ya calculados se conservan."});
+      retryTimer=setTimeout(()=>void load(),Math.max(2000,Math.min(12000,Number(body.retryAfterMs)||3000)));
+      return;
+     }
+     if(!response.ok)throw Error(body.error||"No se pudo consultar el histórico de empleados");
+     if(!body.unsupported){
+      const data=categoryResource?unpackCategories(body):body;
+      if(!Array.isArray(data.rows)||categoryResource&&!Array.isArray(data.categories))
+       throw Error("Respuesta incompleta del histórico de empleados");
+      setResult({token,status:"ready",data});
+      return;
+     }
+     // Un período excepcional fuera de la retención conserva la consulta original.
+     params.delete("preparar");
+    }catch(error){
+     clearTimeout(timeout);
+     if(!controller.signal.aborted)setResult({token,status:"error",error:error.message});
+     return;
+    }
+   }
    const windows=categoryResource?employeeCategoryWindows(period.from,period.to):
     ["ticket-medio-rapido","ticket-actividad","ticket-familias"].includes(resource)||employeeResource?
      salesTicketWindows(period.from,period.to):null;
@@ -275,3 +315,4 @@ export default function SalesOverview({clientSlug,period,pharmacyIds=[],pharmaci
     onNavigate={onNavigate} canNavigate={canNavigate}/>
  </>;
 }
+

@@ -164,3 +164,67 @@ test("El precálculo reduce el lote cuando excede el tiempo de consulta",async()
  assert.equal(await service.warm(),true);
  assert.deepEqual(calls,[["ABA","VAL"],["ABA"]]);
 });
+
+
+test("Preparar devuelve enseguida y deduplica los cierres por farmacia, incluso si la consulta está bloqueada",async()=>{
+ const entries=new Map(),calls=[];
+ let finish;
+ const gate=new Promise(r=>{finish=r});
+ const pool={
+  async query(q){
+   if(q.text.startsWith("CREATE"))return {};
+   if(q.text.startsWith("INSERT")){
+    for(const item of JSON.parse(q.values[2]))entries.set(item.site,item);
+    return {};
+   }
+   return {rows:[...entries.values()].map(item=>({...item,whole:true,payload:item.monthly}))};
+  },
+  async connect(){return {async query(q){
+   if(typeof q==="string")return {};
+   calls.push(q.values);await gate;
+   return {rows:[row(q.values[2][0],"2026-11-11",35)]};
+  },release(){}}}
+ };
+ const service=createEmployeeHistory(pool,{detailSQL:()=>"detail",now:()=>today,persistentClosed:true});
+ const scope={schema:"demo",tenant:"ampedia",codes:["ABA","VAL"],from:"2026-11-01",to:"2026-11-30"};
+ assert.deepEqual(await service.prepare(scope),{missing:2,failed:0});
+ assert.deepEqual(await service.prepare(scope),{missing:2,failed:0});
+ finish();
+ for(let i=0;i<20&&entries.size!==2;i++)await new Promise(r=>setTimeout(r,5));
+ assert.equal(entries.size,2);
+ const complete=await service.prepare(scope);
+ assert.equal(complete.rows.length,2);
+ assert.equal(complete.rows.reduce((n,r)=>n+r.sales,0),70);
+ assert.deepEqual(calls.map(v=>v[2]),[["ABA"],["VAL"]]);
+});
+
+test("Preparación divide por días si el mes excede el límite y conserva el cierre completo",async()=>{
+ let entry;const ranges=[];
+ const pool={async query(q){
+  if(q.text.startsWith("CREATE"))return {};
+  if(q.text.startsWith("INSERT")){[entry]=JSON.parse(q.values[2]);return {}}
+  return {rows:entry?[{...entry,whole:true,payload:entry.monthly}]:[]};
+ },async connect(){return {async query(q){
+  if(typeof q==="string")return {};
+  ranges.push(q.values.slice(0,2));
+  if(ranges.length===1)throw Object.assign(Error("timeout"),{code:"57014"});
+  return {rows:[row("ABA",q.values[0],20)]};
+ },release(){}}}};
+ const service=createEmployeeHistory(pool,{detailSQL:()=>"detail",now:()=>today,persistentClosed:true});
+ const scope={schema:"demo",tenant:"ampedia",codes:["ABA"],from:"2026-11-01",to:"2026-11-30"};
+ assert.equal((await service.prepare(scope)).missing,1);
+ for(let i=0;i<20&&!entry;i++)await new Promise(r=>setTimeout(r,5));
+ assert.deepEqual(ranges,[["2026-11-01","2026-11-30"],["2026-11-01","2026-11-15"],["2026-11-16","2026-11-30"]]);
+ assert.equal(entry.monthly[0].sales,40);
+ assert.equal((await service.prepare(scope)).rows[0].tickets,4);
+});
+
+test("Los cierres mensuales persistentes no vencen aunque haya pasado el plazo de refresco",async()=>{
+ const pool={async query(q){
+  if(q.text.startsWith("CREATE"))return {};
+  assert.match(q.text,/mon<>\$5 AND true/);
+  return {rows:[{site:"ABA",mon:"2026-10",last_day:"2026-10-31",whole:true,payload:[row("ABA","2026-10-10",42)]}]};
+ },async connect(){assert.fail("No volver a consultar las ventas de un cierre existente")}};
+ const service=createEmployeeHistory(pool,{now:()=>today,persistentClosed:true});
+ assert.equal((await service.prepare({schema:"demo",tenant:"ampedia",codes:["ABA"],from:"2026-10-01",to:"2026-10-31"})).rows[0].sales,42);
+});

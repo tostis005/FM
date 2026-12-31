@@ -41,3 +41,28 @@ test("Respuesta compacta por empleado, con meses pendientes y códigos locales",
  assert.equal(unknown.sales,null);
  assert.equal(unknown.growth,null);
 });
+
+
+test("La API devuelve 202 al preparar históricos y no espera la consulta de ventas",async()=>{
+ const routes=new Map();
+ const app={get(path,...args){routes.set(path,args.at(-1))}};
+ const history={async prepare(s){
+  assert.deepEqual(s.codes,["ABA"]);return {missing:3,failed:0};
+ }};
+ const pool={async query(){assert.fail("No leer catálogo ni nombres si aún se está preparando")}};
+ setupSalesOverview(app,pool,{requireTenant:()=>[],categoryHistory:history,summaryHistory:history});
+ const context={role:"gestor",client:{schema:"demo",slug:"test"},sections:{ventas:true},modules:{ventas:true},
+  allowedPharmacyIds:[1],pharmacies:[{id:1,databaseCode:"ABA",name:"Centro"}]};
+ const query={desde:"2026-01-01",hasta:"2026-03-31",farmacias:"1",compacto:"1",preparar:"1"};
+ const invoke=async(path,overrides={})=>{
+  const res={code:200,status(n){this.code=n;return this},setHeader(){},json(data){this.data=data;return this}};
+  await routes.get("/api/analytics/ventas/"+path)({context,query:{...query,...overrides}},res,assert.fail);
+  return res;
+ };
+ for(const path of ["rendimiento-empleados-categorias","rendimiento-empleados-mensual"]){
+  const res=await invoke(path);
+  assert.equal(res.code,202);
+  assert.deepEqual(res.data,{status:"preparing",missing:3,retryAfterMs:3000});
+  assert.equal((await invoke(path,{farmacias:"2"})).code,403);
+ }
+});

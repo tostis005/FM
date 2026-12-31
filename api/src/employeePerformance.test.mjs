@@ -165,5 +165,10 @@ test("La clasificación y normalización se resuelven una vez por referencia ven
  assert.match(sql,/JOIN sold_numeric_refs r/);
  assert.match(sql,/FROM source_refs v/);
  assert.match(sql,/FROM raw_sales v LEFT JOIN keyed_refs r/);
- assert.match(sql,/SELECT DISTINCT farmacia_codigo,articulo_id FROM keyed_refs/);
+ assert.match(sql,/SELECT DISTINCT farmacia_codigo,articulo_id,.* AS lookup FROM keyed_refs/);
+ assert.match(sql,/numeric_master AS MATERIALIZED/);
+ assert.match(sql,/raw_assignments AS MATERIALIZED/);
+ assert.match(sql,/r.raw_lookup=length\(v.farmacia_codigo\)/);
+ assert.match(sql,/JOIN sold_refs r ON r.lookup=/);
 });
+

@@ -33,9 +33,11 @@ try{
  console.log("EMPLOYEE_CATEGORY_STRUCTURE",JSON.stringify(flags));
  const {rows:sites}=await db.query("SELECT DISTINCT upper(btrim(farmacia_codigo)) AS code FROM ampedia.categorias WHERE btrim(categoria_padre_id)='0' AND btrim(nivel)='1' AND btrim(entorno)='1' AND lower(btrim(activa)) IN ('1','true','t')");
  const codes=sites.map(r=>r.code);
+ const target=codes.includes("ABA")?["ABA"]:codes.slice(0,1);
  if(codes.length){
   const {rows:period}=await db.query("SELECT (current_date-1)::text AS start,current_date::text AS finish");
   await db.query("SET LOCAL statement_timeout='65s'");
+  const recentStart=Date.now();
   const {rows:status}=await db.query({text:`SELECT coalesce(bool_or(has_sales),false) AS has_sales,
    coalesce(bool_or(has_matches),false) AS has_matches,
    coalesce(bool_or(has_positive_amount),false) AS has_positive_amount,
@@ -50,12 +52,20 @@ try{
     bool_or(kind='segment' AND family='PARAFARMACIA' AND sales>0) AS has_parapharmacy,
     abs(coalesce(sum(sales) FILTER(WHERE kind='total'),0)-coalesce(sum(sales) FILTER(WHERE kind='segment'),0))<0.02 AS amounts_reconcile
     FROM (${await employeeCategorySQLForSchema("ampedia",db)}) result GROUP BY code) sites`,
-   values:[period[0].start,period[0].finish,codes,"ampedia"],query_timeout:70000});
+   values:[period[0].start,period[0].finish,target,"ampedia"],query_timeout:70000});
+  console.log("EMPLOYEE_CATEGORY_RECENT",JSON.stringify({elapsed_ms:Date.now()-recentStart,scope:"one_pharmacy"}));
   Object.assign(flags,status[0]);
   const start=Date.now();
-  const {rows:historical}=await db.query({text:`SELECT count(DISTINCT family) FILTER(WHERE code='ABA' AND kind='category' AND sales>0) AS positive_groups FROM (${await employeeCategorySQLForSchema("ampedia",db)}) result`,values:[new Date(Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth()-2,1)).toISOString().slice(0,10),new Date(Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth(),0)).toISOString().slice(0,10),codes,"ampedia"],query_timeout:70000});
+  const {rows:historical}=await db.query({text:`SELECT count(DISTINCT family) FILTER(WHERE code='ABA' AND kind='category' AND sales>0) AS positive_groups FROM (${await employeeCategorySQLForSchema("ampedia",db)}) result`,values:[new Date(Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth()-1,1)).toISOString().slice(0,10),new Date(Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth(),0)).toISOString().slice(0,10),target,"ampedia"],query_timeout:70000});
   console.log("EMPLOYEE_CATEGORY_HISTORICAL",JSON.stringify({positive_groups:historical[0].positive_groups,elapsed_ms:Date.now()-start}));
  }
  console.log("EMPLOYEE_CATEGORY_LINKS",JSON.stringify(flags));
+ const {rows:[exists]}=await db.query("SELECT to_regclass('ampedia.fm_employee_categories_months_v10') IS NOT NULL AS ready");
+ if(exists.ready){
+  const t=Date.now();
+  await db.query("SELECT site,mon,last_day FROM ampedia.fm_employee_categories_months_v10 WHERE tenant='ampedia' AND mon>=to_char(current_date-interval '36 months','YYYY-MM')");
+  console.log("EMPLOYEE_COVERAGE_READ",JSON.stringify({elapsed_ms:Date.now()-t}));
+ }
  await db.query("ROLLBACK");
 }finally{if(db){await db.query("ROLLBACK").catch(()=>{});db.release()}await pool.end()}
+

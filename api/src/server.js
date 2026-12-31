@@ -202,9 +202,11 @@ const employeeHistory=createEmployeeHistory(pool,{detailSQL:employeePerformanceD
 // Caché separada para no reutilizar los cierres del maestro de familias.
 const categoryHistory=createEmployeeHistory(pool,{detailSQL:employeeCategorySQLForSchema,summarySQL:employeeMonthlySQL,
  sourceScopes:dashboardCache.sourceScopes,tableName:"fm_employee_categories_months_v10",refreshUnlinkedCategories:true,maxMonthsPerQuery:2,
- summaryFallback:scope=>employeeHistory.read(scope,false),currentRefreshMinutes:8,currentTtlMinutes:15});
+ summaryFallback:scope=>employeeHistory.read(scope,false),currentRefreshMinutes:8,currentTtlMinutes:15,persistentClosed:true});
+const summaryHistory=createEmployeeHistory(pool,{summarySQL:employeeMonthlySQL,summaryOnly:true,
+ sourceScopes:dashboardCache.sourceScopes,tableName:"fm_employee_summary_months_v1",currentRefreshMinutes:8,currentTtlMinutes:15});
 setupEmployeeReviews(app,pool,{requireTenantAdmin});
-setupSalesOverview(app,pool,{requireTenant,employeeHistory,categoryHistory});
+setupSalesOverview(app,pool,{requireTenant,employeeHistory,categoryHistory,summaryHistory});
 setupSalesLaboratories(app,pool,{requireTenantModule});
 setupSalesActivity(app,pool,{requireTenant});
 setupSalesPanorama(app,pool,{requireTenant});
@@ -580,5 +582,6 @@ try {
   await pool.end();
   process.exit(1);
 }
+
 
 

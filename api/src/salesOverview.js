@@ -462,23 +462,30 @@ export async function employeeCategorySQLForSchema(schema,conn){
 export function employeeCategorySQL(schema,{articles=false,families=false,segments=false,brands=null}={}){
  const lines=retailLines(schema,"$3","$1","$2",{includeDocument:true,includeSeller:true});
  const q='"'+schema+'"';
+ // Una sola clave inequívoca para las uniones de referencias normalizadas.
+ // Evita que el planificador elija unir sólo por farmacia y pruebe cada CN
+ // contra todas las referencias de esa farmacia.
+ const refKey=(site,ref)=>`length(${site})::text||':'||${site}||${ref}`;
  const numericKey=id=>`CASE WHEN ${id} ~ '^[0-9]+$' THEN coalesce(nullif(ltrim(${id},'0'),''),'0') END`;
  // ArticuCat.IdArticuCat es numérico en Farmatic, mientras Articu.IdArticu
  // conserva ceros iniciales. Sólo equivaler números si el maestro local
  // acredita un identificador inequívoco; conservar la clave exacta si colisionan.
  const numericKeys=articles?`, sold_numeric_refs AS MATERIALIZED (
-  SELECT DISTINCT farmacia_codigo,${numericKey("articulo_id")} AS ref
+  SELECT DISTINCT ${refKey("farmacia_codigo",numericKey("articulo_id"))} AS lookup
   FROM source_refs WHERE articulo_id ~ '^[0-9]+$'
- ), numeric_keys AS MATERIALIZED (
-  SELECT upper(btrim(a.farmacia_codigo)) AS farmacia_codigo,${numericKey("upper(btrim(a.origen_id))")} AS ref
+ ), numeric_master AS MATERIALIZED (
+  SELECT upper(btrim(a.farmacia_codigo)) AS farmacia_codigo,upper(btrim(a.origen_id)) AS exact_id,
+   ${numericKey("upper(btrim(a.origen_id))")} AS ref
   FROM ${q}.articulos a
-  JOIN sold_numeric_refs r ON r.farmacia_codigo=upper(btrim(a.farmacia_codigo))
-   AND r.ref=${numericKey("upper(btrim(a.origen_id))")}
   WHERE upper(btrim(a.farmacia_codigo))=ANY($3::text[]) AND upper(btrim(a.origen_id)) ~ '^[0-9]+$'
-  GROUP BY upper(btrim(a.farmacia_codigo)),${numericKey("upper(btrim(a.origen_id))")}
-  HAVING count(DISTINCT upper(btrim(a.origen_id)))=1
+ ), numeric_keys AS MATERIALIZED (
+  SELECT m.farmacia_codigo,m.ref,${refKey("m.farmacia_codigo","m.ref")} AS lookup
+  FROM numeric_master m JOIN sold_numeric_refs r
+   ON r.lookup=${refKey("m.farmacia_codigo","m.ref")}
+  GROUP BY m.farmacia_codigo,m.ref
+  HAVING count(DISTINCT m.exact_id)=1
  )`:"";
- const numericJoin=(site,ref)=>articles?`LEFT JOIN numeric_keys k ON k.farmacia_codigo=${site} AND k.ref=${numericKey(ref)}`:"";
+ const numericJoin=(site,ref)=>articles?`LEFT JOIN numeric_keys k ON k.lookup=${refKey(site,numericKey(ref))}`:"";
  const reference=ref=>articles?`CASE WHEN k.ref IS NOT NULL THEN 'N:'||k.ref ELSE 'E:'||${ref} END`:`'E:'||${ref}`;
  const common=`WITH RECURSIVE ${employeeCategoryLabels(schema,"$3",{families})}, category_tree AS (
   SELECT farmacia_codigo,origen_id AS descendant_id,category_id,name
@@ -495,7 +502,7 @@ export function employeeCategorySQL(schema,{articles=false,families=false,segmen
   SELECT DISTINCT farmacia_codigo,raw_articulo_id,upper(btrim(raw_articulo_id)) AS articulo_id
   FROM raw_sales WHERE raw_articulo_id IS NOT NULL
  )${numericKeys}, keyed_refs AS MATERIALIZED (
-  SELECT v.farmacia_codigo,v.raw_articulo_id,${reference("v.articulo_id")} AS articulo_id
+  SELECT v.farmacia_codigo,v.raw_articulo_id,${refKey("v.farmacia_codigo","v.raw_articulo_id")} AS raw_lookup,${reference("v.articulo_id")} AS articulo_id
    ${segments?",coalesce(g.segmento,'SIN_DETERMINAR') AS segment":""}
   FROM source_refs v ${numericJoin("v.farmacia_codigo","v.articulo_id")}
   ${segments?`LEFT JOIN farmetrica.familias_globales_articulos a ON a.cliente_slug=$4 AND a.farmacia_codigo=v.farmacia_codigo AND a.articulo_origen_id=v.raw_articulo_id
@@ -503,22 +510,22 @@ export function employeeCategorySQL(schema,{articles=false,families=false,segmen
  ), sales_lines AS NOT MATERIALIZED (
   SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,r.articulo_id,
    v.day,v."sellerId",v.venta,v.unidades${segments?",coalesce(r.segment,'SIN_DETERMINAR') AS segment":""}
-  FROM raw_sales v LEFT JOIN keyed_refs r ON r.farmacia_codigo=v.farmacia_codigo AND r.raw_articulo_id=v.raw_articulo_id
+  FROM raw_sales v LEFT JOIN keyed_refs r ON r.raw_lookup=${refKey("v.farmacia_codigo","v.raw_articulo_id")}
  ), sold_refs AS MATERIALIZED (
-  SELECT DISTINCT farmacia_codigo,articulo_id FROM keyed_refs WHERE articulo_id IS NOT NULL
- ), raw_assignments AS NOT MATERIALIZED (
+  SELECT DISTINCT farmacia_codigo,articulo_id,${refKey("farmacia_codigo","articulo_id")} AS lookup FROM keyed_refs WHERE articulo_id IS NOT NULL
+ ), raw_assignments AS MATERIALIZED (
   SELECT upper(btrim(a.farmacia_codigo)) AS farmacia_codigo,upper(btrim(a.articulo_id)) AS ref,
    btrim(a.categoria_id) AS leaf_id,
    ARRAY[btrim(a.nivel_1),btrim(a.nivel_2),btrim(a.nivel_3),btrim(a.nivel_4),
     btrim(a.nivel_5),btrim(a.nivel_6),btrim(a.nivel_7),btrim(a.nivel_8)] AS path
   FROM ${q}.articulos_categorias a
   WHERE upper(btrim(a.farmacia_codigo))=ANY($3::text[]) AND nullif(btrim(a.articulo_id),'') IS NOT NULL AND $4::text IS NOT NULL
- ), keyed_assignments AS NOT MATERIALIZED (
+ ), keyed_assignments AS MATERIALIZED (
   SELECT a.farmacia_codigo,${reference("a.ref")} AS articulo_id,a.leaf_id,a.path
   FROM raw_assignments a ${numericJoin("a.farmacia_codigo","a.ref")}
  ), sold_assignments AS MATERIALIZED (
   SELECT DISTINCT a.farmacia_codigo,a.articulo_id,a.leaf_id,a.path
-  FROM keyed_assignments a JOIN sold_refs USING (farmacia_codigo,articulo_id)
+  FROM keyed_assignments a JOIN sold_refs r ON r.lookup=${refKey("a.farmacia_codigo","a.articulo_id")}
  ), sold_paths AS MATERIALIZED (
   SELECT DISTINCT farmacia_codigo,leaf_id,path FROM sold_assignments
  ), resolved_paths AS MATERIALIZED (
@@ -537,7 +544,7 @@ export function employeeCategorySQL(schema,{articles=false,families=false,segmen
   WHERE p.category_id IS NOT NULL
   ORDER BY a.farmacia_codigo,a.articulo_id,p.leaf_level DESC NULLS LAST,
    CASE WHEN p.leaf_id ~ '^[0-9]+$' THEN p.leaf_id::numeric END ASC NULLS LAST,p.leaf_id,p.category_id
- )${families?`, family_candidates AS NOT MATERIALIZED (
+ )${families?`, family_candidates AS MATERIALIZED (
   SELECT a.farmacia_codigo,${reference("a.ref")} AS articulo_id,f.category_id,f.name AS category
   FROM (SELECT upper(btrim(farmacia_codigo)) AS farmacia_codigo,upper(btrim(origen_id)) AS ref,btrim(familia) AS family_id
     FROM ${q}.articulos WHERE upper(btrim(farmacia_codigo))=ANY($3::text[])) a
@@ -545,7 +552,7 @@ export function employeeCategorySQL(schema,{articles=false,families=false,segmen
   ${numericJoin("a.farmacia_codigo","a.ref")}
  ), family_mapped AS (
   SELECT f.farmacia_codigo,f.articulo_id,min(f.category_id) AS category_id,min(f.category) AS category
-  FROM family_candidates f JOIN sold_refs USING(farmacia_codigo,articulo_id)
+  FROM family_candidates f JOIN sold_refs r ON r.lookup=${refKey("f.farmacia_codigo","f.articulo_id")}
   GROUP BY f.farmacia_codigo,f.articulo_id HAVING count(DISTINCT f.category_id)=1
  )`:""}, mapped AS MATERIALIZED (
   SELECT * FROM category_mapped
@@ -603,7 +610,7 @@ ${segments?`  SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,v.day,v."
  FROM documents GROUP BY farmacia_codigo,"sellerId",day,kind,family,"categoryId"`;
 }
 
-export function setupSalesOverview(app,pool,{requireTenant,employeeHistory,categoryHistory}){
+export function setupSalesOverview(app,pool,{requireTenant,employeeHistory,categoryHistory,summaryHistory}){
  // El catálogo no depende del período. Compartirlo entre tramos y comparativas.
  const categoryCatalogCache=new Map();
  async function employeeCatalog(scope){
@@ -693,14 +700,34 @@ export function setupSalesOverview(app,pool,{requireTenant,employeeHistory,categ
     }
    }:undefined;
    let rows,categories;
-   if(history){
+   const asyncPrepare=req.query.preparar==="1"&&(category?categoryHistory:!detail?summaryHistory:null);
+   if(asyncPrepare?.prepare){
+    // El resumen aprovecha primero los cierres de categorías. Si todavía no
+    // existen, tiene un histórico independiente, mucho más barato de calcular.
+    let prepared=null;
+    if(!category&&categoryHistory){
+     const gaps=categoryHistory.coverage?await categoryHistory.coverage(s):null;
+     if(gaps?.length===0)prepared=await categoryHistory.read(s,false,{cachedOnly:true});
+    }
+    if(prepared!==null)prepared={rows:prepared};
+    else prepared=await asyncPrepare.prepare(s);
+    if(prepared.unsupported)return res.json({unsupported:true});
+    if(!prepared.rows){
+     if(prepared.failed&&prepared.failed===prepared.missing)
+      return res.status(503).json({error:"No se pudo preparar parte del histórico. Vuelve a actualizar dentro de dos minutos."});
+     return res.status(202).json({status:"preparing",missing:prepared.missing,retryAfterMs:3000});
+    }
+    rows=prepared.rows;
+    categories=category?(await employeeCatalog(s)).rows:undefined;
+   }
+   if(!rows&&history){
     // Solapar la consulta del maestro con la de los cierres. Si falta algún
     // mes, el navegador volverá por tramos con su propio límite de tiempo.
     const [data,catalog]=await Promise.all([history.read(s,detail,{cachedOnly,onMissing}),category?employeeCatalog(s):null]);
     if(data===null)return res.json({missing:true});
     rows=data;
     categories=catalog?.rows;
-   }else{
+   }else if(!rows){
     if(cachedOnly)return res.json({missing:true});
     if(category)categories=(await employeeCatalog(s)).rows;
     conn=await pool.connect();
@@ -840,3 +867,4 @@ export function setupSalesOverview(app,pool,{requireTenant,employeeHistory,categ
   }catch(e){next(e)}
  });
 }
+

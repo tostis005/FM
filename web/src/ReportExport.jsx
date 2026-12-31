@@ -5,7 +5,7 @@ import {notifyActivity} from "./activityAudit.js";
 import "./ReportExport.css";
 
 export const ExportScope=createContext(null);
-export function ReportExport({name,data,kind="chart",disabled=false,remote,colors}){
+export function ReportExport({name,data,kind="chart",disabled=false,remote,colors,visualTable=false}){
  const scope=useContext(ExportScope),button=useRef(),latest=useRef(),cancel=useRef(false);
  latest.current={remote,data,disabled};
  const [open,setOpen]=useState(false),[progress,setProgress]=useState(""),[error,setError]=useState("");
@@ -45,7 +45,7 @@ export function ReportExport({name,data,kind="chart",disabled=false,remote,color
   setError("");setProgress("Preparando informe…");cancel.current=false;
   try{
    const module=await import("./reportFiles.js");
-   const target=page?document.querySelector("main.main-content"):button.current?.parentElement;
+   const target=page?document.querySelector("main.main-content"):visualTable?button.current?.closest(".card")||button.current?.parentElement:button.current?.parentElement;
    const rows=["CSV","Excel"].includes(format)?await collect():null;
    if(!button.current||cancel.current)return;
    if(rows&&rows.length<2)throw Error("No hay filas para exportar.");
@@ -60,8 +60,9 @@ export function ReportExport({name,data,kind="chart",disabled=false,remote,color
  <button type="button" autoFocus aria-label="Cerrar" disabled={!!progress} onClick={()=>setOpen(false)}><X size={18}/></button>
  <strong>{name}</strong>
  {page&&<small>Contenido de la vista actual, con las filas visibles de cada tabla. Para todas las filas usa Exportar datos.</small>}
- {table&&<small>Resultados filtrados{remote?" · Se recorrerán las páginas y se restaurará la actual":""}</small>}
- {(page?["Imprimir","PDF","PNG"]:table?["CSV","Excel"]:["CSV","Excel","PNG","PDF"]).map(f=><button type="button" disabled={!!progress} key={f} onClick={()=>run(f)}>{f}</button>)}
+ {visualTable&&<small>PDF, PNG e impresión incluyen las filas visibles. CSV y Excel incluyen los resultados filtrados.</small>}
+ {table&&!visualTable&&<small>Resultados filtrados{remote?" · Se recorrerán las páginas y se restaurará la actual":""}</small>}
+ {(page?["Imprimir","PDF","PNG"]:table?visualTable?["CSV","Excel","PNG","PDF","Imprimir"]:["CSV","Excel"]:["CSV","Excel","PNG","PDF"]).map(f=><button type="button" disabled={!!progress} key={f} onClick={()=>run(f)}>{f}</button>)}
  {progress&&<span role="status">{progress}</span>}{progress.startsWith("Recuperando")&&<button type="button" onClick={()=>cancel.current=true}>Cancelar</button>}
  {error&&<span role="alert">{error}</span>}</div></div>,document.body)}</>;
 }

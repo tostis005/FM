@@ -328,3 +328,48 @@ export function employeeSegmentSummary(records,catalog,group,keys,scopeRecords){
  }
  return {...result,unclassified:relevant.some(r=>r.family==="SIN_DETERMINAR"&&r.tickets>0),incomplete:missing};
 }
+
+// Los cierres ya cuentan documentos distintos por segmento. Agrupar una vez
+// por mes y vendedor evita recorrer todo el histórico por cada empleado.
+export function segmentReport(records,catalog,group,keys,scope,yearOffset=0){
+ const selected=new Set(keys),index=group?catalogIndex(catalog):null;
+ const base=filterEmployeeRecords(scope,keys);
+ const segments=records.filter(r=>selected.has(employeeKey(r))&&(group?
+  r.kind==="category_segment"&&index?.ids.get(categorySiteKey(r.pharmacyId,String(r.categoryId)))===group:r.kind==="segment"));
+ const dimensions=["Consolidado","MEDICACION","PARAFARMACIA"];
+ const buckets=(rows,getKey)=>{
+  const map=new Map();
+  for(const r of rows){
+   const k=getKey(r);
+   if(!map.has(k))map.set(k,[]);
+   map.get(k).push(r);
+  }
+  return map;
+ };
+ function by(getKey){
+  const parts=buckets(segments,getKey);
+  return new Map([...buckets(base,getKey)].map(([k,items])=>{
+   const full=summary(items);
+   const result=dimensions.map((id,i)=>{
+    const rows=i?(parts.get(k)||[]).filter(r=>r.family===id):items;
+    return {...items[0],...(!i?full:full.tickets==null?metrics(null,null,null):summary(rows)),
+     name:items[0].sellerName||items[0].sellerId||"Sin vendedor",pharmacy:items[0].pharmacy,
+     sellerId:items[0].sellerId,segment:id,kind:"total"};
+   });
+   return [k,result];
+  }));
+ }
+ return {monthly:by(r=>String(Number(r.month.slice(0,4))+yearOffset)+r.month.slice(4)),employees:by(employeeKey),total:by(()=>"all")};
+}
+export function segmentComparisons(a,b,dimension){
+ return [...new Set([...a[dimension].keys(),...b[dimension].keys()])].sort().flatMap(key=>{
+  const now=a[dimension].get(key),prior=b[dimension].get(key);
+  return (now||prior).map((r,i)=>{
+   const x=now?.[i]||{},y=prior?.[i]||{};
+   return {id:JSON.stringify([key,i]),name:r.name,pharmacy:r.pharmacy,segment:r.segment,period:key,
+    sales:x.sales??null,priorSales:y.sales??null,growth:growth(x.sales,y.sales),
+    tickets:x.tickets??null,priorTickets:y.tickets??null,delta:difference(x.tickets,y.tickets),
+    average:x.average??null,priorAverage:y.average??null,change:difference(x.average,y.average)};
+  });
+ });
+}

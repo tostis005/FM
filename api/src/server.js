@@ -1,3 +1,4 @@
+import {setupEmployeeReviews} from "./employeeReviews.js";
 import {warmRetailDashboard} from "./dashboardPvp.js";
 import {installAuditMiddleware,setupActivityAudit,purgeActivityAudit} from "./activityAudit.js";
 import express from "express";
@@ -202,6 +203,7 @@ const employeeHistory=createEmployeeHistory(pool,{detailSQL:employeePerformanceD
 const categoryHistory=createEmployeeHistory(pool,{detailSQL:employeeCategorySQLForSchema,summarySQL:employeeMonthlySQL,
  sourceScopes:dashboardCache.sourceScopes,tableName:"fm_employee_categories_months_v10",refreshUnlinkedCategories:true,maxMonthsPerQuery:2,
  summaryFallback:scope=>employeeHistory.read(scope,false),currentRefreshMinutes:8,currentTtlMinutes:15});
+setupEmployeeReviews(app,pool,{requireTenantAdmin});
 setupSalesOverview(app,pool,{requireTenant,employeeHistory,categoryHistory});
 setupSalesLaboratories(app,pool,{requireTenantModule});
 setupSalesActivity(app,pool,{requireTenant});

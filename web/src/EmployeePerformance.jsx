@@ -7,8 +7,9 @@ import {useSalesOverviewData} from "./SalesOverview.jsx";
 import {KpiValue} from "./LoadingState.jsx";
 import ListTable from "./ListTable.jsx";
 import {euro,decimal,integer,percentage} from "./localeES.js";
-import {employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,summary,growth,compareEmployees,categoryLinkWarning,scopedEmployeeRecords,employeeGroupOptions,filterEmployeeRecords,reportCategoryComparison,employeeBenchmarks,employeeBenchmarkSummary,categoryMatrixSummary,employeeSegmentSummary} from "./employeePerformance.js";
-import {BarChart,Bar,XAxis,YAxis,Tooltip,Legend,CartesianGrid,ResponsiveContainer} from "recharts";
+import EmployeeReview from "./EmployeeReview.jsx";
+import {difference,segmentReport,segmentComparisons,employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,summary,growth,compareEmployees,categoryLinkWarning,scopedEmployeeRecords,employeeGroupOptions,filterEmployeeRecords,reportCategoryComparison,employeeBenchmarks,employeeBenchmarkSummary,categoryMatrixSummary,employeeSegmentSummary} from "./employeePerformance.js";
+import {LineChart,Line,BarChart,Bar,XAxis,YAxis,Tooltip,Legend,CartesianGrid,ResponsiveContainer} from "recharts";
 import {ReportExport} from "./ReportExport.jsx";
 import {Users,TrendingUp,Layers3,Table2,Receipt} from "lucide-react";
 import SalesCardHeading from "./SalesCardHeading.jsx";
@@ -52,6 +53,7 @@ function comparisonColumns(showReferences=false){
   {...metric("tickets","Operaciones actuales",integer),group:"Período seleccionado"},
   {...metric("average","Ticket medio actual",euro),group:"Período seleccionado"},
   {...changeMetric("salesGrowth","Ventas (%)",percentage),group:"Variación"},
+  {...changeMetric("ticketsChange","Operaciones (n.º)",integer),group:"Variación"},
   {...changeMetric("ticketsGrowth","Operaciones (%)",percentage),group:"Variación"},
   {...changeMetric("averageChange","Ticket medio (€)",euro),group:"Variación"},
   {...changeMetric("averageGrowth","Ticket medio (%)",percentage),group:"Variación"},
@@ -65,29 +67,35 @@ function comparisonColumns(showReferences=false){
    {...metric("pharmacyTicketsPrior","Tickets farmacia",integer),exportLabel:"Tickets farmacia año anterior",group:"Referencias · año anterior"}
   ]:[])];
 }
-function Evolution({currentRecords,priorRecords,period}){
+function Evolution({currentRecords,priorRecords,period,children,segmentLabel="Consolidado"}){
  const [evolutionMetric,setEvolutionMetric]=useState("average");
- const measures={average:["Ticket medio",euro],sales:["PVP con descuento",euro],tickets:["Operaciones",integer]};
+ const measures={average:["Ticket medio",euro],sales:["PVP con descuento",euro],tickets:["Operaciones",integer],growth:["Crecimiento de ventas",percentage]};
  const [chartTitle,chartFormat]=measures[evolutionMetric];
- const evolution=employeeEvolution(currentRecords,priorRecords,period,null,evolutionMetric);
+ const trend=evolutionMetric==="growth";
+ const evolution=employeeEvolution(currentRecords,priorRecords,period,null,trend?"sales":evolutionMetric)
+  .map(r=>({...r,variation:growth(r.current,r.previous)}));
+ const Chart=trend?LineChart:BarChart;
+ const columnTitle=trend?"PVP con descuento":chartTitle;
 
  return <section className="card fm-so-family">
-   <ReportExport name={"Evolución mensual · "+chartTitle} disabled={!evolution.some(r=>r.current!=null||r.previous!=null)} data={()=>[
-    ["Mes actual","Mes año anterior",chartTitle+" actual",chartTitle+" año anterior","Variación (%)"],
+   <ReportExport name={"Evolución mensual · "+chartTitle+" · "+segmentLabel} disabled={!evolution.some(r=>r.current!=null||r.previous!=null)} data={()=>[
+    ["Mes actual","Mes año anterior",columnTitle+" actual",columnTitle+" año anterior","Variación (%)"],
     ...evolution.map(r=>[r.month,r.priorMonth,r.current,r.previous,growth(r.current,r.previous)])]}/>
-   <SalesCardHeading icon={TrendingUp} title={"Evolución mensual · "+chartTitle}/>
+   <SalesCardHeading icon={TrendingUp} title={"Evolución mensual · "+chartTitle+" · "+segmentLabel}/>
+   {children&&<div className="fm-so-segment" role="group" aria-label="Segmento de evolución">{children}</div>}
    <div className="fm-so-controls"><div className="fm-so-segment" role="group" aria-label="Indicador de evolución">
     {Object.entries(measures).map(([id,[label]])=><button type="button" key={id} aria-pressed={evolutionMetric===id}
       className={evolutionMetric===id?"is-active":""} onClick={()=>setEvolutionMetric(id)}>{label}</button>)}
    </div></div>
    <ResponsiveContainer width="100%" height={290}>
-    <BarChart data={evolution} margin={{top:12,right:16,bottom:8,left:12}}>
+    <Chart data={evolution} margin={{top:12,right:16,bottom:8,left:12}}>
      <CartesianGrid vertical={false} stroke="#e1ebe6"/>
-     <XAxis dataKey="label" minTickGap={12} tick={{fontSize:11}}/><YAxis tickFormatter={v=>v.toLocaleString("es-ES",{notation:"compact"})} width={65}/>
+     <XAxis dataKey="label" minTickGap={12} tick={{fontSize:11}}/><YAxis tickFormatter={v=>trend?percentage(v):v.toLocaleString("es-ES",{notation:"compact"})} width={65}/>
      <Tooltip formatter={v=>chartFormat(v)} cursor={{fill:"#f1f6f4"}}/>
-     <Legend iconType="circle" iconSize={10}/><Bar dataKey="current" name="Período seleccionado" fill="#08765a" maxBarSize={48} radius={[4,4,0,0]}/>
-     <Bar dataKey="previous" name="Año anterior" fill="#34559a" maxBarSize={48} radius={[4,4,0,0]}/>
-    </BarChart>
+     <Legend iconType="circle" iconSize={10}/>
+     {trend?<Line dataKey="variation" name="Crecimiento interanual" stroke="#08765a" strokeWidth={3}/>:<Bar dataKey="current" name="Período seleccionado" fill="#08765a" maxBarSize={48} radius={[4,4,0,0]}/>}
+     {!trend&&<Bar dataKey="previous" name="Año anterior" fill="#34559a" maxBarSize={48} radius={[4,4,0,0]}/>}
+    </Chart>
    </ResponsiveContainer>
   </section>;
 }
@@ -109,6 +117,7 @@ function TicketMeanCards({totals,priorTotals,priorReady,priorLoading,detail,prio
     <span>{r.name}</span>
     <KpiValue loading={r.loading} label={"Ticket medio "+r.name} value={formatted(r.current?.average)}/>
     <small>Año anterior: {r.priorLoading?"Consultando…":formatted(r.prior?.average)}{r.current?.average!=null&&r.prior?.average>0?" · "+sign(growth(r.current.average,r.prior.average),percentage):""}</small>
+    {!r.loading&&!r.priorLoading&&<small>Ventas {sign(growth(r.current?.sales,r.prior?.sales),percentage)} · Operaciones {sign(difference(r.current?.tickets,r.prior?.tickets),integer)}</small>}
    </div>)}
   </div>
   {(detail.status==="error"||priorDetail.status==="error")&&<p role="status" className="fm-inline-status">No se han podido consultar los segmentos de algún período.</p>}
@@ -143,14 +152,90 @@ function CategoryMatrix({records,catalog,groups,keys,rankingKeys,matrixMetric,se
     {[1,2,3].map(n=><span key={n} className={"fm-employee-rank-"+n}>{n}º puesto</span>)}
    </div>
   </div>
-  <ListTable paginationScroll="table" rows={cohort} columns={cols} rowKey={employeeKey}
+  <ListTable visualTable paginationScroll="table" rows={cohort} columns={cols} rowKey={employeeKey}
    pageSizes={[10,25,50,100,0]} tableClass="fm-employee-category-matrix" defaultSort={{key:visible.length?"category:"+visible[0]:"name",direction:visible.length?"desc":"asc"}}
    summaryRow={items=>categoryMatrixSummary(items,visible)} label="Ventas por empleado y categoría" exportFileName="Ventas por empleado y categoría"/>
   <small>0: sin movimientos vinculados; —: dato desconocido, categoría no disponible o media sin tickets. Puestos según el indicador elegido, respecto a todos los empleados de las farmacias seleccionadas.</small>
  </>;
 }
 
-export default function EmployeePerformance({clientSlug,pharmacies}){
+const segmentName=(key,client)=>key==="MEDICACION"?"Farmacia · Medicación":key==="PARAFARMACIA"?
+ (client==="ampedia"?"Ampedia · Parafarmacia":"Parafarmacia"):key;
+function Breakdown({actual,historical,catalog,priorCatalog,currentRecords,priorRecords,group,keys,period,clientSlug}){
+ const [mode,setMode]=useState("monthly");
+ const [segment,setSegment]=useState("Consolidado");
+ const [a,b]=useMemo(()=>[
+  segmentReport(actual,catalog,group,keys,currentRecords),
+  segmentReport(historical,priorCatalog,group,keys,priorRecords,1)
+ ],[actual,historical,catalog,priorCatalog,group,JSON.stringify(keys),currentRecords,priorRecords]);
+ const modes={monthly:"Por mes",employees:"Por empleado",total:"Total del período"};
+ const cols=[
+  ...(mode==="employees"?identityColumns:mode==="monthly"?[{key:"period",label:"Mes",value:r=>r.period}]:[]),
+  {key:"segment",label:"Segmento",value:r=>segmentName(r.segment,clientSlug)},
+  metric("priorSales","PVP anterior",euro),metric("sales","PVP actual",euro),changeMetric("growth","Crecimiento (%)",percentage),
+  metric("priorTickets","Op. anteriores",integer),metric("tickets","Op. actuales",integer),changeMetric("delta","Δ operaciones",integer),
+  metric("priorAverage","Ticket anterior",euro),metric("average","Ticket actual",euro),changeMetric("change","Δ ticket (€)",euro)
+ ];
+ const series=map=>[...map.monthly.values()].flat().filter(r=>r.segment===segment);
+ return <>
+  <section className="card fm-so-family">
+   <SalesCardHeading icon={Table2} title="Ventas, operaciones y ticket por segmento"/>
+   <div className="fm-so-segment">{Object.entries(modes).map(([id,label])=>
+    <button type="button" key={id} className={mode===id?"is-active":""} aria-pressed={mode===id} onClick={()=>setMode(id)}>{label}</button>)}</div>
+   <ListTable visualTable key={mode} rows={segmentComparisons(a,b,mode)} columns={cols} rowKey={r=>r.id}
+    label={"Comparativa por segmento · "+modes[mode]} paginationScroll="table" pageSizes={[25,50,100,0]}/>
+  </section>
+  <Evolution currentRecords={series(a)} priorRecords={series(b)} period={period} segmentLabel={segmentName(segment,clientSlug)}>
+   {["Consolidado","MEDICACION","PARAFARMACIA"].map(id=><button type="button" key={id} aria-pressed={segment===id}
+    className={segment===id?"is-active":""} onClick={()=>setSegment(id)}>{segmentName(id,clientSlug)}</button>)}
+  </Evolution>
+ </>;
+}
+function Brands({clientSlug,period,employee,group}){
+ const [state,set]=useState({});
+ React.useEffect(()=>{
+  const c=new AbortController();
+  async function load(range){
+   const query=new URLSearchParams({desde:range.from,hasta:range.to,farmacias:employee.pharmacyId,seller:employee.sellerId});
+   const res=await fetch("/api/analytics/ventas/rendimiento-empleados-marcas?"+query,{headers:{"X-Farmetrica-Cliente":clientSlug},signal:c.signal});
+   const body=await res.json();
+   if(!res.ok)throw Error(body.error||"No se pudieron consultar las marcas");
+   return new Map(body.rows.map(r=>[JSON.stringify([r.category,r.brand]),r]));
+  }
+  (async()=>{
+   const a=await load(period),b=await load(previousYear(period));
+   const rows=[...new Set([...a.keys(),...b.keys()])].map(id=>{
+    const sales=a.has(id)?a.get(id).sales:0,prior=b.has(id)?b.get(id).sales:0;
+    return {...(a.get(id)||b.get(id)),id,sales,prior,growth:growth(sales,prior),delta:difference(sales,prior)};
+   });
+   if(!c.signal.aborted)set({rows});
+  })().catch(e=>{if(!c.signal.aborted)set({error:e.message})});
+  return ()=>c.abort();
+ },[period.from,period.to,clientSlug,employee.pharmacyId,employee.sellerId]);
+ return state.error?<p role="alert">{state.error}</p>:!state.rows?<p role="status">Consultando marcas…</p>:
+  <ListTable visualTable label={"Marcas · "+employee.name} rows={state.rows.filter(r=>!group||r.category===group)}
+   rowKey={r=>r.id} columns={[{key:"category",label:"Categoría",value:r=>r.category},{key:"brand",label:"Marca",value:r=>r.brand},
+    metric("prior","PVP anterior",euro),metric("sales","PVP actual",euro),changeMetric("delta","Variación (€)",euro),
+    changeMetric("growth","Crecimiento (%)",percentage)]} defaultSort={{key:"sales",direction:"desc"}}/>;
+}
+function Individual({employee,clientSlug,period,role,group}){
+ const [brands,show]=useState(false),[review,open]=useState(false);
+ const admin=["administrador","superadministrador"].includes(role);
+ const year=period.to.slice(0,4);
+ return <>
+  <section className="card fm-so-family">
+   <SalesCardHeading icon={Users} title={employee.name+" · "+employee.pharmacy}/>
+   <div className="fm-so-controls">
+    <button type="button" className="btn btn-secondary btn-sm" onClick={()=>show(!brands)}>{brands?"Ocultar":"Ver"} marcas por categoría</button>
+    {admin&&<button type="button" className="btn btn-secondary btn-sm" onClick={()=>open(!review)}>{review?"Cerrar":"Abrir"} ficha de objetivos y pluses · {year}</button>}
+   </div>
+   {brands&&<Brands {...{employee,period,clientSlug,group}}/>}
+  </section>
+  {admin&&review&&<EmployeeReview {...{employee,clientSlug,year}}/>}
+ </>;
+}
+
+export default function EmployeePerformance({clientSlug,pharmacies,role}){
  const [form,setForm]=useState(()=>{
   const saved=readSharedReportFilters(clientSlug,new Set(periods.map(([id])=>id)));
   return {period:"this_month",customFrom:"",customTo:"",...saved,
@@ -188,6 +273,7 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
  const tableRows=employeeBenchmarks(compareEmployees(rows,priorRows,false),allCurrent,allPrior,priorReady);
  const currentSegments=ready(detail)?employeeSegmentSummary(actual,catalog,group,keys,currentRecords):null;
  const priorSegments=ready(priorDetail)?employeeSegmentSummary(historical,priorCatalog,group,keys,priorRecords):null;
+ const individual=selectedEmployees.length===1&&[...baseCurrent,...basePrior].find(r=>employeeKey(r)===selectedEmployees[0]&&r.sellerId!=null&&String(r.sellerId).trim());
  const matrixResult=matrixPeriod==="current"?detail:priorDetail;
  const groups=group?[group]:options;
  const categoryRows=useMemo(()=>ready(detail)?reportCategoryComparison(actual,historical,{kind,catalog,priorCatalog,groups,keys,priorReady:ready(priorDetail)}):[],[detail.data,priorDetail.data,detail.status,priorDetail.status,kind,catalog,priorCatalog,group,options,keys.join("|")]);
@@ -229,6 +315,8 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
      </div>)}</div>
     <TicketMeanCards totals={totals} priorTotals={priorTotals} priorReady={priorReady} priorLoading={priorSource.status==="loading"} detail={detail} priorDetail={priorDetail} groupsCurrent={currentSegments} groupsPrior={priorSegments} clientSlug={clientSlug}/>
     <small className="fm-employee-scope-note">{group?<>Los tickets incluyen operaciones con productos de {group}. El ticket medio utiliza únicamente el importe de esa agrupación.</>:<>Todas: los indicadores incluyen también ventas sin clasificación en las categorías mostradas.</>}</small>
+    {individual?<Individual key={JSON.stringify([selectedEmployees,period.from,period.to,asOf])} employee={individual} {...{role,group,period,clientSlug}}/>:
+     <small className="fm-employee-scope-note">Selecciona un empleado para consultar sus marcas{["administrador","superadministrador"].includes(role)?" y su ficha de objetivos y pluses":""}.</small>}
     <section className="card fm-so-family">
      <SalesCardHeading icon={Table2} title="Ventas por empleado y categoría"/>
      <div className="fm-so-segment fm-employee-period" role="group" aria-label="Período de la matriz">
@@ -243,7 +331,7 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
      <div className="fm-so-controls"><button type="button" className="btn btn-secondary btn-sm" aria-pressed={showReferences} onClick={()=>setShowReferences(v=>!v)}>{showReferences?"Ocultar referencias de farmacia":"Mostrar referencias de farmacia"}</button></div>
      {totals.sales==null&&<p role="status" className="fm-inline-status">Faltan importes PVP o asignaciones. Los valores incompletos se muestran con un guion.</p>}
      {!priorReady&&<QueryStatus result={priorSource} label="Consultando datos del año anterior…"/>}
-     <ListTable paginationScroll="table" rows={tableRows} columns={comparisonColumns(showReferences)} rowKey={employeeKey} onRowClick={r=>setSelectedEmployees([employeeKey(r)])}
+     <ListTable visualTable paginationScroll="table" rows={tableRows} columns={comparisonColumns(showReferences)} rowKey={employeeKey} onRowClick={r=>setSelectedEmployees([employeeKey(r)])}
       defaultSort={{key:"sales",direction:"desc"}} summaryRow={items=>employeeBenchmarkSummary(items,allCurrent,allPrior,priorReady)} label="Ventas y ticket medio por empleado"
       exportFileName="Rendimiento de empleados"/>
     </section>
@@ -252,7 +340,7 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
      {!ready(detail)?<QueryStatus result={detail} label="Consultando agrupaciones…"/>:<>
       {!ready(priorDetail)&&<QueryStatus result={priorDetail} label="Consultando año anterior…"/>}
       {(categoryLinkWarning(actual,catalog)||categoryLinkWarning(historical,priorCatalog))&&<p role="status" className="fm-inline-status">Faltan asignaciones de artículos en alguna farmacia o período.</p>}
-      <ListTable paginationScroll="table" rows={categoryRows} columns={[
+      <ListTable visualTable paginationScroll="table" rows={categoryRows} columns={[
        {key:"name",label:"Categoría",value:r=>r.name},
        metric("priorSales","PVP año anterior",euro),metric("sales","PVP actual",euro),
        changeMetric("variation","Variación (€)",euro),changeMetric("growth","Crecimiento (%)",percentage),
@@ -261,7 +349,10 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
       ]} rowKey={r=>r.name} defaultSort={{key:"sales",direction:"desc"}} label="Crecimiento por categoría" exportFileName="Crecimiento por categoría"/>
      </>}
     </section>
-    <Evolution currentRecords={filterEmployeeRecords(currentRecords,keys)} priorRecords={filterEmployeeRecords(priorRecords,keys)} period={period}/>
+    {ready(detail)&&ready(priorDetail)&&priorReady?
+     <Breakdown {...{actual,historical,catalog,priorCatalog,currentRecords,priorRecords,group,keys,period,clientSlug}}/>:
+     <Evolution currentRecords={filterEmployeeRecords(currentRecords,keys)} priorRecords={filterEmployeeRecords(priorRecords,keys)} period={period}/>}
+
    </>}
  </div>;
 }

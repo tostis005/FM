@@ -445,7 +445,7 @@ async function employeeCategoryFeatures(schema,conn){
  WHERE table_schema=$1 AND table_name IN ('articulos','familias')`,values:[schema],query_timeout:5000});
  const has=(table,cols)=>cols.every(column=>rows.some(r=>r.table_name===table&&r.column_name===column));
  const articles=has("articulos",["farmacia_codigo","origen_id"]);
- return {articles,families:articles&&has("articulos",["familia"])&&has("familias",["farmacia_codigo","origen_id","nombre"])};
+ return {articles,brands:["marca","marca_comercial"].filter(k=>has("articulos",[k])),families:articles&&has("articulos",["familia"])&&has("familias",["farmacia_codigo","origen_id","nombre"])};
 }
 // Con el maestro de artículos, resolver equivalencias explícitas de Farmatic
 // y variantes de relleno numérico inequívocas. Nunca inferir CN.
@@ -457,9 +457,9 @@ export async function employeeCategorySQLForSchema(schema,conn){
  await conn.query("SET LOCAL enable_nestloop = on");
  await conn.query("SET LOCAL enable_mergejoin = off");
  await conn.query("SET LOCAL jit = off");
- return employeeCategorySQL(schema,{...await employeeCategoryFeatures(schema,conn),segments:true});
+ return employeeCategorySQL(schema,{...await employeeCategoryFeatures(schema,conn),brands:null,segments:true});
 }
-export function employeeCategorySQL(schema,{articles=false,families=false,segments=false}={}){
+export function employeeCategorySQL(schema,{articles=false,families=false,segments=false,brands=null}={}){
  const lines=retailLines(schema,"$3","$1","$2",{includeDocument:true,includeSeller:true});
  const q='"'+schema+'"';
  const numericKey=id=>`CASE WHEN ${id} ~ '^[0-9]+$' THEN coalesce(nullif(ltrim(${id},'0'),''),'0') END`;
@@ -480,7 +480,7 @@ export function employeeCategorySQL(schema,{articles=false,families=false,segmen
  )`:"";
  const numericJoin=(site,ref)=>articles?`LEFT JOIN numeric_keys k ON k.farmacia_codigo=${site} AND k.ref=${numericKey(ref)}`:"";
  const reference=ref=>articles?`CASE WHEN k.ref IS NOT NULL THEN 'N:'||k.ref ELSE 'E:'||${ref} END`:`'E:'||${ref}`;
- return `WITH RECURSIVE ${employeeCategoryLabels(schema,"$3",{families})}, category_tree AS (
+ const common=`WITH RECURSIVE ${employeeCategoryLabels(schema,"$3",{families})}, category_tree AS (
   SELECT farmacia_codigo,origen_id AS descendant_id,category_id,name
   FROM principal
   UNION
@@ -490,7 +490,7 @@ export function employeeCategorySQL(schema,{articles=false,families=false,segmen
  ), raw_sales AS MATERIALIZED (
   SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,v.articulo_id AS raw_articulo_id,
    to_char(v.fecha,'YYYY-MM-DD') AS day,v.vendedor_id::text AS "sellerId",v.venta,v.unidades
-  FROM ${lines} v
+  FROM ${lines} v ${brands?"WHERE btrim(v.vendedor_id::text)=$5":""}
  ), source_refs AS MATERIALIZED (
   SELECT DISTINCT farmacia_codigo,raw_articulo_id,upper(btrim(raw_articulo_id)) AS articulo_id
   FROM raw_sales WHERE raw_articulo_id IS NOT NULL
@@ -550,7 +550,27 @@ export function employeeCategorySQL(schema,{articles=false,families=false,segmen
  )`:""}, mapped AS MATERIALIZED (
   SELECT * FROM category_mapped
   ${families?"UNION ALL SELECT f.* FROM family_mapped f WHERE NOT EXISTS(SELECT 1 FROM category_mapped c WHERE c.farmacia_codigo=f.farmacia_codigo AND c.articulo_id=f.articulo_id)":""}
- ), documents AS (
+ )`;
+ if(brands){
+  const expression=["marca","marca_comercial"].filter(k=>brands.includes(k)).map(k=>"nullif(upper(btrim(a."+k+"::text)),'')");
+  if(!articles||!expression.length)throw Error("Sin maestro de marcas");
+  return common+`, brand_refs AS (
+   SELECT upper(btrim(a.farmacia_codigo)) AS farmacia_codigo,upper(btrim(a.origen_id)) AS ref,
+    coalesce(${expression.join(",")},'Sin marca') AS brand
+   FROM ${q}.articulos a WHERE upper(btrim(a.farmacia_codigo))=ANY($3::text[])
+  ), brands AS (
+   SELECT a.farmacia_codigo,${reference("a.ref")} AS articulo_id,
+    CASE WHEN count(DISTINCT a.brand)=1 THEN min(a.brand) END AS brand
+   FROM brand_refs a ${numericJoin("a.farmacia_codigo","a.ref")}
+   GROUP BY 1,2
+  )
+  SELECT m.category AS category,coalesce(b.brand,'Sin marca') AS brand,
+   CASE WHEN count(v.venta)=count(*) THEN sum(v.venta)::float8 END AS sales
+  FROM sales_lines v JOIN mapped m USING(farmacia_codigo,articulo_id)
+  LEFT JOIN brands b USING(farmacia_codigo,articulo_id)
+  GROUP BY 1,2`;
+ }
+ return common+`, documents AS (
 ${segments?`  SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,v.day,v."sellerId",
    CASE WHEN grouping(m.category_id)=1 AND grouping(v.segment)=1 THEN 'total'
     WHEN grouping(m.category_id)=0 AND grouping(v.segment)=1 THEN 'category'
@@ -626,6 +646,30 @@ export function setupSalesOverview(app,pool,{requireTenant,employeeHistory,categ
    res.json({rows:named});
   }catch(error){if(conn)await conn.query("ROLLBACK").catch(()=>{});next(error)}
   finally{conn?.release()}
+ });
+ app.get("/api/analytics/ventas/rendimiento-empleados-marcas",...requireTenant(),async(req,res,next)=>{
+  let conn;
+  try{
+   const c=req.context;
+   if(c.client.demo||c.role!=="superadministrador"&&(!c.modules?.ventas||!c.sections?.ventas))
+    return res.status(403).json({error:"Acceso a ventas no autorizado"});
+   const s=salesScope(req,res);if(!s)return;
+   const seller=req.query.seller;
+   if(s.ids.length!==1||typeof seller!=="string"||!seller.trim()||seller.length>120)
+    return res.status(400).json({error:"Selecciona un empleado y una farmacia"});
+   const features=await employeeCategoryFeatures(s.schema,pool);
+   if(!features.articles||!features.brands.length)
+    return res.status(409).json({error:"El maestro de artículos de esta farmacia no incluye marcas."});
+   conn=await pool.connect();
+   await conn.query("BEGIN READ ONLY");
+   await conn.query("SET LOCAL statement_timeout='100s'");
+   await conn.query("SET LOCAL enable_mergejoin = off");
+   await conn.query("SET LOCAL jit = off");
+   const {rows}=await conn.query({text:employeeCategorySQL(s.schema,features),
+    values:[s.from,s.to,s.codes,s.tenant,seller.trim()],query_timeout:108000});
+   res.json({rows});
+  }catch(e){next(e)}
+  finally{if(conn){await conn.query("ROLLBACK").catch(()=>{});conn.release()}}
  });
  const employees=(detail,category=false)=>async(req,res,next)=>{
   let conn;

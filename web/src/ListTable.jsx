@@ -36,7 +36,7 @@ export function ListPagination({total,page,pageSize,onPageChange,onPageSizeChang
     </div>}
   </div>;
 }
-export default function ListTable({rows,summaryRow,columns:providedColumns,rowKey,onRowClick,emptyText="No hay registros",label="registros",tableClass="",loading=false,loadingLabel="Cargando registros…",defaultSort=null,sort:serverSort,onSortChange,serverFilters=null,onServerFiltersChange=null,filterOptions=null,serverPagination=null,selection=null,showExport=true,onExport=null,exportFileName="",renderExpandedRow=null,expandedRowKeys=[],initialPageSize=50,pageSizes=PAGE_SIZES,paginationScroll="page"}){
+export default function ListTable({visualTable=false,rows,summaryRow,columns:providedColumns,rowKey,onRowClick,emptyText="No hay registros",label="registros",tableClass="",loading=false,loadingLabel="Cargando registros…",defaultSort=null,sort:serverSort,onSortChange,serverFilters=null,onServerFiltersChange=null,filterOptions=null,serverPagination=null,selection=null,showExport=true,onExport=null,exportFileName="",renderExpandedRow=null,expandedRowKeys=[],initialPageSize=50,pageSizes=PAGE_SIZES,paginationScroll="page"}){
   const singlePharmacy=useSinglePharmacy();
   // La farmacia sigue en los datos y el API; sólo desaparece su columna de la vista.
   const columns=useMemo(()=>singlePharmacy?providedColumns.filter(col=>!isPharmacyColumn(col)):providedColumns,
@@ -138,9 +138,9 @@ export default function ListTable({rows,summaryRow,columns:providedColumns,rowKe
        c.exportValue?c.exportValue(row):c.value(row))));
   };
   return <>
-    <ReportExport kind="table" name={label} remote={serverPagination} disabled={loading||!filtered.length||!csvColumns.length} data={()=>[csvColumns.map(c=>c.exportLabel||c.label),...exportRows.map(r=>csvColumns.map(c=>c.exportValue?c.exportValue(r):c.value(r)))]}
+    <ReportExport visualTable={visualTable} kind="table" name={label} remote={serverPagination} disabled={loading||!filtered.length||!csvColumns.length} data={()=>[csvColumns.map(c=>c.exportLabel||c.label),...exportRows.map(r=>csvColumns.map(c=>c.exportValue?c.exportValue(r):c.value(r)))]}
      colors={!externalPage&&csvColumns.some(c=>c.exportColor)?()=>exportRows.map(r=>csvColumns.slice(1).map(c=>c.exportColor?.(r))):undefined}/>
-    {React.useContext(ExportScope)&&showExport&&<div className="fm-table-toolbar">
+    {React.useContext(ExportScope)&&!visualTable&&showExport&&<div className="fm-table-toolbar">
       <span className="fm-table-export-scope">{externalPage?
        "Exportación de las filas de esta página":filtered.length+" resultados disponibles"}</span>
       <button type="button" className="btn btn-secondary btn-sm"

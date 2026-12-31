@@ -313,3 +313,18 @@ export function employeeBenchmarkSummary(rows,allCurrent,allPrior,priorReady){
   ...benchmarkValues(allCurrent.filter(r=>sites.has(String(r.pharmacyId))),allPrior.filter(r=>sites.has(String(r.pharmacyId))),priorReady),
   groupAverage:summary(allCurrent).average,groupAveragePrior:priorReady?summary(allPrior).average:null};
 }
+
+// Cada segmento viene agregado por documento en SQL. No sumar tickets entre
+// categorías ni segmentos: un documento mixto pertenece a ambos segmentos.
+export function employeeSegmentSummary(records,catalog,group,keys,scopeRecords){
+ const selected=new Set(keys),master=group?catalogIndex(catalog):null;
+ const relevant=records.filter(r=>selected.has(employeeKey(r))&&
+  (group?r.kind==="category_segment"&&master?.ids.get(categorySiteKey(r.pharmacyId,String(r.categoryId)))===group:r.kind==="segment"));
+ const missing=scopeRecords.some(r=>selected.has(employeeKey(r))&&!Number.isFinite(r.tickets));
+ const result={};
+ for(const segment of ["MEDICACION","PARAFARMACIA","SIN_DETERMINAR"]){
+  const rows=relevant.filter(r=>r.family===segment);
+  result[segment]=missing?metrics(null,null,null):summary(rows);
+ }
+ return {...result,unclassified:relevant.some(r=>r.family==="SIN_DETERMINAR"&&r.tickets>0),incomplete:missing};
+}

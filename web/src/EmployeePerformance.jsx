@@ -7,10 +7,10 @@ import {useSalesOverviewData} from "./SalesOverview.jsx";
 import {KpiValue} from "./LoadingState.jsx";
 import ListTable from "./ListTable.jsx";
 import {euro,decimal,integer,percentage} from "./localeES.js";
-import {employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,summary,growth,compareEmployees,categoryLinkWarning,scopedEmployeeRecords,employeeGroupOptions,filterEmployeeRecords,reportCategoryComparison,employeeBenchmarks,employeeBenchmarkSummary,categoryMatrixSummary} from "./employeePerformance.js";
+import {employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,summary,growth,compareEmployees,categoryLinkWarning,scopedEmployeeRecords,employeeGroupOptions,filterEmployeeRecords,reportCategoryComparison,employeeBenchmarks,employeeBenchmarkSummary,categoryMatrixSummary,employeeSegmentSummary} from "./employeePerformance.js";
 import {BarChart,Bar,XAxis,YAxis,Tooltip,Legend,CartesianGrid,ResponsiveContainer} from "recharts";
 import {ReportExport} from "./ReportExport.jsx";
-import {Users,TrendingUp,Layers3,Table2} from "lucide-react";
+import {Users,TrendingUp,Layers3,Table2,Receipt} from "lucide-react";
 import SalesCardHeading from "./SalesCardHeading.jsx";
 import {MultiSelectFilter} from "./MultiSelectFilter.jsx";
 import "./employeePerformance.css";
@@ -91,6 +91,31 @@ function Evolution({currentRecords,priorRecords,period}){
    </ResponsiveContainer>
   </section>;
 }
+function TicketMeanCards({totals,priorTotals,priorReady,priorLoading,detail,priorDetail,groupsCurrent,groupsPrior,clientSlug}){
+ const rows=[
+  {name:"Consolidado",current:totals,prior:priorReady?priorTotals:null,loading:false,priorLoading},
+  {name:"Farmacia · Medicación",current:groupsCurrent?.MEDICACION,prior:groupsPrior?.MEDICACION,loading:detail.status==="loading",priorLoading:priorDetail.status==="loading"},
+  {name:clientSlug==="ampedia"?"Ampedia · Parafarmacia":"Parafarmacia",current:groupsCurrent?.PARAFARMACIA,prior:groupsPrior?.PARAFARMACIA,loading:detail.status==="loading",priorLoading:priorDetail.status==="loading"}
+ ];
+ const formatted=value=>value==null?"—":euro(value);
+ return <section className="card fm-so-family">
+  <ReportExport name="Ticket medio por segmento" disabled={!rows.some(r=>r.current?.average!=null)} data={()=>[
+   ["Ticket medio","Período seleccionado (€)","Año anterior (€)","Variación (%)","Ventas actuales (€)","Tickets actuales","Ventas año anterior (€)","Tickets año anterior"],
+   ...rows.map(r=>[r.name,r.current?.average??null,r.prior?.average??null,growth(r.current?.average,r.prior?.average),r.current?.sales??null,r.current?.tickets??null,r.prior?.sales??null,r.prior?.tickets??null])
+  ]}/>
+  <SalesCardHeading icon={Receipt} title="Ticket medio · Media global"/>
+  <div className="fm-employee-ticket-grid">
+   {rows.map((r,index)=><div key={r.name} className={"fm-employee-ticket-kpi"+(index===2?" fm-employee-ticket-para":"")}>
+    <span>{r.name}</span>
+    <KpiValue loading={r.loading} label={"Ticket medio "+r.name} value={formatted(r.current?.average)}/>
+    <small>Año anterior: {r.priorLoading?"Consultando…":formatted(r.prior?.average)}{r.current?.average!=null&&r.prior?.average>0?" · "+sign(growth(r.current.average,r.prior.average),percentage):""}</small>
+   </div>)}
+  </div>
+  {(detail.status==="error"||priorDetail.status==="error")&&<p role="status" className="fm-inline-status">No se han podido consultar los segmentos de algún período.</p>}
+  {(groupsCurrent?.unclassified||groupsPrior?.unclassified)&&<small className="fm-employee-scope-note">Hay operaciones con productos sin segmento definido. Sus importes permanecen en el consolidado, pero no se atribuyen a medicación ni parafarmacia.</small>}
+  <small className="fm-employee-scope-note">Los tickets mixtos cuentan una vez en cada segmento que contienen y una sola vez en el consolidado.</small>
+ </section>;
+}
 function CategoryMatrix({records,catalog,groups,keys,rankingKeys,matrixMetric,setMatrixMetric}){
  const metrics={sales:["Ventas",euro,"€"],average:["Ticket medio",euro,"€"],tickets:["Tickets",integer,"tickets"]};
  const [metricLabel,metricFormat,metricUnit]=metrics[matrixMetric];
@@ -161,6 +186,8 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
  const totals=summary(rows),priorTotals=summary(priorRows);
  const currentReady=ready(currentSource),priorReady=ready(priorSource);
  const tableRows=employeeBenchmarks(compareEmployees(rows,priorRows,false),allCurrent,allPrior,priorReady);
+ const currentSegments=ready(detail)?employeeSegmentSummary(actual,catalog,group,keys,currentRecords):null;
+ const priorSegments=ready(priorDetail)?employeeSegmentSummary(historical,priorCatalog,group,keys,priorRecords):null;
  const matrixResult=matrixPeriod==="current"?detail:priorDetail;
  const groups=group?[group]:options;
  const categoryRows=useMemo(()=>ready(detail)?reportCategoryComparison(actual,historical,{kind,catalog,priorCatalog,groups,keys,priorReady:ready(priorDetail)}):[],[detail.data,priorDetail.data,detail.status,priorDetail.status,kind,catalog,priorCatalog,group,options,keys.join("|")]);
@@ -195,11 +222,12 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
    <label className="fm-unified-filter" data-report-filter={group||"Todas las categorías"}><span>Categoría</span><select value={group} onChange={e=>setGroup(e.target.value)}><option value="">Todas</option>{group&&!options.includes(group)&&<option value={group}>{group}</option>}{options.map(name=><option key={name} value={name}>{name}</option>)}</select></label>
   </ReportFilterBar>
   {!period.valid?<p role="alert">{period.reason}</p>:!currentReady?<QueryStatus result={currentSource} label="Consultando ventas por empleado…"/>:<>
-    <div className="fm-demo-kpis">{indicators.map(col=>
+    <div className="fm-demo-kpis">{indicators.filter(col=>col.key!=="average").map(col=>
      <div key={col.key} className="card fm-demo-kpi"><span>{col.label}</span>
       <KpiValue loading={false} label={col.label} value={col.render(totals)}/>
       {priorReady&&<small className="fm-kpi-caption">Ref. {col.render(priorTotals)} · {sign(growth(totals[col.key],priorTotals[col.key]),percentage)}</small>}
      </div>)}</div>
+    <TicketMeanCards totals={totals} priorTotals={priorTotals} priorReady={priorReady} priorLoading={priorSource.status==="loading"} detail={detail} priorDetail={priorDetail} groupsCurrent={currentSegments} groupsPrior={priorSegments} clientSlug={clientSlug}/>
     <small className="fm-employee-scope-note">{group?<>Los tickets incluyen operaciones con productos de {group}. El ticket medio utiliza únicamente el importe de esa agrupación.</>:<>Todas: los indicadores incluyen también ventas sin clasificación en las categorías mostradas.</>}</small>
     <section className="card fm-so-family">
      <SalesCardHeading icon={Table2} title="Ventas por empleado y categoría"/>

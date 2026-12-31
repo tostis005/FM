@@ -146,3 +146,13 @@ test("Las siete columnas del Excel usan grupos comerciales y el respaldo de fami
  assert.match(sql,/FROM family_mapped f WHERE NOT EXISTS\(SELECT 1 FROM category_mapped/);
  assert.doesNotMatch(sql,/btrim\(entorno\)='2'/);
 });
+
+
+test("Los segmentos usan el maestro del cliente y agrupan una vez cada documento y segmento",()=>{
+ const sql=employeeCategorySQL("demo",{articles:true,families:true,segments:true});
+ assert.ok(sql.includes("a.cliente_slug=$4 AND a.farmacia_codigo=v.farmacia_codigo AND a.articulo_origen_id=v.articulo_id"));
+ assert.ok(sql.includes("coalesce(g.segmento,'SIN_DETERMINAR')"));
+ assert.ok(sql.includes("GROUPING SETS ((),(m.category_id,m.category),(v.segment),(m.category_id,m.category,v.segment))"));
+ assert.ok(sql.includes("'category_segment'"));
+ assert.ok(sql.includes("HAVING grouping(m.category_id)=1 OR m.category_id IS NOT NULL"));
+});

@@ -457,9 +457,9 @@ export async function employeeCategorySQLForSchema(schema,conn){
  await conn.query("SET LOCAL enable_nestloop = on");
  await conn.query("SET LOCAL enable_mergejoin = off");
  await conn.query("SET LOCAL jit = off");
- return employeeCategorySQL(schema,await employeeCategoryFeatures(schema,conn));
+ return employeeCategorySQL(schema,{...await employeeCategoryFeatures(schema,conn),segments:true});
 }
-export function employeeCategorySQL(schema,{articles=false,families=false}={}){
+export function employeeCategorySQL(schema,{articles=false,families=false,segments=false}={}){
  const lines=retailLines(schema,"$3","$1","$2",{includeDocument:true,includeSeller:true});
  const q='"'+schema+'"';
  const numericKey=id=>`CASE WHEN ${id} ~ '^[0-9]+$' THEN coalesce(nullif(ltrim(${id},'0'),''),'0') END`;
@@ -484,11 +484,13 @@ export function employeeCategorySQL(schema,{articles=false,families=false}={}){
    ON p.farmacia_codigo=t.farmacia_codigo AND p.categoria_padre_id=t.descendant_id
  )${numericKeys}, raw_sales AS MATERIALIZED (
   SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,upper(btrim(v.articulo_id)) AS articulo_id,
-   to_char(v.fecha,'YYYY-MM-DD') AS day,v.vendedor_id::text AS "sellerId",v.venta,v.unidades
+   to_char(v.fecha,'YYYY-MM-DD') AS day,v.vendedor_id::text AS "sellerId",v.venta,v.unidades${segments?",coalesce(g.segmento,'SIN_DETERMINAR') AS segment":""}
   FROM ${lines} v
+  ${segments?`LEFT JOIN farmetrica.familias_globales_articulos a ON a.cliente_slug=$4 AND a.farmacia_codigo=v.farmacia_codigo AND a.articulo_origen_id=v.articulo_id
+  LEFT JOIN farmetrica.familias_globales g ON g.cliente_slug=a.cliente_slug AND g.id=a.familia_id AND g.activo`:""}
  ), sales_lines AS MATERIALIZED (
   SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,${reference("v.articulo_id")} AS articulo_id,
-   v.day,v."sellerId",v.venta,v.unidades
+   v.day,v."sellerId",v.venta,v.unidades${segments?",v.segment":""}
   FROM raw_sales v ${numericJoin("v.farmacia_codigo","v.articulo_id")}
  ), sold_refs AS MATERIALIZED (
   SELECT DISTINCT farmacia_codigo,articulo_id FROM sales_lines WHERE articulo_id IS NOT NULL
@@ -537,7 +539,18 @@ export function employeeCategorySQL(schema,{articles=false,families=false}={}){
   SELECT * FROM category_mapped
   ${families?"UNION ALL SELECT f.* FROM family_mapped f WHERE NOT EXISTS(SELECT 1 FROM category_mapped c WHERE c.farmacia_codigo=f.farmacia_codigo AND c.articulo_id=f.articulo_id)":""}
  ), documents AS (
-  SELECT farmacia_codigo,sistema_origen,documento_id,day,"sellerId",
+${segments?`  SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,v.day,v."sellerId",
+   CASE WHEN grouping(m.category_id)=1 AND grouping(v.segment)=1 THEN 'total'
+    WHEN grouping(m.category_id)=0 AND grouping(v.segment)=1 THEN 'category'
+    WHEN grouping(m.category_id)=1 THEN 'segment' ELSE 'category_segment' END AS kind,
+   CASE WHEN grouping(v.segment)=0 THEN v.segment WHEN grouping(m.category_id)=0 THEN m.category END AS family,
+   m.category_id AS "categoryId",
+   CASE WHEN count(v.venta)=count(*) THEN sum(v.venta) END AS sales,
+   CASE WHEN count(v.unidades)=count(*) THEN sum(v.unidades) END AS units
+  FROM sales_lines v LEFT JOIN mapped m USING (farmacia_codigo,articulo_id)
+  GROUP BY v.farmacia_codigo,v.sistema_origen,v.documento_id,v.day,v."sellerId",
+   GROUPING SETS ((),(m.category_id,m.category),(v.segment),(m.category_id,m.category,v.segment))
+  HAVING grouping(m.category_id)=1 OR m.category_id IS NOT NULL`:`  SELECT farmacia_codigo,sistema_origen,documento_id,day,"sellerId",
    'total' AS kind,NULL::text AS family,NULL::text AS "categoryId",
    CASE WHEN count(venta)=count(*) THEN sum(venta) END AS sales,
    CASE WHEN count(unidades)=count(*) THEN sum(unidades) END AS units
@@ -549,7 +562,7 @@ export function employeeCategorySQL(schema,{articles=false,families=false}={}){
    CASE WHEN count(v.unidades)=count(*) THEN sum(v.unidades) END AS units
   FROM sales_lines v JOIN mapped m USING (farmacia_codigo,articulo_id)
   WHERE m.category_id IS NOT NULL
-  GROUP BY v.farmacia_codigo,v.sistema_origen,v.documento_id,v.day,v."sellerId",m.category_id,m.category
+  GROUP BY v.farmacia_codigo,v.sistema_origen,v.documento_id,v.day,v."sellerId",m.category_id,m.category`}
  )
  SELECT farmacia_codigo AS code,"sellerId",left(day,7) AS month,day,kind,family,"categoryId",
   count(*)::int AS tickets,

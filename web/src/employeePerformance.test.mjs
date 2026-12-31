@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {performanceRows,summary,employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,difference,growth,compareEmployees,comparisonSummary,orderCategories,selectCategories,categoryComparison,categoryLinkWarning,scopedEmployeeRecords,filterEmployeeRecords,reportCategoryComparison,reportComparisonSummary,categoryMatrixSummary,employeeBenchmarks,employeeBenchmarkSummary} from "./employeePerformance.js";
+import {performanceRows,summary,employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,difference,growth,compareEmployees,comparisonSummary,orderCategories,selectCategories,categoryComparison,categoryLinkWarning,scopedEmployeeRecords,filterEmployeeRecords,reportCategoryComparison,reportComparisonSummary,categoryMatrixSummary,employeeBenchmarks,employeeBenchmarkSummary,employeeSegmentSummary} from "./employeePerformance.js";
 
 test("Peso por farmacia, códigos repetidos y medias ponderadas",()=>{
  const rows=performanceRows([
@@ -227,4 +227,30 @@ test("Referencias de farmacia y conjunto conservan toda la población y ponderan
  assert.equal(total.sales,100);assert.equal(total.average,50);assert.equal(total.pharmacyAverage,190/8);
  assert.equal(total.groupAverage,21);assert.equal(total.pharmacyTickets,8);
  assert.equal(employeeBenchmarks(selected,current,[],false)[0].pharmacyAveragePrior,null);
+});
+
+
+test("Tickets medios por segmento ponderados, filtro de categoría y empleado, sin duplicar el consolidado",()=>{
+ const a={pharmacyId:1,sellerId:"1",units:1}, b={pharmacyId:2,sellerId:"1",units:1};
+ const rows=[
+  {...a,kind:"total",sales:35,tickets:1},
+  {...a,kind:"segment",family:"MEDICACION",sales:20,tickets:1},
+  {...a,kind:"segment",family:"PARAFARMACIA",sales:10,tickets:1},
+  {...a,kind:"segment",family:"SIN_DETERMINAR",sales:5,tickets:1},
+  {...a,kind:"category_segment",categoryId:"10",family:"MEDICACION",sales:8,tickets:1},
+  {...a,kind:"category_segment",categoryId:"10",family:"PARAFARMACIA",sales:10,tickets:1},
+  {...b,kind:"segment",family:"MEDICACION",sales:100,tickets:5}
+ ];
+ const keys=[employeeKey(a)], catalog=[{pharmacyId:1,categoryId:"10",name:"DENTAL"}];
+ const s=employeeSegmentSummary(rows,catalog,"",keys,rows.filter(r=>r.kind==="total"));
+ assert.equal(s.MEDICACION.average,20);
+ assert.equal(s.PARAFARMACIA.average,10);
+ assert.equal(s.unclassified,true);
+ assert.equal(employeeTotals(rows)[0].average,35);
+ const selected=employeeSegmentSummary(rows,catalog,"DENTAL",keys,[]);
+ assert.equal(selected.MEDICACION.average,8);
+ assert.equal(selected.PARAFARMACIA.average,10);
+ assert.equal(selected.unclassified,false);
+ const empty=employeeSegmentSummary(rows,catalog,"",[],[]);
+ assert.equal(empty.MEDICACION.average,null);
 });

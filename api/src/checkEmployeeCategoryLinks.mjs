@@ -40,10 +40,15 @@ try{
    coalesce(bool_or(has_matches),false) AS has_matches,
    coalesce(bool_or(has_positive_amount),false) AS has_positive_amount,
    coalesce(bool_and(has_matches) FILTER(WHERE has_sales),false) AS all_sales_sites_linked,
-   max(positive_groups) FILTER(WHERE code='ABA') AS target_positive_groups
+   max(positive_groups) FILTER(WHERE code='ABA') AS target_positive_groups,
+   coalesce(bool_or(has_medication),false) AS has_medication,coalesce(bool_or(has_parapharmacy),false) AS has_parapharmacy,
+   coalesce(bool_and(amounts_reconcile),false) AS segment_sales_reconcile
    FROM (SELECT code,bool_or(kind='total') AS has_sales,bool_or(kind='category') AS has_matches,
     bool_or(kind='category' AND sales>0) AS has_positive_amount,
-    count(DISTINCT family) FILTER(WHERE kind='category' AND sales>0) AS positive_groups
+    count(DISTINCT family) FILTER(WHERE kind='category' AND sales>0) AS positive_groups,
+    bool_or(kind='segment' AND family='MEDICACION' AND sales>0) AS has_medication,
+    bool_or(kind='segment' AND family='PARAFARMACIA' AND sales>0) AS has_parapharmacy,
+    abs(coalesce(sum(sales) FILTER(WHERE kind='total'),0)-coalesce(sum(sales) FILTER(WHERE kind='segment'),0))<0.02 AS amounts_reconcile
     FROM (${await employeeCategorySQLForSchema("ampedia",db)}) result GROUP BY code) sites`,
    values:[period[0].start,period[0].finish,codes,"ampedia"],query_timeout:70000});
   Object.assign(flags,status[0]);

@@ -118,8 +118,13 @@ try{
   clipboard.text?.includes("Plazo transcurrido"),
   "La copia para correo incluye avance y tiempo transcurrido");
  if(clipboard.html)assert.match(clipboard.html,/background:#daf3e5/);
+ const exportButton=page.locator(".fm-color-report").getByRole("button",{name:/^Exportar Tabla de seguimiento/});
+ assert.ok(await exportButton.evaluate(el=>el.classList.contains("fm-export-chart")&&!el.textContent.trim()),"La tabla de seguimiento debe usar el icono común");
+ await exportButton.click();
+ const dialog=page.getByRole("dialog",{name:/^Exportar Tabla de seguimiento/});
+ for(const format of ["PNG","PDF","CSV","Excel","Imprimir"])await dialog.getByRole("button",{name:format,exact:true}).waitFor();
  const download=page.waitForEvent("download");
- await page.getByRole("button",{name:"Descargar Excel"}).click();
+ await dialog.getByRole("button",{name:"Excel",exact:true}).click();
  assert.match((await download).suggestedFilename(),/seguimiento-objetivos.*xlsx$/);
  role="administrador";
  await page.goto(url,{waitUntil:"domcontentloaded"});

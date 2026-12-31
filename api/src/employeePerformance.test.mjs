@@ -152,9 +152,9 @@ test("Los segmentos usan el maestro del cliente y agrupan una vez cada documento
  const sql=employeeCategorySQL("demo",{articles:true,families:true,segments:true});
  assert.ok(sql.includes("a.cliente_slug=$4 AND a.farmacia_codigo=v.farmacia_codigo AND a.articulo_origen_id=v.raw_articulo_id"));
  assert.ok(sql.includes("coalesce(g.segmento,'SIN_DETERMINAR')"));
- assert.ok(sql.includes("GROUPING SETS ((),(m.category_id,m.category),(v.segment),(m.category_id,m.category,v.segment))"));
+ assert.ok(sql.includes("GROUPING SETS ((),(v.category_id,v.category),(v.segment),(v.category_id,v.category,v.segment))"));
  assert.ok(sql.includes("'category_segment'"));
- assert.ok(sql.includes("HAVING grouping(m.category_id)=1 OR m.category_id IS NOT NULL"));
+ assert.ok(sql.includes("HAVING grouping(v.category_id)=1 OR v.category_id IS NOT NULL"));
 });
 
 
@@ -170,5 +170,8 @@ test("La clasificación y normalización se resuelven una vez por referencia ven
  assert.match(sql,/raw_assignments AS MATERIALIZED/);
  assert.match(sql,/r.raw_lookup=length\(v.farmacia_codigo\)/);
  assert.match(sql,/JOIN sold_refs r ON r.lookup=/);
+ assert.match(sql,/classified_refs AS MATERIALIZED/);
+ assert.match(sql,/classified_sales AS MATERIALIZED/);
+ assert.match(sql,/FROM classified_sales v/);
 });
 

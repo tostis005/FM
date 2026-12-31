@@ -577,19 +577,32 @@ export function employeeCategorySQL(schema,{articles=false,families=false,segmen
   LEFT JOIN brands b USING(farmacia_codigo,articulo_id)
   GROUP BY 1,2`;
  }
- return common+`, documents AS (
+ // Resolver categoría Y segmento para cada referencia, no por cada línea de
+ // venta. La materialización impide que los GROUPING SETS reordenen el cruce
+ // del maestro y lo repitan sobre todos los documentos del mes.
+ const classified=segments?`, mapped_keys AS MATERIALIZED (
+  SELECT ${refKey("farmacia_codigo","articulo_id")} AS lookup,category_id,category FROM mapped
+ ), classified_refs AS MATERIALIZED (
+  SELECT r.raw_lookup,r.segment,m.category_id,m.category
+  FROM keyed_refs r LEFT JOIN mapped_keys m ON m.lookup=${refKey("r.farmacia_codigo","r.articulo_id")}
+ ), classified_sales AS MATERIALIZED (
+  SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,v.day,v."sellerId",
+   coalesce(r.segment,'SIN_DETERMINAR') AS segment,r.category_id,r.category,v.venta,v.unidades
+  FROM raw_sales v LEFT JOIN classified_refs r ON r.raw_lookup=${refKey("v.farmacia_codigo","v.raw_articulo_id")}
+ )`:"";
+ return common+classified+`, documents AS (
 ${segments?`  SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,v.day,v."sellerId",
-   CASE WHEN grouping(m.category_id)=1 AND grouping(v.segment)=1 THEN 'total'
-    WHEN grouping(m.category_id)=0 AND grouping(v.segment)=1 THEN 'category'
-    WHEN grouping(m.category_id)=1 THEN 'segment' ELSE 'category_segment' END AS kind,
-   CASE WHEN grouping(v.segment)=0 THEN v.segment WHEN grouping(m.category_id)=0 THEN m.category END AS family,
-   m.category_id AS "categoryId",
+   CASE WHEN grouping(v.category_id)=1 AND grouping(v.segment)=1 THEN 'total'
+    WHEN grouping(v.category_id)=0 AND grouping(v.segment)=1 THEN 'category'
+    WHEN grouping(v.category_id)=1 THEN 'segment' ELSE 'category_segment' END AS kind,
+   CASE WHEN grouping(v.segment)=0 THEN v.segment WHEN grouping(v.category_id)=0 THEN v.category END AS family,
+   v.category_id AS "categoryId",
    CASE WHEN count(v.venta)=count(*) THEN sum(v.venta) END AS sales,
    CASE WHEN count(v.unidades)=count(*) THEN sum(v.unidades) END AS units
-  FROM sales_lines v LEFT JOIN mapped m USING (farmacia_codigo,articulo_id)
+  FROM classified_sales v
   GROUP BY v.farmacia_codigo,v.sistema_origen,v.documento_id,v.day,v."sellerId",
-   GROUPING SETS ((),(m.category_id,m.category),(v.segment),(m.category_id,m.category,v.segment))
-  HAVING grouping(m.category_id)=1 OR m.category_id IS NOT NULL`:`  SELECT farmacia_codigo,sistema_origen,documento_id,day,"sellerId",
+   GROUPING SETS ((),(v.category_id,v.category),(v.segment),(v.category_id,v.category,v.segment))
+  HAVING grouping(v.category_id)=1 OR v.category_id IS NOT NULL`:`  SELECT farmacia_codigo,sistema_origen,documento_id,day,"sellerId",
    'total' AS kind,NULL::text AS family,NULL::text AS "categoryId",
    CASE WHEN count(venta)=count(*) THEN sum(venta) END AS sales,
    CASE WHEN count(unidades)=count(*) THEN sum(unidades) END AS units

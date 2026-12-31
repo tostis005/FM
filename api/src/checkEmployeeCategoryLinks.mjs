@@ -56,8 +56,16 @@ try{
   console.log("EMPLOYEE_CATEGORY_RECENT",JSON.stringify({elapsed_ms:Date.now()-recentStart,scope:"one_pharmacy"}));
   Object.assign(flags,status[0]);
   const start=Date.now();
-  const {rows:historical}=await db.query({text:`SELECT count(DISTINCT family) FILTER(WHERE code='ABA' AND kind='category' AND sales>0) AS positive_groups FROM (${await employeeCategorySQLForSchema("ampedia",db)}) result`,values:[new Date(Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth()-1,1)).toISOString().slice(0,10),new Date(Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth(),0)).toISOString().slice(0,10),target,"ampedia"],query_timeout:70000});
-  console.log("EMPLOYEE_CATEGORY_HISTORICAL",JSON.stringify({positive_groups:historical[0].positive_groups,elapsed_ms:Date.now()-start}));
+  const {rows:historical}=await db.query({text:`EXPLAIN (ANALYZE, FORMAT JSON) SELECT count(DISTINCT family) FILTER(WHERE code='ABA' AND kind='category' AND sales>0) AS positive_groups FROM (${await employeeCategorySQLForSchema("ampedia",db)}) result`,values:[new Date(Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth()-1,1)).toISOString().slice(0,10),new Date(Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth(),0)).toISOString().slice(0,10),target,"ampedia"],query_timeout:70000});
+  const plan=historical[0]["QUERY PLAN"][0],nodes=[];
+  const time=n=>Number(n["Actual Total Time"]||0)*Number(n["Actual Loops"]||0);
+  function collect(n){
+   const children=n.Plans||[];
+   nodes.push({type:n["Node Type"],relation:n["Relation Name"],subplan:n["Subplan Name"],self_ms:Math.max(0,Math.round(time(n)-children.reduce((t,c)=>t+time(c),0)))});
+   children.forEach(collect);
+  }
+  collect(plan.Plan);
+  console.log("EMPLOYEE_CATEGORY_HISTORICAL",JSON.stringify({elapsed_ms:Date.now()-start,execution_ms:plan["Execution Time"],slowest:nodes.sort((a,b)=>b.self_ms-a.self_ms).slice(0,6)}));
  }
  console.log("EMPLOYEE_CATEGORY_LINKS",JSON.stringify(flags));
  const {rows:[exists]}=await db.query("SELECT to_regclass('ampedia.fm_employee_categories_months_v10') IS NOT NULL AS ready");
@@ -65,6 +73,9 @@ try{
   const t=Date.now();
   await db.query("SELECT site,mon,last_day FROM ampedia.fm_employee_categories_months_v10 WHERE tenant='ampedia' AND mon>=to_char(current_date-interval '36 months','YYYY-MM')");
   console.log("EMPLOYEE_COVERAGE_READ",JSON.stringify({elapsed_ms:Date.now()-t}));
+  const read=Date.now();
+  await db.query("SELECT monthly FROM ampedia.fm_employee_categories_months_v10 WHERE tenant='ampedia' AND mon>=to_char(current_date-interval '12 months','YYYY-MM')");
+  console.log("EMPLOYEE_CACHED_PAYLOAD_READ",JSON.stringify({elapsed_ms:Date.now()-read}));
  }
  await db.query("ROLLBACK");
 }finally{if(db){await db.query("ROLLBACK").catch(()=>{});db.release()}await pool.end()}

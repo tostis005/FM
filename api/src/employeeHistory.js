@@ -95,9 +95,9 @@ export function createEmployeeHistory(pool,{detailSQL,summarySQL,sourceScopes,no
    try{
     conn=await pool.connect();
     await conn.query("BEGIN READ ONLY");
-    await conn.query(s.bounded?"SET LOCAL statement_timeout='35s'":"SET LOCAL statement_timeout='100s'");
+    await conn.query(s.bounded?(s.background?"SET LOCAL statement_timeout='35s'":"SET LOCAL statement_timeout='75s'"):"SET LOCAL statement_timeout='100s'");
     const {rows}=await conn.query({text:detail&&!summaryOnly?await detailSQL(s.schema,conn):summarySQL(s.schema),
-     values:detail&&!summaryOnly?[s.from,s.to,s.codes,s.tenant]:[s.from,s.to,s.codes],query_timeout:s.bounded?40000:108000});
+     values:detail&&!summaryOnly?[s.from,s.to,s.codes,s.tenant]:[s.from,s.to,s.codes],query_timeout:s.bounded?(s.background?40000:80000):108000});
     await conn.query("ROLLBACK");
     return rows;
    }catch(e){if(conn)await conn.query("ROLLBACK").catch(()=>{});throw e}

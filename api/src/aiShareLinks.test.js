@@ -128,6 +128,7 @@ test("24-hour link: real PostgreSQL, expiry, revocation, tenant and admin protec
   assert.ok(catalog.consultas.every(x=>!x.url.includes("/ventas/hoy/vendedores")));
   assert.equal((await fetch(base+path+"/farmacias/101/ventas/hoy/vendedores")).status,404);
   assert.match(landing.headers.get("referrer-policy"),/no-referrer/);
+  const todayStart=statements.length;
   const flat=await fetch(base+path+"?fuente=ventas&agrupar=farmacia,vendedor&"+
    "metricas=importe,unidades&periodo=hoy&farmacia=Farmacia%20Real%20Uno&"+
    "ordenar=importe&direccion=desc&limite=50&formato=json");
@@ -139,6 +140,7 @@ test("24-hour link: real PostgreSQL, expiry, revocation, tenant and admin protec
   assert.deepEqual(actual.dimensiones,["farmacia","vendedor"]);
   assert.deepEqual(actual.metricas,["importe","unidades"]);
   assert.equal(actual.farmacias_autorizadas,1);
+  const annualStart=statements.length;
   const yearRanking=await fetch(base+path+"?fuente=ventas&agrupar=vendedor&"+
    "metricas=importe&periodo=este_anio&ordenar=importe&direccion=desc&formato=json");
   assert.equal(yearRanking.status,200);
@@ -146,12 +148,13 @@ test("24-hour link: real PostgreSQL, expiry, revocation, tenant and admin protec
   const annual=await yearRanking.json();
   assert.deepEqual(annual.dimensiones,["farmacia","vendedor"]);
   assert.match(annual.periodo.desde,/^20[0-9]{2}-01-01$/);
-  const sellerQueries=statements.filter(x=>x.sql.includes(' AS "vendedor"')&&
-   x.sql.includes("fm_ventas_analitica"));
-  assert.ok(sellerQueries.some(x=>x.params[0]===annual.periodo.desde));
-  assert.ok(sellerQueries.some(x=>x.params[0]===actual.periodo.desde));
-  assert.notEqual(annual.periodo.desde,actual.periodo.desde,
-   "Los periodos año y hoy deben generar distintos parámetros SQL");
+  // El 1 de enero ambos intervalos empiezan el mismo día.
+  assert.equal(actual.periodo.desde,actual.periodo.hasta);
+  assert.equal(annual.periodo.desde,annual.periodo.hasta.slice(0,4)+"-01-01");
+  const usesSellerStart=(queries,from)=>queries.some(x=>x.sql.includes(' AS "vendedor"')&&
+   x.sql.includes("fm_ventas_analitica")&&x.params[0]===from);
+  assert.ok(usesSellerStart(statements.slice(todayStart,annualStart),actual.periodo.desde));
+  assert.ok(usesSellerStart(statements.slice(annualStart),annual.periodo.desde));
   assert.equal((await fetch(base+path+"?fuente=ventas&metricas=importe&farmacias=999&formato=json")).status,400);
   assert.equal((await fetch(base+path+"?fuente=ventas&metricas=importe&sql=DELETE")).status,400);
   assert.equal((await fetch(base+path+"?fuente=ventas&metricas=importe&ordenar=importe")).status,400);

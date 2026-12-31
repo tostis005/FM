@@ -224,7 +224,7 @@ function Brands({clientSlug,period,employee,group}){
   return ()=>c.abort();
  },[period.from,period.to,clientSlug,employee.pharmacyId,employee.sellerId]);
  return <section className="card fm-so-family">
-  <ListTable visualTable heading={<SalesCardHeading icon={Layers3} title={"Marcas por categoría · "+employee.name+" · "+employee.pharmacy}}/>}
+  <ListTable visualTable heading={<SalesCardHeading icon={Layers3} title={"Marcas por categoría · "+employee.name+" · "+employee.pharmacy}/>}
    beforeTable={state.error?<p role="alert">{state.error}</p>:null} loading={!state.rows&&!state.error}
    loadingLabel="Consultando marcas…" label={"Marcas · "+employee.name} rows={(state.rows||[]).filter(r=>!group||r.category===group)}
    rowKey={r=>r.id} columns={[{key:"category",label:"Categoría",value:r=>r.category},{key:"brand",label:"Marca",value:r=>r.brand},

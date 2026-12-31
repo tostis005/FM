@@ -200,7 +200,8 @@ setupSalesInsights(app,pool,{requireTenant});
 const employeeHistory=createEmployeeHistory(pool,{detailSQL:employeePerformanceDetailSQL,summarySQL:employeeMonthlySQL,sourceScopes:dashboardCache.sourceScopes});
 // Caché separada para no reutilizar los cierres del maestro de familias.
 const categoryHistory=createEmployeeHistory(pool,{detailSQL:employeeCategorySQLForSchema,summarySQL:employeeMonthlySQL,
- sourceScopes:dashboardCache.sourceScopes,tableName:"fm_employee_categories_months_v10",refreshUnlinkedCategories:true,maxMonthsPerQuery:2});
+ sourceScopes:dashboardCache.sourceScopes,tableName:"fm_employee_categories_months_v10",refreshUnlinkedCategories:true,maxMonthsPerQuery:2,
+ summaryFallback:scope=>employeeHistory.read(scope,false),currentRefreshMinutes:8,currentTtlMinutes:15});
 setupSalesOverview(app,pool,{requireTenant,employeeHistory,categoryHistory});
 setupSalesLaboratories(app,pool,{requireTenantModule});
 setupSalesActivity(app,pool,{requireTenant});
@@ -567,7 +568,9 @@ try {
   dashboardCache.start();
   warmRetailDashboard(dashboardCache);
   startSellOutHistory(pool,dashboardCache.sourceScopes);
-  employeeHistory.start();
+  // El reporte actual usa categorías y segmentos: precalentar sus cierres,
+  // no los de familias del informe antiguo. El detalle antiguo queda bajo demanda.
+  categoryHistory.start({initialDelay:20000,progressDelay:15000,idleDelay:60000});
   startWorkDigestNotifications(pool);
   startPickingListPolling(pool);
 } catch (err) {

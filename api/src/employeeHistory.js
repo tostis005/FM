@@ -64,10 +64,10 @@ export function employeeMonthlyRows(rows){
  }
  return [...grouped.values()];
 }
-export function createEmployeeHistory(pool,{detailSQL,summarySQL,sourceScopes,now=day,logger=console,tableName="fm_employee_months_v1",refreshUnlinkedCategories=false,maxMonthsPerQuery=Infinity}){
+export function createEmployeeHistory(pool,{detailSQL,summarySQL,sourceScopes,now=day,logger=console,tableName="fm_employee_months_v1",refreshUnlinkedCategories=false,maxMonthsPerQuery=Infinity,summaryFallback,currentRefreshMinutes=4,currentTtlMinutes=10}){
  if(!IDENT.test(tableName))throw Error("Tabla de histórico inválida");
  const table=schema=>{if(!IDENT.test(schema))throw Error("Esquema inválido");return `"${schema}"."${tableName}"`};
- const initialized=new Map(),inflight=new Map(),attempted=new Map();
+ const initialized=new Map(),inflight=new Map(),attempted=new Map(),recent=new Map();
  let busy=false;
  async function ensure(schema){
   if(!initialized.has(schema)){
@@ -83,6 +83,9 @@ export function createEmployeeHistory(pool,{detailSQL,summarySQL,sourceScopes,no
  async function raw(s,detail){
   const key=JSON.stringify([s.schema,s.tenant,s.from,s.to,s.codes,detail]);
   if(inflight.has(key))return inflight.get(key);
+  const hit=recent.get(key);
+  if(hit&&Date.now()-hit.at<90000)return hit.rows;
+  if(hit)recent.delete(key);
   const pending=(async()=>{
    let conn;
    try{
@@ -97,7 +100,16 @@ export function createEmployeeHistory(pool,{detailSQL,summarySQL,sourceScopes,no
    finally{conn?.release()}
   })();
   inflight.set(key,pending);
-  try{return await pending}finally{inflight.delete(key)}
+  try{
+   const rows=await pending;
+   // Rangos cortos aún sin un cierre completo: reutilizar una lectura reciente
+   // al cambiar fechas y volver atrás. Límite de memoria y caducidad breve.
+   if(rows.length<=20000&&!employeeMonthSegments(s.from,s.to,now()).every(x=>x.publishable)){
+    recent.set(key,{at:Date.now(),rows});
+    while(recent.size>12)recent.delete(recent.keys().next().value);
+   }
+   return rows;
+  }finally{inflight.delete(key)}
  }
  async function publish(s,segments,rows,built){
   const entries=employeeSnapshots(segments,s.codes,rows);
@@ -112,9 +124,11 @@ export function createEmployeeHistory(pool,{detailSQL,summarySQL,sourceScopes,no
   s={...s,codes:[...new Set(s.codes)].sort()};
   if(!s.codes.length)return [];
   const today=now(),segments=employeeMonthSegments(s.from,s.to,today);
+  const loadPart=(scope)=>!detail&&summaryFallback?summaryFallback(scope):raw(scope,detail);
   const uncached=async()=>{
+   if(!detail&&summaryFallback)return summaryFallback(s);
    const rows=[];
-   for(const part of employeeMissingPlan(segments,s.codes,[],maxMonthsPerQuery).missing)rows.push(...await raw({...s,...part},detail));
+   for(const part of employeeMissingPlan(segments,s.codes,[],maxMonthsPerQuery).missing)rows.push(...await loadPart({...s,...part}));
    return employeeMonthlyRows(rows);
   };
   if(!segments.some(x=>x.cacheable))return uncached();
@@ -124,16 +138,17 @@ export function createEmployeeHistory(pool,{detailSQL,summarySQL,sourceScopes,no
    ({rows:cached}=await pool.query({text:`SELECT site,mon,last_day::text,
      (mon||'-01'>=$6 AND last_day<=$7::date) AS whole,
      CASE WHEN mon||'-01'>=$6 AND last_day<=$7::date THEN ${detail?"monthly":"monthly_totals"}
-      ELSE ${detail?"payload":"totals"} END AS payload
+      ELSE (SELECT coalesce(jsonb_agg(e.item),'[]'::jsonb) FROM jsonb_array_elements(${detail?"payload":"totals"}) AS e(item)
+       WHERE e.item->>'day'>=$6::text AND e.item->>'day'<=($7::date)::text) END AS payload
     FROM ${table(s.schema)} WHERE tenant=$1 AND site=ANY($2::text[])
-    AND mon BETWEEN $3 AND $4 AND built>now()-CASE WHEN mon=$5${refreshUnlinkedCategories?` OR (jsonb_array_length(monthly_totals)>0 AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(monthly) AS r WHERE r->>'kind'='category'))`:''} THEN interval '10 minutes' ELSE interval '72 hours' END`,
+    AND mon BETWEEN $3 AND $4 AND built>now()-CASE WHEN mon=$5${refreshUnlinkedCategories?` OR (jsonb_array_length(monthly_totals)>0 AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(monthly) AS r WHERE r->>'kind'='category'))`:''} THEN interval '${Number(currentTtlMinutes)} minutes' ELSE interval '72 hours' END`,
     values:[s.tenant,s.codes,s.from.slice(0,7),s.to.slice(0,7),today.slice(0,7),s.from,s.to],query_timeout:8000}));
   }catch(e){logger.warn("EMPLOYEE_HISTORY_READ",e.code||e.name);return uncached()}
   const {output,missing}=employeeMissingPlan(segments,s.codes,cached,maxMonthsPerQuery);
   const result=detail?output:output.filter(r=>r.kind==="total");
   for(const part of missing){
    const scope={...s,...part},built=new Date().toISOString();
-   const rows=await raw(scope,detail);
+   const rows=await loadPart(scope);
    result.push(...rows);
    if(detail)try{await publish(scope,part.segments,rows,built)}
     catch(e){logger.warn("EMPLOYEE_HISTORY_WRITE",e.code||e.name)}
@@ -143,7 +158,7 @@ export function createEmployeeHistory(pool,{detailSQL,summarySQL,sourceScopes,no
  // Calentar el mes actual y los 48 cierres con una sola consulta de origen a la vez.
  // Priorizar meses sin cobertura y refrescar también las rectificaciones.
  async function warm(){
-  if(busy)return false;
+  if(busy||inflight.size)return false;
   busy=true;
   let progress=false;
   try{
@@ -159,16 +174,18 @@ export function createEmployeeHistory(pool,{detailSQL,summarySQL,sourceScopes,no
     for(const r of rows){if(!byMonth.has(r.mon))byMonth.set(r.mon,[]);byMonth.get(r.mon).push(r)}
     const candidates=Array.from({length:49},(_,i)=>{
      const mon=monthOffset(today,-i),to=i===0?today:sellOutMonthEnd(mon);
-     const matching=(byMonth.get(mon)||[]).filter(r=>r.last_day===to);
-     const missing=matching.length!==codes.length,age=missing?Infinity:Math.max(...matching.map(r=>Number(r.age)));
-     return {mon,to,missing,age,i,due:missing||age>=(i===0?4:i===1?180:2880)};
+     const matching=new Map((byMonth.get(mon)||[]).filter(r=>r.last_day===to).map(r=>[r.site,r]));
+     const ageLimit=i===0?currentRefreshMinutes:i===1?180:2880;
+     const dueCodes=codes.filter(code=>!matching.has(code)||Number(matching.get(code).age)>=ageLimit);
+     const missing=matching.size!==codes.length;
+     return {mon,to,missing,i,due:dueCodes.length>0,codes:dueCodes};
     }).filter(r=>r.due&&Date.now()-(attempted.get(source.slug+"|"+r.mon)||0)>300000)
      .sort((a,b)=>Number(b.i===0)-Number(a.i===0)||Number(b.missing)-Number(a.missing)||Number(b.i===12)-Number(a.i===12)||a.i-b.i);
     const next=candidates[0];
     if(!next)continue;
     const attemptKey=source.slug+"|"+next.mon;
     attempted.set(attemptKey,Date.now());
-    const s={schema:source.schema,tenant:source.slug,codes,from:next.mon+"-01",to:next.to};
+    const s={schema:source.schema,tenant:source.slug,codes:next.codes,from:next.mon+"-01",to:next.to};
     try{
      const built=new Date().toISOString(),segments=employeeMonthSegments(s.from,s.to,today);
      const result=await raw(s,true);
@@ -183,13 +200,13 @@ export function createEmployeeHistory(pool,{detailSQL,summarySQL,sourceScopes,no
   finally{busy=false}
   return progress;
  }
- function start(){
+ function start({initialDelay=45000,progressDelay=30000,idleDelay=120000}={}){
   const cycle=async()=>{
    const progress=await warm();
-   setTimeout(cycle,progress?30000:120000).unref();
+   setTimeout(cycle,progress?progressDelay:idleDelay).unref();
   };
   // No competir con todos los históricos durante el arranque.
-  setTimeout(cycle,45000).unref();
+  setTimeout(cycle,initialDelay).unref();
  }
  return {read,warm,start};
 }

@@ -78,3 +78,38 @@ test("La consulta sin caché también respeta el límite del tramo",async()=>{
  await service.read({schema:"demo",tenant:"ampedia",codes:["ABA"],from:"2026-07-01",to:"2026-11-30"});
  assert.deepEqual(calls.map(v=>v.slice(0,2)),[["2026-07-01","2026-08-31"],["2026-09-01","2026-10-31"],["2026-11-01","2026-11-30"]]);
 });
+
+
+test("Totales reutilizan cierres de categorías y sólo consultan el resumen ligero para los huecos",async()=>{
+ const fallback=[];
+ const pool={async query(q){
+  if(q.text.startsWith("CREATE"))return {};
+  return {rows:[{site:"ABA",mon:"2026-11",last_day:"2026-11-30",whole:true,payload:[row("ABA","2026-11-02",40)]}]};
+ },async connect(){throw Error("No debe ejecutar la consulta pesada")}};
+ const service=createEmployeeHistory(pool,{detailSQL:()=>"detail",summarySQL:()=>"summary",sourceScopes:async()=>[],now:()=>today,
+  summaryFallback:async s=>{fallback.push(s);return [row("VAL","2026-11-02",80)]}});
+ const rows=await service.read({schema:"demo",tenant:"ampedia",codes:["ABA","VAL"],from:"2026-11-01",to:"2026-11-30"},false);
+ assert.deepEqual(fallback.map(s=>s.codes),[["VAL"]]);
+ assert.deepEqual(rows.map(r=>r.sales),[40,80]);
+});
+
+test("Un rango breve sin cierre se reutiliza sin volver a recorrer las ventas",async()=>{
+ let calls=0;
+ const pool={async query(q){if(q.text.startsWith("CREATE"))return {};return {rows:[]}},
+  async connect(){return {async query(q){if(typeof q==="string")return {};calls++;return {rows:[row("ABA","2026-11-12",40)]}},release(){}}}};
+ const service=createEmployeeHistory(pool,{detailSQL:()=>"detail",summarySQL:()=>"summary",sourceScopes:async()=>[],now:()=>today});
+ const scope={schema:"demo",tenant:"ampedia",codes:["ABA"],from:"2026-11-12",to:"2026-11-12"};
+ assert.deepEqual(await service.read(scope),await service.read(scope));
+ assert.equal(calls,1);
+});
+
+test("El precalentamiento de categorías consulta únicamente las farmacias que necesitan actualización",async()=>{
+ const calls=[];
+ const pool={async query(q){
+  if(typeof q==="string"||q.text.startsWith("CREATE")||q.text.startsWith("INSERT"))return {};
+  return {rows:[{site:"ABA",mon:"2026-12",last_day:today,age:1}]};
+ },async connect(){return {async query(q){if(typeof q==="string")return {};calls.push(q.values);return {rows:[]}},release(){}}}};
+ const service=createEmployeeHistory(pool,{detailSQL:()=>"detail",summarySQL:()=>"summary",sourceScopes:async()=>[{schema:"demo",slug:"ampedia",farms:[{code:"ABA"},{code:"VAL"}]}],now:()=>today,logger:{info(){},warn(){}}});
+ assert.equal(await service.warm(),true);
+ assert.deepEqual(calls,[["2026-12-01",today,["VAL"],"ampedia"]]);
+});

@@ -167,11 +167,11 @@ export default function EmployeePerformance({clientSlug,pharmacies}){
  const [selectedEmployees,setSelectedEmployees]=useState([]),[showReferences,setShowReferences]=useState(false);
  const kind="category";
  const comparison=useSalesOverviewData("rendimiento-empleados-mensual",{
-  clientSlug,period:previous,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime(),enabled:ready(result)
+  clientSlug,period:previous,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime()
  });
  const resource="rendimiento-empleados-categorias";
  const detail=useSalesOverviewData(resource,{clientSlug,period,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime(),enabled:ready(result)});
- const priorDetail=useSalesOverviewData(resource,{clientSlug,period:previous,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime(),enabled:ready(result)&&["ready","error"].includes(detail.status)});
+ const priorDetail=useSalesOverviewData(resource,{clientSlug,period:previous,pharmacyIds:form.pharmacyIds,reloadKey:asOf.getTime(),enabled:ready(result)});
  const actual=recordsOf(detail),historical=recordsOf(priorDetail),catalog=detail.data?.categories,priorCatalog=priorDetail.data?.categories;
  const options=useMemo(()=>[...new Set([...employeeGroupOptions(actual,kind,catalog),...employeeGroupOptions(historical,kind,priorCatalog)])],[actual,historical,kind,catalog,priorCatalog]);
  const currentSource=group?detail:result,priorSource=group?priorDetail:comparison;

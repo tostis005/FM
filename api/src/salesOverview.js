@@ -466,12 +466,17 @@ export function employeeCategorySQL(schema,{articles=false,families=false,segmen
  // ArticuCat.IdArticuCat es numérico en Farmatic, mientras Articu.IdArticu
  // conserva ceros iniciales. Sólo equivaler números si el maestro local
  // acredita un identificador inequívoco; conservar la clave exacta si colisionan.
- const numericKeys=articles?`, numeric_keys AS MATERIALIZED (
-  SELECT upper(btrim(farmacia_codigo)) AS farmacia_codigo,${numericKey("upper(btrim(origen_id))")} AS ref
-  FROM ${q}.articulos
-  WHERE upper(btrim(farmacia_codigo))=ANY($3::text[]) AND upper(btrim(origen_id)) ~ '^[0-9]+$'
-  GROUP BY upper(btrim(farmacia_codigo)),${numericKey("upper(btrim(origen_id))")}
-  HAVING count(DISTINCT upper(btrim(origen_id)))=1
+ const numericKeys=articles?`, sold_numeric_refs AS MATERIALIZED (
+  SELECT DISTINCT farmacia_codigo,${numericKey("articulo_id")} AS ref
+  FROM source_refs WHERE articulo_id ~ '^[0-9]+$'
+ ), numeric_keys AS MATERIALIZED (
+  SELECT upper(btrim(a.farmacia_codigo)) AS farmacia_codigo,${numericKey("upper(btrim(a.origen_id))")} AS ref
+  FROM ${q}.articulos a
+  JOIN sold_numeric_refs r ON r.farmacia_codigo=upper(btrim(a.farmacia_codigo))
+   AND r.ref=${numericKey("upper(btrim(a.origen_id))")}
+  WHERE upper(btrim(a.farmacia_codigo))=ANY($3::text[]) AND upper(btrim(a.origen_id)) ~ '^[0-9]+$'
+  GROUP BY upper(btrim(a.farmacia_codigo)),${numericKey("upper(btrim(a.origen_id))")}
+  HAVING count(DISTINCT upper(btrim(a.origen_id)))=1
  )`:"";
  const numericJoin=(site,ref)=>articles?`LEFT JOIN numeric_keys k ON k.farmacia_codigo=${site} AND k.ref=${numericKey(ref)}`:"";
  const reference=ref=>articles?`CASE WHEN k.ref IS NOT NULL THEN 'N:'||k.ref ELSE 'E:'||${ref} END`:`'E:'||${ref}`;
@@ -482,26 +487,33 @@ export function employeeCategorySQL(schema,{articles=false,families=false,segmen
   SELECT t.farmacia_codigo,p.origen_id,t.category_id,t.name
   FROM category_tree t JOIN category_nodes p
    ON p.farmacia_codigo=t.farmacia_codigo AND p.categoria_padre_id=t.descendant_id
- )${numericKeys}, raw_sales AS MATERIALIZED (
-  SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,upper(btrim(v.articulo_id)) AS articulo_id,
-   to_char(v.fecha,'YYYY-MM-DD') AS day,v.vendedor_id::text AS "sellerId",v.venta,v.unidades${segments?",coalesce(g.segmento,'SIN_DETERMINAR') AS segment":""}
+ ), raw_sales AS MATERIALIZED (
+  SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,v.articulo_id AS raw_articulo_id,
+   to_char(v.fecha,'YYYY-MM-DD') AS day,v.vendedor_id::text AS "sellerId",v.venta,v.unidades
   FROM ${lines} v
-  ${segments?`LEFT JOIN farmetrica.familias_globales_articulos a ON a.cliente_slug=$4 AND a.farmacia_codigo=v.farmacia_codigo AND a.articulo_origen_id=v.articulo_id
+ ), source_refs AS MATERIALIZED (
+  SELECT DISTINCT farmacia_codigo,raw_articulo_id,upper(btrim(raw_articulo_id)) AS articulo_id
+  FROM raw_sales WHERE raw_articulo_id IS NOT NULL
+ )${numericKeys}, keyed_refs AS MATERIALIZED (
+  SELECT v.farmacia_codigo,v.raw_articulo_id,${reference("v.articulo_id")} AS articulo_id
+   ${segments?",coalesce(g.segmento,'SIN_DETERMINAR') AS segment":""}
+  FROM source_refs v ${numericJoin("v.farmacia_codigo","v.articulo_id")}
+  ${segments?`LEFT JOIN farmetrica.familias_globales_articulos a ON a.cliente_slug=$4 AND a.farmacia_codigo=v.farmacia_codigo AND a.articulo_origen_id=v.raw_articulo_id
   LEFT JOIN farmetrica.familias_globales g ON g.cliente_slug=a.cliente_slug AND g.id=a.familia_id AND g.activo`:""}
- ), sales_lines AS MATERIALIZED (
-  SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,${reference("v.articulo_id")} AS articulo_id,
-   v.day,v."sellerId",v.venta,v.unidades${segments?",v.segment":""}
-  FROM raw_sales v ${numericJoin("v.farmacia_codigo","v.articulo_id")}
+ ), sales_lines AS NOT MATERIALIZED (
+  SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,r.articulo_id,
+   v.day,v."sellerId",v.venta,v.unidades${segments?",coalesce(r.segment,'SIN_DETERMINAR') AS segment":""}
+  FROM raw_sales v LEFT JOIN keyed_refs r ON r.farmacia_codigo=v.farmacia_codigo AND r.raw_articulo_id=v.raw_articulo_id
  ), sold_refs AS MATERIALIZED (
-  SELECT DISTINCT farmacia_codigo,articulo_id FROM sales_lines WHERE articulo_id IS NOT NULL
- ), raw_assignments AS MATERIALIZED (
+  SELECT DISTINCT farmacia_codigo,articulo_id FROM keyed_refs WHERE articulo_id IS NOT NULL
+ ), raw_assignments AS NOT MATERIALIZED (
   SELECT upper(btrim(a.farmacia_codigo)) AS farmacia_codigo,upper(btrim(a.articulo_id)) AS ref,
    btrim(a.categoria_id) AS leaf_id,
    ARRAY[btrim(a.nivel_1),btrim(a.nivel_2),btrim(a.nivel_3),btrim(a.nivel_4),
     btrim(a.nivel_5),btrim(a.nivel_6),btrim(a.nivel_7),btrim(a.nivel_8)] AS path
   FROM ${q}.articulos_categorias a
   WHERE upper(btrim(a.farmacia_codigo))=ANY($3::text[]) AND nullif(btrim(a.articulo_id),'') IS NOT NULL AND $4::text IS NOT NULL
- ), keyed_assignments AS MATERIALIZED (
+ ), keyed_assignments AS NOT MATERIALIZED (
   SELECT a.farmacia_codigo,${reference("a.ref")} AS articulo_id,a.leaf_id,a.path
   FROM raw_assignments a ${numericJoin("a.farmacia_codigo","a.ref")}
  ), sold_assignments AS MATERIALIZED (
@@ -525,7 +537,7 @@ export function employeeCategorySQL(schema,{articles=false,families=false,segmen
   WHERE p.category_id IS NOT NULL
   ORDER BY a.farmacia_codigo,a.articulo_id,p.leaf_level DESC NULLS LAST,
    CASE WHEN p.leaf_id ~ '^[0-9]+$' THEN p.leaf_id::numeric END ASC NULLS LAST,p.leaf_id,p.category_id
- )${families?`, family_candidates AS MATERIALIZED (
+ )${families?`, family_candidates AS NOT MATERIALIZED (
   SELECT a.farmacia_codigo,${reference("a.ref")} AS articulo_id,f.category_id,f.name AS category
   FROM (SELECT upper(btrim(farmacia_codigo)) AS farmacia_codigo,upper(btrim(origen_id)) AS ref,btrim(familia) AS family_id
     FROM ${q}.articulos WHERE upper(btrim(farmacia_codigo))=ANY($3::text[])) a
@@ -572,6 +584,20 @@ ${segments?`  SELECT v.farmacia_codigo,v.sistema_origen,v.documento_id,v.day,v."
 }
 
 export function setupSalesOverview(app,pool,{requireTenant,employeeHistory,categoryHistory}){
+ // El catálogo no depende del período. Compartirlo entre tramos y comparativas.
+ const categoryCatalogCache=new Map();
+ async function employeeCatalog(scope){
+  const key=JSON.stringify([scope.schema,scope.tenant,[...scope.codes].sort()]);
+  const cached=categoryCatalogCache.get(key);
+  if(cached&&Date.now()-cached.at<60000)return cached.promise;
+  const promise=(async()=>{
+   const features=await employeeCategoryFeatures(scope.schema,pool);
+   return pool.query({text:employeeCategoryCatalogSQL(scope.schema,features),values:[scope.codes],query_timeout:8000});
+  })();
+  categoryCatalogCache.set(key,{at:Date.now(),promise});
+  while(categoryCatalogCache.size>64)categoryCatalogCache.delete(categoryCatalogCache.keys().next().value);
+  try{return await promise}catch(error){if(categoryCatalogCache.get(key)?.promise===promise)categoryCatalogCache.delete(key);throw error}
+ }
  app.get("/api/analytics/ventas/rendimiento-empleados",...requireTenant(),async(req,res,next)=>{
   let conn;
   try{
@@ -614,15 +640,14 @@ export function setupSalesOverview(app,pool,{requireTenant,employeeHistory,categ
     .map(p=>[String(p.databaseCode||p.sourceCode).trim().toUpperCase(),p]));
    let categories;
    if(category){
-    const features=await employeeCategoryFeatures(s.schema,pool);
-    const catalog=await pool.query({text:employeeCategoryCatalogSQL(s.schema,features),values:[s.codes],query_timeout:8000});
+    const catalog=await employeeCatalog(s);
     categories=catalog.rows.flatMap(({code,...row})=>{
      const site=sites.get(String(code).trim().toUpperCase());
      return site?[{...row,pharmacyId:site.id}]:[];
     });
    }
    let rows;
-   const history=category?categoryHistory:employeeHistory;
+   const history=category?categoryHistory:detail?employeeHistory:categoryHistory||employeeHistory;
    if(history)rows=await history.read(s,detail);
    else{
     conn=await pool.connect();

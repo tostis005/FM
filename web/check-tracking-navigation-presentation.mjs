@@ -6,13 +6,18 @@ const browser=await chromium.launch({headless:true,args:["--no-sandbox"]});
 const page=await browser.newPage({viewport:{width:1280,height:860},acceptDownloads:true});
 const errors=[];
 page.on("pageerror",error=>errors.push(error.message));
+// A cierre de mes el ritmo previsto ya es el 100 % y corresponde a
+// «Objetivo alcanzado». Probar «En ritmo» siempre a mitad de mes.
+const reference=new Date("2026-06-15T12:00:00Z");
+await page.clock.setFixedTime(reference);
 const parts=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/Madrid",day:"2-digit",
- month:"2-digit",year:"numeric"}).formatToParts(new Date());
+ month:"2-digit",year:"numeric"}).formatToParts(reference);
 const d=Object.fromEntries(parts.map(x=>[x.type,x.value]));
 const month=d.year+"-"+d.month;
 const count=new Date(Date.UTC(Number(d.year),Number(d.month),0)).getUTCDate();
 const today=Math.min(Number(d.day),count);
 const target=100,soldGreen=Math.ceil(today/count*target);
+assert.ok(soldGreen>0&&soldGreen<target,"La campaña en ritmo debe seguir abierta y por debajo del objetivo");
 let role="farmacia";
 const pharmacy={id:"1",name:"Abadía",sourceCode:"ABA",active:true};
 const base={status:"Activa",start:month+"-01",end:month+"-"+String(count).padStart(2,"0"),

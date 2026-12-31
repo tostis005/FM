@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {performanceRows,summary,employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,difference,growth,compareEmployees,comparisonSummary,orderCategories,selectCategories,categoryComparison,categoryLinkWarning,scopedEmployeeRecords,filterEmployeeRecords,reportCategoryComparison,reportComparisonSummary,categoryMatrixSummary} from "./employeePerformance.js";
+import {performanceRows,summary,employeeTotals,employeeKey,categoryMatrix,categoryRanks,employeeEvolution,previousYear,difference,growth,compareEmployees,comparisonSummary,orderCategories,selectCategories,categoryComparison,categoryLinkWarning,scopedEmployeeRecords,filterEmployeeRecords,reportCategoryComparison,reportComparisonSummary,categoryMatrixSummary,employeeBenchmarks,employeeBenchmarkSummary} from "./employeePerformance.js";
 
 test("Peso por farmacia, códigos repetidos y medias ponderadas",()=>{
  const rows=performanceRows([
@@ -201,4 +201,30 @@ test("Si falta clasificación en una farmacia el total filtrado es desconocido, 
  const scoped=employeeTotals(scopedEmployeeRecords(records,{catalog,group:"DENTAL"}));
  assert.equal(scoped[1].sales,null);assert.equal(summary(scoped).sales,null);
  assert.equal(categoryMatrixSummary(categoryMatrix(records,"category",catalog).rows,["DENTAL"]).categories.DENTAL.sales,null);
+});
+
+test("La matriz permite ticket medio ponderado y operaciones sin sumar medias ni alterar el ranking de ventas",()=>{
+ const rows=[{pharmacyId:1,sellerId:"a",categories:{DENTAL:{sales:100,tickets:10,units:15,average:10}}},{pharmacyId:1,sellerId:"b",categories:{DENTAL:{sales:50,tickets:2,units:3,average:25}}}];
+ const total=categoryMatrixSummary(rows,["DENTAL"]).categories.DENTAL;
+ assert.equal(total.sales,150);assert.equal(total.tickets,12);assert.equal(total.average,12.5);
+ assert.equal(categoryRanks(rows,["DENTAL"]).get("DENTAL").get(employeeKey(rows[0])),1);
+ assert.equal(categoryRanks(rows,["DENTAL"],"average").get("DENTAL").get(employeeKey(rows[1])),1);
+ const unknown=categoryMatrixSummary([...rows,{categories:{DENTAL:{sales:null,tickets:1,units:1}}}],["DENTAL"]).categories.DENTAL;
+ assert.equal(unknown.sales,null);assert.equal(unknown.average,null);assert.equal(unknown.tickets,13);
+});
+test("Referencias de farmacia y conjunto conservan toda la población y ponderan tickets",()=>{
+ const current=performanceRows([
+  {pharmacyId:1,sellerId:"a",sales:100,tickets:2,units:3},
+  {pharmacyId:1,sellerId:"b",sales:90,tickets:6,units:7},
+  {pharmacyId:2,sellerId:"a",sales:20,tickets:2,units:3}
+ ]);
+ const prior=performanceRows([{pharmacyId:1,sellerId:"a",sales:80,tickets:4,units:6}]);
+ const selected=compareEmployees([current[0]],prior);
+ const [row]=employeeBenchmarks(selected,current,prior,true);
+ assert.equal(row.pharmacyAverage,190/8);assert.equal(row.pharmacyTickets,8);assert.equal(row.groupAverage,21);
+ assert.equal(row.pharmacyAveragePrior,20);
+ const total=employeeBenchmarkSummary([row],current,prior,true);
+ assert.equal(total.sales,100);assert.equal(total.average,50);assert.equal(total.pharmacyAverage,190/8);
+ assert.equal(total.groupAverage,21);assert.equal(total.pharmacyTickets,8);
+ assert.equal(employeeBenchmarks(selected,current,[],false)[0].pharmacyAveragePrior,null);
 });

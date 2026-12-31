@@ -138,10 +138,10 @@ export function difference(current,previous){
 // Ranking por columna sobre todos los empleados del período/farmacias elegidos.
 // Empates a céntimos comparten puesto; no premiar ventas nulas, cero o negativas,
 // ni movimientos sin vendedor identificado.
-export function categoryRanks(rows,categories){
+export function categoryRanks(rows,categories,metric="sales"){
  return new Map(categories.map(category=>{
-  const values=rows.filter(r=>String(r.sellerId??"").trim()&&Number.isFinite(r.categories[category]?.sales)&&Math.round(r.categories[category].sales*100)>0)
-   .map(r=>[employeeKey(r),Math.round(r.categories[category].sales*100)]);
+  const values=rows.filter(r=>String(r.sellerId??"").trim()&&Number.isFinite(r.categories[category]?.[metric])&&Math.round(r.categories[category][metric]*100)>0)
+   .map(r=>[employeeKey(r),Math.round(r.categories[category][metric]*100)]);
   const top=[...new Set(values.map(([,v])=>v))].sort((a,b)=>b-a).slice(0,3);
   return [category,new Map(values.filter(([,v])=>top.includes(v)).map(([key,v])=>[key,top.indexOf(v)+1]))];
  }));
@@ -278,7 +278,38 @@ export function categoryMatrixSummary(rows,names){
  const categories=Object.create(null);
  for(const name of names){
   const cells=rows.map(r=>r.categories[name]);
-  categories[name]={sales:cells.every(x=>Number.isFinite(x?.sales))?cells.reduce((sum,x)=>sum+x.sales,0):null};
+  const sum=field=>cells.every(x=>Number.isFinite(x?.[field]))?cells.reduce((acc,x)=>acc+x[field],0):null;
+  categories[name]=metrics(sum("sales"),sum("units"),sum("tickets"));
  }
  return {name:"Total",pharmacy:"",sellerId:"",categories};
+}
+
+// Las referencias nunca se recalculan sobre los empleados visibles. Para cada
+// farmacia se usan sus documentos y el PVP, con el mismo filtro de categoría.
+// La referencia conjunta pondera todos los tickets de las farmacias elegidas.
+function benchmarkValues(actual,prior,priorReady){
+ const a=summary(actual),b=priorReady?summary(prior):{};
+ return {pharmacyAverage:a.average,pharmacyTickets:a.tickets,
+  pharmacyAveragePrior:b.average??null,pharmacyTicketsPrior:b.tickets??null};
+}
+export function employeeBenchmarks(rows,allCurrent,allPrior,priorReady){
+ const currentAll=summary(allCurrent),previousAll=priorReady?summary(allPrior):{};
+ const bySite=items=>{
+  const map=new Map();
+  for(const item of items){
+   const site=String(item.pharmacyId);
+   if(!map.has(site))map.set(site,[]);
+   map.get(site).push(item);
+  }
+  return map;
+ };
+ const current=bySite(allCurrent),previous=bySite(allPrior);
+ return rows.map(row=>({...row,...benchmarkValues(current.get(String(row.pharmacyId))||[],previous.get(String(row.pharmacyId))||[],priorReady),
+  groupAverage:currentAll.average,groupAveragePrior:previousAll.average??null}));
+}
+export function employeeBenchmarkSummary(rows,allCurrent,allPrior,priorReady){
+ const sites=new Set(rows.map(r=>String(r.pharmacyId)));
+ return {...reportComparisonSummary(rows,allCurrent,allPrior,priorReady),
+  ...benchmarkValues(allCurrent.filter(r=>sites.has(String(r.pharmacyId))),allPrior.filter(r=>sites.has(String(r.pharmacyId))),priorReady),
+  groupAverage:summary(allCurrent).average,groupAveragePrior:priorReady?summary(allPrior).average:null};
 }

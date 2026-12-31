@@ -3,10 +3,10 @@
 //                npm run dev -- --port 4175   (en otra terminal)
 //                node check-responsive.mjs
 import {chromium} from "playwright";
-import {mkdir} from "node:fs/promises";
+import {mkdir,readFile} from "node:fs/promises";
 const BASE=process.env.RESPONSIVE_BASE_URL||"http://127.0.0.1:4175";
 const routes=[
- "promociones","promociones/seguimiento","promociones/nueva","dashboard","ventas","ventas-sell-out","compras",
+ "promociones","promociones/seguimiento","promociones/nueva","dashboard","ventas","ventas-sell-out","ventas-empleados","compras",
  "proveedores","stock","stock-sin-recepciones","reposicion","genericos","rentabilidad","rentabilidad-categorias","rentabilidad-detalle-ventas","acciones",
  "informes","asistente","farmacias","usuarios","clientes","accesos","ajustes"
 ];
@@ -46,6 +46,20 @@ async function mockApi(route){
  else if(path==="/api/tenant/usuarios")payload=[{email:user.email,name:user.name,role:"administrador",pharmacies:[],active:true}];
  else if(path==="/api/admin/domains"||path==="/api/admin/accounts")payload=[];
  else if(path==="/api/auth/config")payload={googleClientId:"",emailCodesAvailable:false,configured:true};
+ else if(path==="/api/analytics/ventas/rendimiento-empleados-mensual"||path==="/api/analytics/ventas/rendimiento-empleados-categorias"){
+  const month=url.searchParams.get("desde").slice(0,7);
+  const base={pharmacyId:"1",pharmacy:"Abadía",sellerId:"E1",sellerName:"Empleado de prueba",month};
+  const total={...base,kind:"total",sales:100,tickets:5,units:10};
+  payload=path.endsWith("mensual")?{rows:[total]}:{rows:[total,
+   {...base,kind:"category",categoryId:"D",family:"Dental",sales:60,tickets:3,units:6},
+   {...base,kind:"segment",family:"MEDICACION",sales:40,tickets:2,units:4},
+   {...base,kind:"segment",family:"PARAFARMACIA",sales:60,tickets:3,units:6},
+   {...base,kind:"category_segment",categoryId:"D",family:"PARAFARMACIA",sales:60,tickets:3,units:6}
+  ],categories:[{pharmacyId:"1",categoryId:"D",name:"Dental"}]};
+ }
+ else if(path==="/api/analytics/ventas/rendimiento-empleados-marcas")
+  payload={rows:[{category:"Dental",brand:"Marca de prueba",sales:60}]};
+ else if(path==="/api/tenant/empleados/evaluacion")payload={version:1,data:{notes:"Ficha de prueba"}};
  else if(path==="/api/analytics/ventas/sell-out"){
   const month=url.searchParams.get("desde").slice(0,7);
   const data={p:0,site:"ABA",units:5,net:40,gross:50,cost:25};
@@ -217,6 +231,41 @@ try{
          await first.getByText("Marca de prueba",{exact:true}).first().waitFor({state:"attached",timeout:5000});
          await toggle.getByRole("button",{name:"Por mes",exact:true}).click();
          await first.locator("tfoot").waitFor({state:"attached",timeout:5000});
+       }
+       if(path==="ventas-empleados"){
+         const report=page.locator(".fm-demo-v2");
+         const cases=[
+          ["Indicadores de rendimiento de empleados",["CSV","Excel","PNG","PDF"]],
+          ["Ticket medio por segmento",["CSV","Excel","PNG","PDF"]],
+          ["Ventas por empleado y categoría",["CSV","Excel","PNG","PDF","Imprimir"]],
+          ["Rendimiento por empleado y farmacia",["CSV","Excel","PNG","PDF","Imprimir"]],
+          ["Crecimiento por categoría",["CSV","Excel","PNG","PDF","Imprimir"]],
+          ["Comparativa por segmento · Por mes",["CSV","Excel","PNG","PDF","Imprimir"]],
+          ["Evolución mensual · Ticket medio · Consolidado",["CSV","Excel","PNG","PDF"]]
+         ];
+         await report.getByRole("button",{name:"Exportar Comparativa por segmento · Por mes",exact:true}).waitFor({state:"visible",timeout:10000});
+         if(viewport.width===1440){
+          await page.locator(".fm-report-nav .fm-export-page").waitFor({state:"visible"});
+          for(const [name,formats] of cases){
+           const button=report.getByRole("button",{name:"Exportar "+name,exact:true});
+           await button.click();
+           const dialog=page.getByRole("dialog",{name:"Exportar "+name,exact:true});
+           for(const format of formats)await dialog.getByRole("button",{name:format,exact:true}).waitFor({state:"visible"});
+           await dialog.getByRole("button",{name:"Cerrar"}).click();
+          }
+          await report.getByRole("button",{name:"Exportar Rendimiento por empleado y farmacia",exact:true}).click();
+          const download=page.waitForEvent("download");
+          await page.getByRole("dialog",{name:"Exportar Rendimiento por empleado y farmacia"}).getByRole("button",{name:"CSV",exact:true}).click();
+          const downloaded=await download;
+          const csv=await readFile(await downloaded.path(),"utf8");
+          if(!csv.includes("Empleado de prueba")||!csv.includes("PVP actual"))throw Error("CSV de rendimiento de empleados incompleto");
+          const table=report.getByRole("heading",{name:"Rendimiento por empleado y farmacia",exact:true}).locator("xpath=ancestor::section");
+          await table.getByRole("row",{name:"Abrir registro"}).first().click();
+          await report.getByRole("button",{name:"Ver marcas por categoría"}).click();
+          await report.getByRole("button",{name:"Exportar Marcas · Empleado de prueba"}).waitFor({state:"visible"});
+          await report.getByRole("button",{name:/Abrir ficha de objetivos y pluses/}).click();
+          await report.getByRole("button",{name:/Exportar Ficha anual · Empleado de prueba/}).waitFor({state:"visible"});
+         }
        }
        if(path==="stock-sin-recepciones")
          await page.getByRole("heading",{name:"Artículos encontrados"}).waitFor({state:"visible",timeout:12000});

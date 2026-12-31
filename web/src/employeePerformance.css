@@ -22,3 +22,7 @@
 .fm-employee-ticket-kpi>small{font-size:13px;color:#53685e;line-height:1.4}
 .fm-employee-ticket-para{background:#fff4cf;border-color:#efdfaa}
 @media(max-width:720px){.fm-employee-ticket-grid{grid-template-columns:1fr;gap:8px}}
+
+.fm-employee-export-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.fm-employee-summary{min-width:0}
+.fm-employee-summary>.fm-sales-card-heading{min-height:36px;margin-bottom:12px}

@@ -126,7 +126,11 @@ function TicketMeanCards({totals,priorTotals,priorReady,priorLoading,detail,prio
   <small className="fm-employee-scope-note">Los tickets mixtos cuentan una vez en cada segmento que contienen y una sola vez en el consolidado.</small>
  </section>;
 }
-function CategoryMatrix({matrix,groups,keys,rankingKeys,matrixMetric,setMatrixMetric}){
+function PendingTableHeading({icon,title,name=title}){
+ return <div className="fm-employee-export-heading"><SalesCardHeading icon={icon} title={title}/>
+  <ReportExport name={name} kind="table" visualTable disabled data={()=>[]}/></div>;
+}
+function CategoryMatrix({matrix,groups,keys,rankingKeys,matrixMetric,setMatrixMetric,periodControls,result}){
  const metrics={sales:["Ventas",euro,"€"],average:["Ticket medio",euro,"€"],tickets:["Tickets",integer,"tickets"]};
  const [metricLabel,metricFormat,metricUnit]=metrics[matrixMetric];
  const {families,rows}=matrix;
@@ -143,8 +147,15 @@ function CategoryMatrix({matrix,groups,keys,rankingKeys,matrixMetric,setMatrixMe
      aria-label={place?metricFormat(value)+", "+place+"º puesto":undefined}>{metricFormat(value)}</span>;
    },align:"center",searchable:false};
  })];
- if(!visible.length)return <p className="fm-so-status">No hay categorías disponibles en este período.</p>;
+ if(!ready(result)||!visible.length)return <>
+  <PendingTableHeading icon={Table2} title="Ventas por empleado y categoría"/>
+  {periodControls}
+  {!ready(result)?<QueryStatus result={result} label="Consultando categorías…"/>:<p className="fm-so-status">No hay categorías disponibles en este período.</p>}
+ </>;
  return <>
+  <ListTable visualTable heading={<SalesCardHeading icon={Table2} title="Ventas por empleado y categoría"/>}
+   beforeTable={<>
+  {periodControls}
   <div className="fm-employee-matrix-controls">
    <div className="fm-so-segment" role="group" aria-label="Indicador por categoría">
     {Object.entries(metrics).map(([key,[label]])=><button type="button" key={key} aria-pressed={matrixMetric===key} className={matrixMetric===key?"is-active":""} onClick={()=>setMatrixMetric(key)}>{label}</button>)}
@@ -153,7 +164,7 @@ function CategoryMatrix({matrix,groups,keys,rankingKeys,matrixMetric,setMatrixMe
     {[1,2,3].map(n=><span key={n} className={"fm-employee-rank-"+n}>{n}º puesto</span>)}
    </div>
   </div>
-  <ListTable visualTable paginationScroll="table" rows={cohort} columns={cols} rowKey={employeeKey}
+   </>} paginationScroll="table" rows={cohort} columns={cols} rowKey={employeeKey}
    pageSizes={[10,25,50,100,0]} tableClass="fm-employee-category-matrix" defaultSort={{key:visible.length?"category:"+visible[0]:"name",direction:visible.length?"desc":"asc"}}
    summaryRow={items=>categoryMatrixSummary(items,visible)} label="Ventas por empleado y categoría" exportFileName="Ventas por empleado y categoría"/>
   <small>0: sin movimientos vinculados; —: dato desconocido, categoría no disponible o media sin tickets. Puestos según el indicador elegido, respecto a todos los empleados de las farmacias seleccionadas.</small>
@@ -180,10 +191,9 @@ function Breakdown({actual,historical,catalog,priorCatalog,currentRecords,priorR
  const series=map=>[...map.monthly.values()].flat().filter(r=>r.segment===segment);
  return <>
   <section className="card fm-so-family">
-   <SalesCardHeading icon={Table2} title="Ventas, operaciones y ticket por segmento"/>
-   <div className="fm-so-segment">{Object.entries(modes).map(([id,label])=>
-    <button type="button" key={id} className={mode===id?"is-active":""} aria-pressed={mode===id} onClick={()=>setMode(id)}>{label}</button>)}</div>
-   <ListTable visualTable key={mode} rows={segmentComparisons(a,b,mode)} columns={cols} rowKey={r=>r.id}
+   <ListTable visualTable heading={<SalesCardHeading icon={Table2} title="Ventas, operaciones y ticket por segmento"/>}
+    beforeTable={<div className="fm-so-segment">{Object.entries(modes).map(([id,label])=>
+    <button type="button" key={id} className={mode===id?"is-active":""} aria-pressed={mode===id} onClick={()=>setMode(id)}>{label}</button>)}</div>} key={mode} rows={segmentComparisons(a,b,mode)} columns={cols} rowKey={r=>r.id}
     label={"Comparativa por segmento · "+modes[mode]} paginationScroll="table" pageSizes={[25,50,100,0]}/>
   </section>
   <Evolution currentRecords={series(a)} priorRecords={series(b)} period={period} segmentLabel={segmentName(segment,clientSlug)}>
@@ -213,11 +223,14 @@ function Brands({clientSlug,period,employee,group}){
   })().catch(e=>{if(!c.signal.aborted)set({error:e.message})});
   return ()=>c.abort();
  },[period.from,period.to,clientSlug,employee.pharmacyId,employee.sellerId]);
- return state.error?<p role="alert">{state.error}</p>:!state.rows?<p role="status">Consultando marcas…</p>:
-  <ListTable visualTable label={"Marcas · "+employee.name} rows={state.rows.filter(r=>!group||r.category===group)}
+ return <section className="card fm-so-family">
+  <ListTable visualTable heading={<SalesCardHeading icon={Layers3} title={"Marcas por categoría · "+employee.name+" · "+employee.pharmacy}}/>}
+   beforeTable={state.error?<p role="alert">{state.error}</p>:null} loading={!state.rows&&!state.error}
+   loadingLabel="Consultando marcas…" label={"Marcas · "+employee.name} rows={(state.rows||[]).filter(r=>!group||r.category===group)}
    rowKey={r=>r.id} columns={[{key:"category",label:"Categoría",value:r=>r.category},{key:"brand",label:"Marca",value:r=>r.brand},
     metric("prior","PVP anterior",euro),metric("sales","PVP actual",euro),changeMetric("delta","Variación (€)",euro),
-    changeMetric("growth","Crecimiento (%)",percentage)]} defaultSort={{key:"sales",direction:"desc"}}/>;
+    changeMetric("growth","Crecimiento (%)",percentage)]} defaultSort={{key:"sales",direction:"desc"}}/>
+ </section>;
 }
 function Individual({employee,clientSlug,period,role,group}){
  const [brands,show]=useState(false),[review,open]=useState(false);
@@ -230,8 +243,8 @@ function Individual({employee,clientSlug,period,role,group}){
     <button type="button" className="btn btn-secondary btn-sm" onClick={()=>show(!brands)}>{brands?"Ocultar":"Ver"} marcas por categoría</button>
     {admin&&<button type="button" className="btn btn-secondary btn-sm" onClick={()=>open(!review)}>{review?"Cerrar":"Abrir"} ficha de objetivos y pluses · {year}</button>}
    </div>
-   {brands&&<Brands {...{employee,period,clientSlug,group}}/>}
   </section>
+  {brands&&<Brands {...{employee,period,clientSlug,group}}/>}
   {admin&&review&&<EmployeeReview {...{employee,clientSlug,year}}/>}
  </>;
 }
@@ -317,23 +330,27 @@ export default function EmployeePerformance({clientSlug,pharmacies,role}){
    <label className="fm-unified-filter" data-report-filter={group||"Todas las categorías"}><span>Categoría</span><select value={group} onChange={e=>setGroup(e.target.value)}><option value="">Todas</option>{group&&!options.includes(group)&&<option value={group}>{group}</option>}{options.map(name=><option key={name} value={name}>{name}</option>)}</select></label>
   </ReportFilterBar>
   {!period.valid?<p role="alert">{period.reason}</p>:!currentReady?<QueryStatus result={currentSource} label="Consultando ventas por empleado…"/>:<>
+    <section className="fm-employee-summary">
+    <ReportExport name="Indicadores de rendimiento de empleados" disabled={!rows.length} data={()=>[
+     ["Indicador","Período seleccionado","Año anterior","Variación (%)"],
+     ...indicators.filter(col=>col.key!=="average").map(col=>[col.label,totals[col.key]??null,priorReady?priorTotals[col.key]??null:null,priorReady?growth(totals[col.key],priorTotals[col.key]):null])
+    ]}/>
+    <SalesCardHeading icon={Users} title="Indicadores de rendimiento"/>
     <div className="fm-demo-kpis">{indicators.filter(col=>col.key!=="average").map(col=>
      <div key={col.key} className="card fm-demo-kpi"><span>{col.label}</span>
       <KpiValue loading={false} label={col.label} value={col.render(totals)}/>
       {priorReady&&<small className="fm-kpi-caption">Ref. {col.render(priorTotals)} · {sign(growth(totals[col.key],priorTotals[col.key]),percentage)}</small>}
      </div>)}</div>
+    </section>
     <TicketMeanCards totals={totals} priorTotals={priorTotals} priorReady={priorReady} priorLoading={priorSource.status==="loading"} detail={detail} priorDetail={priorDetail} groupsCurrent={currentSegments} groupsPrior={priorSegments} clientSlug={clientSlug}/>
     <small className="fm-employee-scope-note">{group?<>Los tickets incluyen operaciones con productos de {group}. El ticket medio utiliza únicamente el importe de esa agrupación.</>:<>Todas: los indicadores incluyen también ventas sin clasificación en las categorías mostradas.</>}</small>
     {individual?<Individual key={JSON.stringify([selectedEmployees,period.from,period.to,asOf])} employee={individual} {...{role,group,period,clientSlug}}/>:
      <small className="fm-employee-scope-note">Selecciona un empleado para consultar sus marcas{["administrador","superadministrador"].includes(role)?" y su ficha de objetivos y pluses":""}.</small>}
     <section className="card fm-so-family">
-     <SalesCardHeading icon={Table2} title="Ventas por empleado y categoría"/>
-     <div className="fm-so-segment fm-employee-period" role="group" aria-label="Período de la matriz">
+     <CategoryMatrix result={matrixResult} matrix={matrixPeriod==="current"?matrix:priorMatrix} groups={groups} keys={keys} rankingKeys={rankingKeys} matrixMetric={matrixMetric} setMatrixMetric={setMatrixMetric} periodControls={<div className="fm-so-segment fm-employee-period" role="group" aria-label="Período de la matriz">
       <button type="button" aria-pressed={matrixPeriod==="current"} className={matrixPeriod==="current"?"is-active":""} onClick={()=>setMatrixPeriod("current")}>Período seleccionado</button>
       <button type="button" aria-pressed={matrixPeriod==="previous"} className={matrixPeriod==="previous"?"is-active":""} onClick={()=>setMatrixPeriod("previous")}>Año anterior</button>
-     </div>
-     {!ready(matrixResult)?<QueryStatus result={matrixResult} label="Consultando categorías…"/>:
-      <CategoryMatrix matrix={matrixPeriod==="current"?matrix:priorMatrix} groups={groups} keys={keys} rankingKeys={rankingKeys} matrixMetric={matrixMetric} setMatrixMetric={setMatrixMetric}/>}
+     </div>}/>
     </section>
     <section className="card fm-so-family">
      <ListTable visualTable heading={<SalesCardHeading icon={Users} title="Rendimiento por empleado y farmacia"/>}
@@ -346,18 +363,20 @@ export default function EmployeePerformance({clientSlug,pharmacies,role}){
       exportFileName="Rendimiento de empleados"/>
     </section>
     <section className="card fm-so-family">
-     <SalesCardHeading icon={Layers3} title="Crecimiento por categoría"/>
-     {!ready(detail)?<QueryStatus result={detail} label="Consultando agrupaciones…"/>:<>
+     {!ready(detail)?<>
+      <PendingTableHeading icon={Layers3} title="Crecimiento por categoría"/>
+      <QueryStatus result={detail} label="Consultando agrupaciones…"/>
+     </>:<ListTable visualTable heading={<SalesCardHeading icon={Layers3} title="Crecimiento por categoría"/>}
+      beforeTable={<>
       {!ready(priorDetail)&&<QueryStatus result={priorDetail} label="Consultando año anterior…"/>}
       {linkWarning&&<p role="status" className="fm-inline-status">Faltan asignaciones de artículos en alguna farmacia o período.</p>}
-      <ListTable visualTable paginationScroll="table" rows={categoryRows} columns={[
+      </>} paginationScroll="table" rows={categoryRows} columns={[
        {key:"name",label:"Categoría",value:r=>r.name},
        metric("priorSales","PVP año anterior",euro),metric("sales","PVP actual",euro),
        changeMetric("variation","Variación (€)",euro),changeMetric("growth","Crecimiento (%)",percentage),
        metric("priorTickets","Operaciones año anterior",integer),metric("tickets","Operaciones actuales",integer),
        metric("priorAverage","Ticket medio año anterior",euro),metric("average","Ticket medio actual",euro)
-      ]} rowKey={r=>r.name} defaultSort={{key:"sales",direction:"desc"}} label="Crecimiento por categoría" exportFileName="Crecimiento por categoría"/>
-     </>}
+      ]} rowKey={r=>r.name} defaultSort={{key:"sales",direction:"desc"}} label="Crecimiento por categoría" exportFileName="Crecimiento por categoría"/>}
     </section>
     {ready(detail)&&ready(priorDetail)&&priorReady?
      <Breakdown {...{actual,historical,catalog,priorCatalog,currentRecords,priorRecords,group,keys,period,clientSlug}}/>:
